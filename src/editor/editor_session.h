@@ -28,6 +28,9 @@ void editor_refresh_dirty(EditorState *es);
 int editor_finish_field_edit(EditorState *es);
 int editor_before_command(void *context);
 
+/* Clear active drag, resize, paint, marquee box, and repeat-click state. */
+void editor_clear_interaction_state(EditorState *es);
+
 /* Reset the editor to a blank default level. */
 void editor_reset_new_level(EditorState *es);
 

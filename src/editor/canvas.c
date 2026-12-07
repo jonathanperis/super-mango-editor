@@ -596,7 +596,7 @@ static void render_platforms(EditorState *es)
             IntRect dst = {
                 w2s_x(es, plat_x),
                 w2s_y(es, plat_y),
-                w2s_w(es, TILE_SIZE),
+                w2s_w(es, plat_w),
                 w2s_h(es, plat_h)
             };
             DrawRectangle(dst.x,dst.y,dst.w,dst.h,(Color){0x8B,0x6B,0x4B,255});
@@ -1105,8 +1105,7 @@ static void render_checkpoints(EditorState *es)
     for (int i = 0; i < es->level.checkpoint_count; i++) {
         const CheckpointPlacement *cp = &es->level.checkpoints[i];
         int hovered;
-        int selected = es->selection.type == ENT_CHECKPOINT &&
-                       es->selection.index == i;
+        int selected = editor_is_selected(es, ENT_CHECKPOINT, i);
         int invalid = cp->x <= es->level.player_start_x ||
                       cp->x > EDITOR_WORLD_W(es) - TILE_SIZE ||
                       cp->y < 0.0f || cp->y > (float)GAME_H;

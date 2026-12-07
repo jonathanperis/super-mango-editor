@@ -954,6 +954,12 @@ int editor_campaign_add(EditorState *es, const char *path)
             return -1;
         }
     }
+    /* Match campaign_catalog_load()'s cap so Save never produces an unreadable manifest. */
+    if (c->catalog.count >= CAMPAIGN_MAX_LEVELS) {
+        editor_set_status(es, "Not added: campaign holds at most %d levels",
+                          CAMPAIGN_MAX_LEVELS);
+        return -1;
+    }
     step.kind = STEP_ADD;
     step.row = (int)c->catalog.count;   /* a new level goes last */
     entry = put_in(c, step.row, candidate);

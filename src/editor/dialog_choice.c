@@ -29,6 +29,7 @@
 
 #include "file_dialog.h"    /* dialog_choice */
 #include "dialog_choice.h"
+#include "editor_events.h"  /* editor_test_clipboard */
 #include "editor_session.h" /* editor_pace_frames */
 
 #include <stdio.h>           /* snprintf */
@@ -322,15 +323,18 @@ static void erase_last_char(char *text)
  * Line breaks cannot be part of a path typed on one line and are dropped. */
 static void append_text(char *text, int size, const char *more)
 {
-    size_t have = strlen(text);
-    size_t add = 0;
-    char clean[512];
+    size_t have;
+    size_t needed = 0;
+    size_t out = 0;
 
-    for (const char *p = more; *p && add + 1 < sizeof(clean); p++)
-        if (*p != '\n' && *p != '\r') clean[add++] = *p;
-    clean[add] = '\0';
-    if (have + add + 1 > (size_t)size) return;
-    memcpy(text + have, clean, add + 1);
+    if (!text || size <= 0 || !more) return;
+    have = strlen(text);
+    for (const char *p = more; *p; p++)
+        if (*p != '\n' && *p != '\r') needed++;
+    if (have + needed + 1 > (size_t)size) return;
+    for (const char *p = more; *p; p++)
+        if (*p != '\n' && *p != '\r') text[have + out++] = *p;
+    text[have + out] = '\0';
 }
 
 /*
@@ -423,7 +427,11 @@ static int run_prompt(const char *title, const char *message, const char *const 
                     erase_last_char(field);
                 } else if (field && event.key == KEY_V &&
                            (event.mods & (INPUT_CTRL | INPUT_SUPER))) {
+#ifdef MANGO_TESTING
+                    const char *pasted = editor_test_clipboard();
+#else
                     const char *pasted = GetClipboardText();
+#endif
                     if (pasted) append_text(field, field_size, pasted);
                 } else if (event.key == KEY_ENTER || event.key == KEY_KP_ENTER ||
                            (event.key == KEY_SPACE && !field))

@@ -410,3 +410,84 @@ done:
     if (test_change_folder(cwd) != 0) result = 1;
     return result;
 }
+
+#define CAMPAIGN_LIMIT_ROOT TEST_OUT "campaign-limit-root"
+
+static void remove_campaign_limit_root(void)
+{
+    char path[256];
+    for (int i = 0; i <= CAMPAIGN_MAX_LEVELS; i++) {
+        snprintf(path, sizeof(path), CAMPAIGN_LIMIT_ROOT "/levels/l%03d.toml", i);
+        (void)remove(path);
+    }
+    (void)remove(CAMPAIGN_LIMIT_ROOT "/levels/campaigns/main.toml");
+    remove_directory(CAMPAIGN_LIMIT_ROOT "/levels/campaigns");
+    remove_directory(CAMPAIGN_LIMIT_ROOT "/levels");
+    remove_directory(CAMPAIGN_LIMIT_ROOT);
+}
+
+/*
+ * Adding a 129th level in the Campaign view is refused up front so Save never
+ * produces a manifest that campaign_catalog_load() refuses on reload (ED-1).
+ */
+static int campaign_add_enforces_max_levels(void)
+{
+    EditorState es;
+    char cwd[4096];
+    char path[256];
+    char name[32];
+    char next[32];
+    char manifest[CAMPAIGN_MAX_LEVELS * 32 + 128];
+    size_t used = 0;
+    int moved = 0;
+    int result = 1;
+
+    memset(&es, 0, sizeof(es));
+    editor_level_init_defaults(&es.level);
+    remove_campaign_limit_root();
+    test_make_folder(CAMPAIGN_LIMIT_ROOT);
+    test_make_folder(CAMPAIGN_LIMIT_ROOT "/levels");
+    test_make_folder(CAMPAIGN_LIMIT_ROOT "/levels/campaigns");
+
+    used += (size_t)snprintf(manifest + used, sizeof(manifest) - used,
+                             "format_version = 1\nlevels = [\n");
+    for (int i = 0; i < CAMPAIGN_MAX_LEVELS; i++) {
+        snprintf(path, sizeof(path), CAMPAIGN_LIMIT_ROOT "/levels/l%03d.toml", i);
+        snprintf(name, sizeof(name), "Level %d", i);
+        if (i + 1 < CAMPAIGN_MAX_LEVELS)
+            snprintf(next, sizeof(next), "levels/l%03d.toml", i + 1);
+        else
+            next[0] = '\0';
+        if (write_campaign_level(path, name, next) != 0) goto done;
+        used += (size_t)snprintf(manifest + used, sizeof(manifest) - used,
+                                 "    \"levels/l%03d.toml\",\n", i);
+    }
+    used += (size_t)snprintf(manifest + used, sizeof(manifest) - used, "]\n");
+    if (used >= sizeof(manifest) ||
+        write_text_file(CAMPAIGN_LIMIT_ROOT "/levels/campaigns/main.toml", manifest) != 0 ||
+        write_campaign_level(CAMPAIGN_LIMIT_ROOT "/levels/l128.toml", "Overflow", "") != 0)
+        goto done;
+
+    if (test_working_folder(cwd, sizeof(cwd)) != 0 ||
+        test_change_folder(CAMPAIGN_LIMIT_ROOT) != 0)
+        goto done;
+    moved = 1;
+
+    if (expect_int("128-level campaign opens", editor_campaign_open(&es, NULL), 0) != 0 ||
+        expect_int("has max levels", (int)editor_campaign_entries(&es)->count,
+                   CAMPAIGN_MAX_LEVELS) != 0 ||
+        expect_int("129th add refused", editor_campaign_add(&es, "levels/l128.toml"), -1) != 0 ||
+        expect_int("count stayed at max", (int)editor_campaign_entries(&es)->count,
+                   CAMPAIGN_MAX_LEVELS) != 0 ||
+        expect_string("cap status", es.status_message,
+                      "Not added: campaign holds at most 128 levels") != 0 ||
+        expect_int("still clean", editor_campaign_unsaved(&es), 0) != 0)
+        goto done;
+    result = 0;
+
+done:
+    editor_campaign_free(&es);
+    if (moved && test_change_folder(cwd) != 0) result = 1;
+    remove_campaign_limit_root();
+    return result;
+}

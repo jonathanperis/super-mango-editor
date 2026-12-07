@@ -423,6 +423,7 @@ void editor_apply_loaded_level(EditorState *es, const LevelDef *level,
     memset(&es->source_fingerprint, 0, sizeof(es->source_fingerprint));
     es->source_state = EDITOR_SOURCE_UNKNOWN;
     undo_clear(es->undo);
+    editor_clear_interaction_state(es);
     editor_select_none(es);
     /* A copied rail rider's rail index named a rail in the old document;
      * a paste here matches the rail by shape instead. */
@@ -760,21 +761,7 @@ static int editor_save_current_level_as_validated(EditorState *es)
 
     memcpy(es->file_path, path, strlen(path) + 1);
     memcpy(es->file_target, path, strlen(path) + 1);  /* written; not a link */
-    editor_retire_current_recovery(es);
-    if (editor_set_recovery_document(es, es->file_path) != 0) {
-        editor_set_status(es, "Saved but recovery path unavailable");
-        return -1;
-    }
-    if (serializer_fingerprint_utf8(es->file_path, &es->source_fingerprint) != 1) {
-        memset(&es->source_fingerprint, 0, sizeof(es->source_fingerprint));
-        es->source_state = EDITOR_SOURCE_UNKNOWN;
-    } else {
-        es->source_state = EDITOR_SOURCE_EXPECTED_EXISTING;
-    }
-    editor_set_document_save_point(es);
-    editor_add_recent_file(es, es->file_path);
-    editor_set_status(es, "Saved as %s", status_path(es->file_path, (char[STATUS_PATH_MAX]){0}));
-    return 0;
+    return editor_finalize_save(es, es->file_path, "Saved as");
 }
 
 int editor_save_current_level_as(EditorState *es)
@@ -811,10 +798,9 @@ static int editor_finalize_save(EditorState *es, const char *path,
 {
     if (!es || !path || !editor_path_fits(path)) return -1;
     editor_retire_current_recovery(es);
-    if (editor_set_recovery_document(es, path) != 0) {
-        editor_set_status(es, "Saved but recovery path unavailable");
-        return -1;
-    }
+    /* The file on disk is already written, so update its baseline, save point,
+     * and recent entry first; losing the autosave folder is non-fatal, matching
+     * editor_load_level(). */
     if (serializer_fingerprint_utf8(path, &es->source_fingerprint) != 1) {
         memset(&es->source_fingerprint, 0, sizeof(es->source_fingerprint));
         es->source_state = EDITOR_SOURCE_UNKNOWN;
@@ -823,6 +809,11 @@ static int editor_finalize_save(EditorState *es, const char *path,
     }
     editor_set_document_save_point(es);
     editor_add_recent_file(es, path);
+    if (editor_set_recovery_document(es, path) != 0) {
+        editor_set_status(es, "%s %s, but autosave is unavailable",
+                          status_prefix, status_path(path, (char[STATUS_PATH_MAX]){0}));
+        return 0;
+    }
     editor_set_status(es, "%s %s", status_prefix, status_path(path, (char[STATUS_PATH_MAX]){0}));
     return 0;
 }

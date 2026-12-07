@@ -637,3 +637,72 @@ done:
     (void)remove(invalid);
     return failed;
 }
+
+/*
+ * An active marquee box selection blocks shortcuts, F1, right-click delete,
+ * and file drops until released or cancelled with Esc, and loading/resetting
+ * clears transient gesture state plus stale file_target (ED-3).
+ */
+static int box_select_stops_across_drops_shortcuts_and_loads(void)
+{
+    int failed = 0;
+    EditorState es;
+    const char *dropped[] = {"levels/labs/06_camera.toml"};
+    CHECK(open_editor(&es, NULL) == 0);
+    CHECK(place_and_select_coin(&es, 220, 280) == 0);
+    editor_select_none(&es);
+
+    /* Start a marquee box without releasing the left button. */
+    push_event(INPUT_MOUSE_DOWN, MOUSE_BUTTON_LEFT, 0, 150, 240);
+    push_event(INPUT_MOUSE_MOVE, 0, 0, 260, 320);
+    ui_frame(&es, 260, 320);
+    CHECK(es.box.active && !es.drag.active);
+
+    /* Ctrl+N, F1, right-click delete, and dropped files must all leave the
+     * active box and document untouched. */
+    key_frame(&es, KEY_N, INPUT_CTRL);
+    CHECK(es.box.active && es.level.coin_count == 1);
+    CHECK(strcmp(es.status_message,
+                 "Release the mouse to finish selecting first (Esc cancels it)") == 0);
+
+    key_frame(&es, KEY_F1, 0);
+    CHECK(!es.shortcut_sheet_open && es.box.active);
+
+    push_event(INPUT_MOUSE_DOWN, MOUSE_BUTTON_RIGHT, 0, 220, 280);
+    push_event(INPUT_MOUSE_UP, MOUSE_BUTTON_RIGHT, 0, 220, 280);
+    ui_frame(&es, 260, 320);
+    CHECK(es.level.coin_count == 1 && es.box.active);
+
+    editor_test_drop_files(dropped, 1);
+    ui_frame(&es, 260, 320);
+    CHECK(es.file_path[0] == '\0' && es.box.active);
+
+    /* Esc cancels the marquee box cleanly. */
+    key_frame(&es, KEY_ESCAPE, 0);
+    CHECK(!es.box.active);
+    push_event(INPUT_MOUSE_UP, MOUSE_BUTTON_LEFT, 0, 260, 320);
+    ui_frame(&es, 260, 320);
+    CHECK(editor_selection_count(&es) == 0);
+
+    /* Resetting or loading a level clears active gestures and file_target. */
+    es.box.active = 1;
+    es.drag.active = 1;
+    es.resize.active = 1;
+    es.paint.active = 1;
+    es.last_click_valid = 1;
+    snprintf(es.file_target, sizeof(es.file_target), "%s", "stale/target.toml");
+    editor_reset_new_level(&es);
+    CHECK(!es.box.active && !es.drag.active && !es.resize.active &&
+          !es.paint.active && !es.last_click_valid);
+    CHECK(es.file_target[0] == '\0');
+
+    es.box.active = 1;
+    es.last_click_valid = 1;
+    CHECK(editor_load_level(&es, "levels/labs/06_camera.toml") == 0);
+    CHECK(!es.box.active && !es.last_click_valid);
+done:
+    input_clear();
+    clear_dialog_seams();
+    close_editor(&es);
+    return failed;
+}
