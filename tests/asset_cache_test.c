@@ -365,16 +365,19 @@ static int null_cache_loads_private_copies(void)
 static int texture_metrics_are_cached_per_entry(void)
 {
     const char *path = TEST_OUT "asset-cache-metrics.png";
+    const char *path2 = TEST_OUT "asset-cache-metrics-gone.png";
     AssetCache cache = {0};
     Counts live = live_now();
     int failed = 0;
 
-    if (strlen(path) >= ASSET_CACHE_PATH_SIZE) return 0;  /* unusually long OUTDIR */
+    if (strlen(path2) >= ASSET_CACHE_PATH_SIZE) return 0;  /* unusually long OUTDIR */
     int size = 0;
     unsigned char *bytes = LoadFileData(COIN_PNG, &size);
-    if (!bytes || !SaveFileData(path, bytes, size)) {
-        fprintf(stderr, "asset_cache_test: cannot write %s\n", path);
+    if (!bytes || !SaveFileData(path, bytes, size) || !SaveFileData(path2, bytes, size)) {
+        fprintf(stderr, "asset_cache_test: cannot write %s or %s\n", path, path2);
         UnloadFileData(bytes);
+        remove(path);
+        remove(path2);
         return 1;
     }
     UnloadFileData(bytes);
@@ -398,16 +401,31 @@ static int texture_metrics_are_cached_per_entry(void)
     failed |= expect_int("cached metrics match initial measurement",
                          memcmp(&first, &cached, sizeof(first)) == 0, 1);
 
-    /* Unacquired / NULL cache calls fall back cleanly without mutating the table. */
+    /* Unacquired / NULL / invalid-argument calls leave cache state untouched. */
     ImageMetrics direct = {0};
     failed |= expect_int("NULL cache measures from disk",
                          asset_cache_texture_metrics(NULL, COIN_PNG, &direct), 1);
     failed |= expect_int("direct metrics match cached",
                          memcmp(&first, &direct, sizeof(first)) == 0, 1);
+    failed |= expect_int("NULL path returns 0",
+                         asset_cache_texture_metrics(&cache, NULL, &direct), 0);
+    failed |= expect_int("NULL output returns 0",
+                         asset_cache_texture_metrics(&cache, path, NULL), 0);
     failed |= expect_int("missing path returns 0 cleanly",
                          asset_cache_texture_metrics(&cache, "assets/no-such-metrics.png", &direct), 0);
     failed |= expect_int("unacquired fallback leaves cache count untouched", cache.count, 1);
 
+    /* A cached entry whose file vanishes before first measurement returns 0
+     * and keeps has_metrics at 0 so future calls do not cache a failure. */
+    Texture2D *tex2 = asset_cache_texture_acquire(&cache, path2);
+    failed |= expect_int("second metrics test acquires texture", tex2 != NULL, 1);
+    remove(path2);
+    failed |= expect_int("unmeasured vanished file returns 0",
+                         asset_cache_texture_metrics(&cache, path2, &direct), 0);
+    failed |= expect_int("vanished file leaves has_metrics at 0",
+                         cache_entry(&cache, path2) && cache_entry(&cache, path2)->has_metrics == 0, 1);
+
+    asset_cache_texture_release(&cache, tex2);
     asset_cache_texture_release(&cache, tex);
     asset_cache_clear(&cache);
     failed |= expect_counts("metrics test leaves nothing loaded", live_now(), live);
