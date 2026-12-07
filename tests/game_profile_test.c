@@ -852,6 +852,42 @@ fail:
     return 1;
 }
 
+static int truncated_profile_path_rejected(void)
+{
+    GameProfile profile;
+    GameGhostTrack ghost = {0};
+    AppSession *session = NULL;
+    char overlong[PROFILE_PATH_MAX + 1];
+
+    game_profile_init(&profile);
+    /* Seed a non-empty path to verify game_profile_open actively clears it on
+     * overflow rather than leaving a truncated prefix behind. */
+    snprintf(profile.path, sizeof(profile.path), "stale/profile.toml");
+    memset(overlong, 'a', PROFILE_PATH_MAX);
+    overlong[PROFILE_PATH_MAX] = '\0';
+
+    CHECK(game_profile_open(&profile, overlong) == -1);
+    CHECK(profile.path[0] == '\0' && !profile.writable && profile.error);
+    CHECK(game_ghost_load(&profile, "levels/00_sandbox_01.toml", &ghost) == -1);
+
+    AppSessionConfig config = {
+        .level_path = "levels/00_sandbox_01.toml",
+        .profile_enabled = 1,
+        .profile_path = overlong,
+    };
+    session = session_create(&config);
+    CHECK(session == NULL);
+
+    game_ghost_track_free(&ghost);
+    game_profile_close(&profile);
+    return 0;
+fail:
+    session_destroy(&session);
+    game_ghost_track_free(&ghost);
+    game_profile_close(&profile);
+    return 1;
+}
+
 /*
  * Ghost text is untrusted like the profile: a strict decoder, a stable
  * encoding, and file names derived from the profile's own path.
@@ -909,17 +945,22 @@ static int ghost_codec_and_paths(void)
     track.time = 0.0f;  /* not the time of 3 steps */
     CHECK(game_ghost_encode(&track, text, GHOST_TEXT_MAX) == -1);
     track.time = 0.05f;
-    /* Five minutes of steps: the level timer's float sum ends ~0.03 s
-     * (two steps) short of 300 s, and a real run's time must still pass. */
-    {
-        GameGhostTrack longest = {.level = "levels/a.toml", .count = GHOST_MAX_STEPS};
-        longest.samples = calloc(GHOST_MAX_STEPS, sizeof(*longest.samples));
+    /* Long runs convert integer steps to seconds via (double)steps / TARGET_FPS
+     * (game_level_seconds): regression-check 15000 steps (past where a float
+     * sum drifts by >1 step) and the 18000-step (5-minute) cap. */
+    static const int long_steps[] = {15000, GHOST_MAX_STEPS};
+    for (size_t i = 0; i < sizeof(long_steps) / sizeof(long_steps[0]); i++) {
+        int steps = long_steps[i];
+        float expected_time = (float)((double)steps / TARGET_FPS);
+        GameGhostTrack longest = {.level = "levels/a.toml", .count = steps, .time = expected_time};
+        longest.samples = calloc((size_t)steps, sizeof(*longest.samples));
         CHECK(longest.samples);
-        for (int i = 0; i < GHOST_MAX_STEPS; i++) longest.time += GAME_FIXED_STEP;
         int encoded = game_ghost_encode(&longest, text, GHOST_TEXT_MAX);
         game_ghost_track_free(&longest);
-        CHECK(encoded == 0 && game_ghost_decode(&longest, text) == 0);
+        int decoded = (encoded == 0) ? game_ghost_decode(&longest, text) : -1;
+        int match = (decoded == 0) && longest.count == steps && longest.time == expected_time;
         game_ghost_track_free(&longest);
+        CHECK(encoded == 0 && decoded == 0 && match);
     }
     game_ghost_track_free(&track);
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
@@ -1334,6 +1375,7 @@ int game_profile_contract_test(void)
     if (continue_round_trip()) return 1;
     if (checkpoint_continue_point_is_written_at_the_next_pause()) return 1;
     puts("profile: ghost codec and session");
+    if (truncated_profile_path_rejected()) return 1;
     if (ghost_codec_and_paths()) return 1;
     if (ghost_session_keeps_the_fastest_run()) return 1;
     puts("profile: start-point runs");

@@ -56,17 +56,14 @@
  *
  * The session keeps the run with the smaller time, so a time that does not
  * belong to its samples (a hand edit to `time = 0`) would make a ghost no
- * real run could ever beat. The level timer starts at 0 and adds
- * GAME_FIXED_STEP once per step, in float (game_update.c); after 18000
- * steps that sum is about 0.03 s short of steps / 60, more than one step.
- * So repeat the same float sum here, and accept a time within one step of
- * it.
+ * real run could ever beat. The level timer converts integer physics steps
+ * to seconds as (double)steps / TARGET_FPS (game_level_seconds() in
+ * game_completion.c), so compare against that exact division within one step.
  */
 static int ghost_time_matches_steps(double time, int steps)
 {
-    float expected = 0.0f;
-    for (int i = 0; i < steps; i++) expected += GAME_FIXED_STEP;
-    return fabs(time - (double)expected) <= (double)GAME_FIXED_STEP;
+    double exact = (double)steps / TARGET_FPS;
+    return fabs(time - exact) <= (double)GAME_FIXED_STEP;
 }
 
 /*
