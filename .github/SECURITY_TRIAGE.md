@@ -211,3 +211,18 @@ native application contract described at the top of this file.
 
 These four findings (#199–#202) were dismissed as false positives after explicit
 maintainer authorization on 2026-11-11.
+
+## Codebase audit fixes (PR #492)
+
+Clearing truncated profile paths in `game_profile.c` and unifying
+`editor_save_current_level_as_validated` onto `editor_finalize_save` in
+`editor_files.c` moved two existing native file-access sites, so the C/C++
+analysis reissued the same path-injection class with no new path sources:
+
+| Alerts | Input and operation | Assessment |
+| --- | --- | --- |
+| #209 | `game_profile.c`: `read_native(profile->path, ...)` in `game_profile_open` | Same as #56–#58: the path comes from the explicit native `--profile` flag or the invoking user's per-user preference root (`src/shared/platform.c`), never from a profile document field. |
+| #210 | `editor_files.c`: `editor_save_current_level_as_validated` calling `editor_finalize_save` (`serializer_fingerprint_utf8`) | Same as #59–#60, #94–#102, #173–#174, and #199–#200: fingerprints the local Save As destination the invoking user chose after the save write completes. |
+
+These two findings (#209, #210) were dismissed as false positives after explicit
+maintainer authorization on 2026-12-07. No query or check is disabled.
