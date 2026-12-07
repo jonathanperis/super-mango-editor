@@ -53,30 +53,41 @@
  *   angle += SPIN_SPEED × dt (continuous clockwise rotation).
  *   Sound fires once per full 360° rotation.
  */
+static void axe_play_whoosh(const AxeTrap *t, SoundEffect *snd_axe,
+                            float player_x, int cam_x)
+{
+    if (!snd_axe) return;
+
+    /*
+     * On-screen check — the axe is visible when its pivot falls
+     * within [cam_x - margin, cam_x + GAME_W + margin].
+     * The margin accounts for the sprite width so the axe doesn't
+     * pop in/out at the screen edges.
+     */
+    if (t->x < (float)cam_x - AXE_DISPLAY_W ||
+        t->x > (float)cam_x + GAME_W + AXE_DISPLAY_W) {
+        return;
+    }
+
+    /*
+     * Compute horizontal distance between the player and the axe pivot.
+     * Used for volume scaling — closer player = louder whoosh.
+     */
+    float dist = fabsf(player_x - t->x);
+    int vol = sound_volume_for_distance(dist, AXE_AUDIBLE_RANGE, AXE_VOLUME_MAX);
+    if (vol <= 0) return;
+
+    /* The whoosh comes from the side of the screen the axe is on. */
+    float pan = sound_pan_for_screen_x(t->x, cam_x, (float)GAME_W);
+    sound_play_at(snd_axe, vol, pan);
+}
+
 void axe_traps_update(AxeTrap *traps, int count, float dt,
                       SoundEffect *snd_axe, float player_x, int cam_x)
 {
     for (int i = 0; i < count; i++) {
         AxeTrap *t = &traps[i];
         if (!t->active) continue;
-
-        /*
-         * Compute horizontal distance between the player and the axe pivot.
-         * Used for volume scaling — closer player = louder whoosh.
-         */
-        float dist = fabsf(player_x - t->x);
-        int vol = sound_volume_for_distance(dist, AXE_AUDIBLE_RANGE, AXE_VOLUME_MAX);
-
-        /*
-         * On-screen check — the axe is visible when its pivot falls
-         * within [cam_x - margin, cam_x + GAME_W + margin].
-         * The margin accounts for the sprite width so the axe doesn't
-         * pop in/out at the screen edges.
-         */
-        int on_screen = (t->x >= (float)cam_x - AXE_DISPLAY_W &&
-                         t->x <= (float)cam_x + GAME_W + AXE_DISPLAY_W);
-        /* The whoosh comes from the side of the screen the axe is on. */
-        float pan = sound_pan_for_screen_x(t->x, cam_x, (float)GAME_W);
 
         if (t->mode == AXE_MODE_PENDULUM) {
             /*
@@ -106,14 +117,11 @@ void axe_traps_update(AxeTrap *traps, int count, float dt,
              * it resets when the axe crosses back through centre (|angle| < 10°).
              *
              * The sound only plays when the axe is on-screen.  Volume is
-             * set per voice before playback starts,
-             * using the distance-based value computed above.
+             * set per voice before playback starts using player distance.
              */
             if (fabsf(t->angle) > AXE_SWING_AMPLITUDE * 0.95f) {
                 if (!t->sound_played) {
-                    if (snd_axe && on_screen && vol > 0) {
-                        sound_play_at(snd_axe, vol, pan);
-                    }
+                    axe_play_whoosh(t, snd_axe, player_x, cam_x);
                     t->sound_played = 1;
                 }
             } else if (fabsf(t->angle) < 10.0f) {
@@ -133,9 +141,7 @@ void axe_traps_update(AxeTrap *traps, int count, float dt,
              * Volume scales with player distance, same as pendulum mode.
              */
             if (t->angle >= 360.0f) {
-                if (snd_axe && on_screen && vol > 0) {
-                    sound_play_at(snd_axe, vol, pan);
-                }
+                axe_play_whoosh(t, snd_axe, player_x, cam_x);
             }
 
             t->angle = fmodf(t->angle, 360.0f);

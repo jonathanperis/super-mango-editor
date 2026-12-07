@@ -1030,6 +1030,127 @@ done:
 }
 
 /*
+ * GP-3: a buffered jump that triggers on the landing frame must clear the
+ * landed float-platform and bridge indices before post-step updates run, so
+ * the airborne jump is never carried by a moving platform or triggers crumble.
+ */
+static int buffered_jump_off_moving_surface_leaves_support(void)
+{
+    int failed = 0;
+    int gs_open = 0;
+    GameState gs;
+    Player p;
+    memset(&p, 0, sizeof(p));
+    p.w = PLAYER_FRAME_W;
+    p.h = PLAYER_FRAME_H;
+    player_apply_default_physics(&p);
+
+    FloatPlatform fp;
+    float_platform_init(&fp, FLOAT_PLATFORM_STATIC, 80.0f, 120.0f, 4, 0.0f, NULL, 0.0f, 0.0f);
+    p.x = 90.0f;
+    p.y = fp.y - p.h + PLAYER_FLOOR_SINK - 1.0f;
+    p.vy = 100.0f;
+    p.on_ground = 0;
+    p.jump_buffer_timer = 0.08f;
+
+    PlayerSurfaces on_fp = {
+        .float_platforms = &fp, .float_platform_count = 1, .world_w = 800
+    };
+    PlayerLanding landed = {0};
+    player_update(&p, GAME_FIXED_STEP, NULL, &on_fp, -1, &landed);
+    CHECK(!p.on_ground && p.vy == JUMP_VY);
+    CHECK(landed.float_platform == -1 && landed.bridge == -1);
+
+    Bridge br;
+    memset(&br, 0, sizeof(br));
+    br.x = 80.0f;
+    br.base_y = 120.0f;
+    br.brick_count = 4;
+    for (int i = 0; i < br.brick_count; i++) {
+        br.bricks[i].active = 1;
+        br.bricks[i].fall_delay = -1.0f;
+    }
+    p.x = 90.0f;
+    p.y = br.base_y - p.h + PLAYER_FLOOR_SINK - 1.0f;
+    p.vy = 100.0f;
+    p.on_ground = 0;
+    p.jump_buffer_timer = 0.08f;
+    PlayerSurfaces on_br = { .bridges = &br, .bridge_count = 1, .world_w = 800 };
+    player_update(&p, GAME_FIXED_STEP, NULL, &on_br, -1, &landed);
+    CHECK(!p.on_ground && p.vy == JUMP_VY);
+    CHECK(landed.bridge == -1 && landed.float_platform == -1);
+
+    /* End-to-end GameState check: buffered jump off a rail platform is not
+     * nudged by the platform's movement on the jump-off step. */
+    CHECK(mechanics_open_level(&gs, CREATURES_LEVEL, 0) == 0);
+    gs_open = 1;
+    gs.world.rail_count = 1;
+    Rail *rail = &gs.world.rails[0];
+    memset(rail, 0, sizeof(*rail));
+    rail->count = 2;
+    rail->closed = 0;
+    rail->end_cap = 1;
+    rail->tiles[0] = (RailTile){80, 120, RAIL_E};
+    rail->tiles[1] = (RailTile){128, 120, RAIL_W};
+    gs.world.float_platform_count = 1;
+    FloatPlatform *rfp = &gs.world.float_platforms[0];
+    float_platform_init(rfp, FLOAT_PLATFORM_RAIL, 80.0f, 120.0f, 4, 0.0f, rail, 0.0f, 12.0f);
+    gs.world.player.x = rfp->x + 4.0f;
+    gs.world.player.y = rfp->y - gs.world.player.h + PLAYER_FLOOR_SINK - 1.0f;
+    gs.world.player.vx = 0.0f;
+    gs.world.player.vy = 100.0f;
+    gs.world.player.on_ground = 0;
+    gs.world.player.jump_buffer_timer = 0.08f;
+    gs.screen.loop.fp_prev_riding = -1;
+    float start_x = gs.world.player.x;
+    mechanics_step(&gs, 0, 1);
+    CHECK(!gs.world.player.on_ground && gs.world.player.vy == JUMP_VY);
+    CHECK(gs.screen.loop.fp_prev_riding == -1);
+    CHECK(NEAR(gs.world.player.x, start_x, 0.001f));
+done:
+    if (gs_open) game_cleanup(&gs);
+    return failed;
+}
+
+/*
+ * GP-5: riding a downward-moving float platform must keep the rider attached
+ * even when another surface sits within one gravity step (~0.22 px) below.
+ */
+static int downward_float_platform_stay_on_beats_nearby_lower_surface(void)
+{
+    int failed = 0;
+    Player p;
+    memset(&p, 0, sizeof(p));
+    p.w = PLAYER_FRAME_W;
+    p.h = PLAYER_FRAME_H;
+    player_apply_default_physics(&p);
+
+    FloatPlatform fps[2];
+    float_platform_init(&fps[0], FLOAT_PLATFORM_STATIC, 80.0f, 101.6f, 4, 0.0f, NULL, 0.0f, 0.0f);
+    float_platform_init(&fps[1], FLOAT_PLATFORM_STATIC, 80.0f, 101.5f, 4, 0.0f, NULL, 0.0f, 0.0f);
+    fps[1].prev_y = 100.0f;  /* moved down 1.5 px last step; rider carried to 101.5 */
+
+    Platform lower_plat = { .x = 80.0f, .y = 101.6f, .w = 64, .h = 16 };
+    PlayerSurfaces surfaces = {
+        .platforms = &lower_plat, .platform_count = 1,
+        .float_platforms = fps, .float_platform_count = 2,
+        .world_w = 800,
+    };
+
+    p.x = 90.0f;
+    p.y = fps[1].y - p.h + PLAYER_FLOOR_SINK;
+    p.vy = 0.0f;
+    p.on_ground = 1;
+    PlayerLanding landed = {0};
+    player_update(&p, GAME_FIXED_STEP, NULL, &surfaces, 1, &landed);
+    CHECK(p.on_ground && p.vy == 0.0f);
+    CHECK(landed.float_platform == 1);
+    CHECK(NEAR(p.y + p.h - PLAYER_FLOOR_SINK, fps[1].y, 0.001f));
+done:
+    return failed;
+}
+
+/*
  * After losing a life far from the respawn point, and after Retry, the
  * camera is already on the respawn point; it used to pan back across the
  * level from where the player died.
@@ -1556,6 +1677,8 @@ int main(int argc, char **argv)
         CASE(bird_variant_uses_its_spec),
         CASE(bridge_crumbles_under_the_player),
         CASE(bridge_ignores_a_player_on_another_surface),
+        CASE(buffered_jump_off_moving_surface_leaves_support),
+        CASE(downward_float_platform_stay_on_beats_nearby_lower_surface),
         CASE(camera_jumps_to_the_respawn_point),
         CASE(level_start_shows_the_start_at_once),
         CASE(continue_point_must_fit_the_level),

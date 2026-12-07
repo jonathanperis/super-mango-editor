@@ -190,9 +190,9 @@ int player_update_climbing(Player *player, float dt,
         player->vy = 0.0f;
     }
 
-    /* Bottom detach — feet below climbable bottom → release and fall. */
+    /* Bottom detach — feet below climbable bottom when not climbing up → release. */
     float player_bottom = player->y + player->h - PLAYER_FLOOR_SINK;
-    if (player_bottom > climb_bottom) {
+    if (player->vy >= 0.0f && player_bottom > climb_bottom) {
         player->on_vine = 0;
         player->vy      = 0.0f;
     }

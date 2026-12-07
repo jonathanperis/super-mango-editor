@@ -156,9 +156,15 @@ void player_update(Player *player, float dt, SoundEffect *snd_jump,
                                    floor_gaps, floor_gap_count,
                                    prev_center_x, prev_bottom,
                                    &landed->bouncepad_list, &landed->bouncepad_index);
-    /* A nearer bridge/spike surface or the floor may have replaced the float
-     * platform or bridge candidate. Do not carry the player with, or crumble,
-     * a discarded support.
+    player_resolve_world_bounds(player, world_w);
+
+    if (player_update_jump_timers(player, dt, was_on_ground)) {
+        player_start_jump(player, snd_jump);
+    }
+
+    /* A nearer bridge/spike surface, the floor, or a buffered jump started
+     * above may have replaced or left the float platform or bridge candidate.
+     * Do not carry the player with, or crumble, a discarded or jumped-off support.
      *
      * Landing set y = surface_y - h + PLAYER_FLOOR_SINK; adding h back and
      * subtracting PLAYER_FLOOR_SINK can differ from surface_y in the last bits of a
@@ -168,19 +174,13 @@ void player_update(Player *player, float dt, SoundEffect *snd_jump,
     const float support_tolerance = 0.01f;   /* logical px */
     const float feet = player->y + player->h - PLAYER_FLOOR_SINK;
     if (*out_fp_landed_idx >= 0 &&
-        (player->vy != 0.0f ||
+        (!player->on_ground || player->vy != 0.0f ||
          fabsf(feet - float_platforms[*out_fp_landed_idx].y) > support_tolerance))
         *out_fp_landed_idx = -1;
     if (*out_bridge_landed_idx >= 0 &&
-        (player->vy != 0.0f ||
+        (!player->on_ground || player->vy != 0.0f ||
          fabsf(feet - bridges[*out_bridge_landed_idx].base_y) > support_tolerance))
         *out_bridge_landed_idx = -1;
-
-    player_resolve_world_bounds(player, world_w);
-
-    if (player_update_jump_timers(player, dt, was_on_ground)) {
-        player_start_jump(player, snd_jump);
-    }
 
     /*
      * Advance the sprite animation based on the resolved physics state.

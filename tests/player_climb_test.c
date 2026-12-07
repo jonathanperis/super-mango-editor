@@ -17,9 +17,9 @@
 #include <string.h>
 
 #include "core/game_timing.h"       /* GAME_FIXED_STEP */
+#include "game_constants.h"         /* FLOOR_Y */
 #include "player/player.h"
 #include "player/player_climb.h"
-#include "player/player.h" /* PLAYER_FRAME_W/H, PLAYER_PHYS_PAD_X/TOP, PLAYER_FLOOR_SINK */
 #include "gameplay_mechanics_test.h"
 
 #include "check.h"  /* CHECK, test_run_cases */
@@ -201,12 +201,29 @@ int climb_update_moves_clamps_and_lets_go(void)
     player_update_climbing(&p, GAME_FIXED_STEP, NULL, &ladder, NULL, TEST_WORLD_W);
     CHECK(p.on_vine && p.y == 40.0f - PLAYER_PHYS_PAD_TOP && p.vy == 0.0f);
 
-    /* Feet (y + h - PLAYER_FLOOR_SINK) passing the bottom let go. */
+    /* Feet (y + h - PLAYER_FLOOR_SINK) passing the bottom let go when not climbing up. */
     p.y = bottom - (PLAYER_FRAME_H - PLAYER_FLOOR_SINK) - 0.5f;
     p.vy = CLIMB_SPEED;
     player_update_climbing(&p, GAME_FIXED_STEP, NULL, &ladder, NULL, TEST_WORLD_W);
     CHECK(!p.on_vine && p.vy == 0.0f);
     CHECK(p.anim_state != ANIM_CLIMB);
+
+    /* GP-1: grabbing the bottom edge with feet below climb_bottom while holding
+     * Up climbs upward smoothly instead of detaching on frame 1; releasing Up
+     * while feet are still past the bottom lets go. */
+    const VineDecor low_vine = {100.0f, 40.0f, 3, VINE_GREEN};
+    const float vine_bot = 40.0f + 2 * VINE_STEP + VINE_H;   /* 88 */
+    p = player_at(108.0f, vine_bot - 4.0f);   /* head overlaps (84 < 88), feet at 98 > 88 */
+    CHECK(climb_step(&p, PLAYER_INPUT_UP, &low_vine, 1, NULL, 0, NULL, 0) == 1);
+    CHECK(p.on_vine && p.vy < 0.0f);
+    CHECK(p.y < vine_bot - 4.0f - PLAYER_PHYS_PAD_TOP);
+    for (int i = 0; i < 15; i++)
+        climb_step(&p, PLAYER_INPUT_UP, &low_vine, 1, NULL, 0, NULL, 0);
+    CHECK(p.on_vine && p.y + p.h - PLAYER_FLOOR_SINK <= vine_bot);
+    p = player_at(108.0f, vine_bot - 4.0f);
+    CHECK(climb_step(&p, PLAYER_INPUT_UP, &low_vine, 1, NULL, 0, NULL, 0) == 1);
+    climb_step(&p, 0, &low_vine, 1, NULL, 0, NULL, 0);   /* release Up while still past bottom */
+    CHECK(!p.on_vine && p.vy == 0.0f);
 
     /* Drifting clear of the grab zone sideways lets go as well. */
     p = player_at(108.0f, 70.0f);
@@ -267,6 +284,53 @@ int climb_controls_follow_the_input(void)
     /* Jump lets go with the normal jump impulse. */
     player_handle_input(&p, NULL, PLAYER_INPUT_JUMP, 0, &on_rope);
     CHECK(!p.on_vine && p.vy == JUMP_VY && p.jump_held);
+
+    /* GP-2: jumping off a climbable refreshes move_dir, is_running, and
+     * air_is_running from the keys held now rather than pre-climb state. */
+    p = player_at(108.0f, 70.0f);
+    player_apply_default_physics(&p);
+    p.move_dir = 1;
+    p.is_running = 1;
+    p.air_is_running = 1;
+    player_handle_input(&p, NULL, PLAYER_INPUT_UP, 0, &on_rope);
+    CHECK(p.on_vine && p.move_dir == 0 && p.is_running == 0);
+    player_handle_input(&p, NULL, PLAYER_INPUT_JUMP, 0, &on_rope);
+    CHECK(!p.on_vine && p.move_dir == 0 && p.is_running == 0 && p.air_is_running == 0);
+    PlayerLanding landed = {0};
+    player_update(&p, GAME_FIXED_STEP, NULL, &on_rope, -1, &landed);
+    CHECK(p.vx == 0.0f);
+
+    p = player_at(108.0f, 70.0f);
+    player_apply_default_physics(&p);
+    player_handle_input(&p, NULL, PLAYER_INPUT_UP, 0, &on_rope);
+    player_handle_input(&p, NULL, PLAYER_INPUT_JUMP | PLAYER_INPUT_LEFT | PLAYER_INPUT_RUN,
+                        0, &on_rope);
+    CHECK(!p.on_vine && p.move_dir == -1 && p.is_running == 1 &&
+          p.air_is_running == 1 && p.facing_left && p.vy == JUMP_VY);
+    float vx_before_air = p.vx;
+    player_update(&p, GAME_FIXED_STEP, NULL, &on_rope, -1, &landed);
+    CHECK(NEAR(p.vx, vx_before_air - p.air_accel_run * GAME_FIXED_STEP, 0.01f));
+
+    /* GP-4: jumping upward off a climbable extending below FLOOR_Y rises
+     * cleanly instead of snapping upward onto ground_snap, while downward
+     * motion below ground_snap still snaps to the floor. */
+    const RopeDecor deep_rope = {100.0f, 200.0f, 4};   /* bottom 305 > FLOOR_Y (252) */
+    const PlayerSurfaces on_deep = { .ropes = &deep_rope, .rope_count = 1, .world_w = TEST_WORLD_W };
+    const float ground_snap = (float)(FLOOR_Y - PLAYER_FRAME_H + PLAYER_FLOOR_SINK);
+    p = player_at(108.0f, ground_snap + 12.0f + PLAYER_PHYS_PAD_TOP);
+    player_apply_default_physics(&p);
+    player_handle_input(&p, NULL, PLAYER_INPUT_UP, 0, &on_deep);
+    CHECK(p.on_vine);
+    player_handle_input(&p, NULL, PLAYER_INPUT_JUMP, 0, &on_deep);
+    player_update(&p, GAME_FIXED_STEP, NULL, &on_deep, -1, &landed);
+    CHECK(!p.on_vine && !p.on_ground && p.vy < 0.0f && p.y < ground_snap + 12.0f);
+
+    p = player_at(108.0f, ground_snap + 12.0f + PLAYER_PHYS_PAD_TOP);
+    player_apply_default_physics(&p);
+    p.on_ground = 0;
+    p.vy = 40.0f;
+    player_update(&p, GAME_FIXED_STEP, NULL, &on_deep, -1, &landed);
+    CHECK(p.on_ground && p.vy == 0.0f && NEAR(p.y, ground_snap, 0.01f));
 
     /* Up together with Jump does not grab. */
     p = player_at(108.0f, 70.0f);
