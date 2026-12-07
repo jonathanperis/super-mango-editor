@@ -258,7 +258,7 @@ void apply_pending_text_input(UIState *ui)
 
     for (i = 0; i < ui->pending_text_length;) {
         unsigned char ch = (unsigned char)ui->pending_text_input[i];
-        int accepted = ch >= ' ' || (ch == '\n' && ui->edit_multiline);
+        int accepted = (ch >= ' ' && ch != 0x7F) || (ch == '\n' && ui->edit_multiline);
         size_t bytes = 1;
         if (ui->edit_type == UI_EDIT_TEXT) {
             /* Take one whole character.  Pasted text, or a lone surrogate
