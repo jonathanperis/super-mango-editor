@@ -35,18 +35,23 @@
  *            0.0 = static, 0.5 = half speed, 1.0 = full world speed.
  * opaque   : 1 when every pixel of the PNG has alpha 255 (the sky). Read
  *            once, at load time; such a layer is drawn without blending.
- * first_row, row_count : the band of PNG rows that has any visible pixel,
- *            also read once at load time. Only that band is drawn; the
- *            fully transparent rows above and below it are skipped.
+ * first_row, row_count : the band of PNG rows that has any visible pixel (also
+ *            trimmed above any later layer's contiguous opaque bottom band).
+ * first_col, col_count : the band of PNG columns that has any visible pixel.
+ * opaque_from_row      : lowest PNG row from which all remaining rows to the
+ *            bottom are full-width alpha 255 (tex_h if none).
  */
 typedef struct {
-    Texture2D *texture;     /* held from the asset cache; NULL = failed to load */
-    int          tex_w;     /* natural width  of the loaded PNG in pixels      */
-    int          tex_h;     /* natural height of the loaded PNG in pixels      */
-    float        speed;     /* parallax fraction: how fast this layer scrolls  */
-    int          opaque;    /* 1 = no transparent pixel; drawn unblended       */
-    int          first_row; /* first PNG row with a visible pixel              */
-    int          row_count; /* rows from first_row to the last visible one     */
+    Texture2D *texture;        /* held from the asset cache; NULL = failed load */
+    int          tex_w;        /* natural width  of the loaded PNG in pixels    */
+    int          tex_h;        /* natural height of the loaded PNG in pixels    */
+    float        speed;        /* parallax fraction: how fast this layer scrolls*/
+    int          opaque;       /* 1 = no transparent pixel; drawn unblended     */
+    int          first_row;    /* first PNG row to draw                         */
+    int          row_count;    /* number of PNG rows to draw                    */
+    int          first_col;    /* first PNG column with a visible pixel         */
+    int          col_count;    /* columns from first_col to last visible column */
+    int          opaque_from_row; /* contiguous bottom-opaque start (tex_h = none)*/
 } ParallaxLayer;
 
 /*

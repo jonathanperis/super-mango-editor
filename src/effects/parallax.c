@@ -12,6 +12,7 @@
  *   Loop runs while dx < GAME_W, guaranteeing full coverage with no gaps.
  */
 
+#include <math.h>       /* ceilf                                  */
 #include <stdio.h>      /* fprintf, stderr                        */
 
 #include "parallax.h"
@@ -57,20 +58,66 @@ static const struct {
 /* ------------------------------------------------------------------ */
 
 /*
- * measure_layer — Find out, once, whether the layer's PNG is opaque and
- * which band of its rows has anything to show.
- *
- * This decodes the file again (the asset cache decoded it once to upload
- * the texture), only while the level loads: well under a millisecond,
- * against a saving on every frame drawn afterwards. If the file cannot be
- * read again, the layer keeps all of its rows and is drawn as before.
+ * measure_layer — Populate alpha visibility bounds once from cached image
+ * metrics. Falls back to full-texture bounds if metrics cannot be read.
  */
-static void measure_layer(ParallaxLayer *layer, const char *path)
+static void measure_layer(ParallaxLayer *layer, AssetCache *cache, const char *path)
 {
-    layer->opaque    = image_file_is_opaque(path);
-    layer->first_row = 0;
-    layer->row_count = layer->tex_h;
-    image_file_visible_rows(path, &layer->first_row, &layer->row_count);
+    layer->opaque          = 0;
+    layer->first_row       = 0;
+    layer->row_count       = layer->tex_h;
+    layer->first_col       = 0;
+    layer->col_count       = layer->tex_w;
+    layer->opaque_from_row = layer->tex_h;
+
+    ImageMetrics metrics;
+    if (!asset_cache_texture_metrics(cache, path, &metrics)) return;
+
+    layer->opaque          = metrics.opaque;
+    layer->first_row       = metrics.first_row;
+    layer->row_count       = metrics.row_count;
+    layer->first_col       = metrics.first_col;
+    layer->col_count       = metrics.col_count;
+    layer->opaque_from_row = metrics.opaque_from_row;
+}
+
+/*
+ * trim_occluded_layers — Trim the bottom of each layer where any later layer's
+ * contiguous full-width opaque bottom band completely covers it on screen.
+ *
+ * All layers stretch to GAME_H vertically and tile edge-to-edge horizontally,
+ * so a later layer whose rows [opaque_from_row .. tex_h - 1] have alpha 255
+ * hides everything below screen Y = opaque_from_row * GAME_H / tex_h. We keep
+ * 1 extra row on earlier layers (when opaque_y > 0) to prevent 1-px subpixel
+ * seams between differing vertical step scales.
+ */
+static void trim_occluded_layers(ParallaxSystem *ps)
+{
+    for (int i = 0; i < ps->count; i++) {
+        ParallaxLayer *layer = &ps->layers[i];
+        if (!layer->texture || layer->tex_h <= 0 || layer->row_count <= 0) continue;
+
+        float min_opaque_y = (float)GAME_H;
+        for (int j = i + 1; j < ps->count; j++) {
+            const ParallaxLayer *later = &ps->layers[j];
+            if (!later->texture || later->tex_w <= 0 || later->tex_h <= 0) continue;
+            if (later->opaque_from_row >= later->tex_h) continue;
+
+            float opaque_y = (float)later->opaque_from_row * (float)GAME_H / (float)later->tex_h;
+            if (opaque_y < min_opaque_y) min_opaque_y = opaque_y;
+        }
+
+        if (min_opaque_y <= 0.0f) {
+            layer->row_count = 0;
+        } else if (min_opaque_y < (float)GAME_H) {
+            int keep_end = (int)ceilf(min_opaque_y * (float)layer->tex_h / (float)GAME_H) + 1;
+            int vis_end = layer->first_row + layer->row_count;
+            if (keep_end < vis_end) {
+                layer->row_count = (keep_end > layer->first_row)
+                                   ? (keep_end - layer->first_row) : 0;
+            }
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -93,13 +140,7 @@ void parallax_init(ParallaxSystem *ps, AssetCache *cache)
     for (int i = 0; i < LAYER_COUNT; i++) {
         ParallaxLayer *layer = &ps->layers[i];
 
-        layer->speed   = LAYER_CONFIG[i].speed;
-        layer->tex_w   = 0;
-        layer->tex_h   = 0;
-        layer->texture = NULL;
-        layer->opaque  = 0;
-        layer->first_row = 0;
-        layer->row_count = 0;
+        *layer = (ParallaxLayer){ .speed = LAYER_CONFIG[i].speed };
 
         /*
          * Get the image from the asset cache: decoded and uploaded to GPU
@@ -119,8 +160,10 @@ void parallax_init(ParallaxSystem *ps, AssetCache *cache)
          */
         layer->tex_w = layer->texture->width;
         layer->tex_h = layer->texture->height;
-        measure_layer(layer, LAYER_CONFIG[i].path);
+        measure_layer(layer, cache, LAYER_CONFIG[i].path);
     }
+
+    trim_occluded_layers(ps);
 }
 
 /* ------------------------------------------------------------------ */
@@ -141,13 +184,7 @@ void parallax_init_from_def(ParallaxSystem *ps, AssetCache *cache,
     for (int i = 0; i < count; i++) {
         ParallaxLayer *layer = &ps->layers[i];
 
-        layer->speed   = speeds[i];
-        layer->tex_w   = 0;
-        layer->tex_h   = 0;
-        layer->texture = NULL;
-        layer->opaque  = 0;
-        layer->first_row = 0;
-        layer->row_count = 0;
+        *layer = (ParallaxLayer){ .speed = speeds[i] };
 
         layer->texture = asset_cache_texture_acquire(cache, paths[i]);
         if (!layer->texture) {
@@ -157,8 +194,10 @@ void parallax_init_from_def(ParallaxSystem *ps, AssetCache *cache,
 
         layer->tex_w = layer->texture->width;
         layer->tex_h = layer->texture->height;
-        measure_layer(layer, paths[i]);
+        measure_layer(layer, cache, paths[i]);
     }
+
+    trim_occluded_layers(ps);
 }
 
 /* ------------------------------------------------------------------ */
@@ -229,8 +268,9 @@ void parallax_render(const ParallaxSystem *ps, int cam_x)
     for (int i = 0; i < ps->count; i++) {
         const ParallaxLayer *layer = &ps->layers[i];
 
-        /* Skip layers that failed to load */
-        if (!layer->texture || layer->tex_w <= 0) continue;
+        /* Skip layers that failed to load or are completely occluded/empty */
+        if (!layer->texture || layer->tex_w <= 0 ||
+            layer->row_count <= 0 || layer->col_count <= 0) continue;
 
         /* Horizontal scroll offset for this layer, in [0, tex_w). */
         int offset = parallax_layer_offset(layer, cam_x);
@@ -251,26 +291,29 @@ void parallax_render(const ParallaxSystem *ps, int cam_x)
          *
          * dx starts at -offset: the leftmost tile is shifted partially
          * off-screen to the left so its visible right edge aligns seamlessly
-         * with the next tile.  The loop advances by tex_w until the right
-         * edge of the canvas (GAME_W) is covered.
+         * with the next tile. Tiles whose visible column band falls entirely
+         * outside [0, GAME_W) are skipped before submitting a quad.
          */
         for (int dx = -offset; dx < GAME_W; dx += layer->tex_w) {
+            int draw_x = dx + layer->first_col;
+            if (draw_x + layer->col_count <= 0 || draw_x >= GAME_W) continue;
+
             /*
              * dst — destination rect on the logical canvas.
-             *   x = dx        : screen position (may be negative for the first tile)
-             *   y = 0         : always anchored to the top of the canvas
-             *   w = layer->tex_w : natural width; no horizontal scaling
-             *   h = GAME_H    : stretch to full canvas height (216 → 300 px)
+             *   x = dx           : screen position (may be negative for the first tile)
+             *   y = 0            : always anchored to the top of the canvas
+             *   w = layer->tex_w : natural width; no horizontal scaling (1:1)
+             *   h = GAME_H       : stretch to full canvas height (216 → 300 px)
              */
             IntRect dst = { dx, 0, layer->tex_w, GAME_H };
 
             /*
-             * Draw only the layer's visible rows, where they land in the
-             * full stretch; the transparent rows around them would not
-             * change a single pixel.
+             * Draw only the layer's visible region (cropped vertically, pruned
+             * behind later opaque bands, and cropped horizontally to non-empty
+             * columns).
              */
-            sprite_draw_rows(layer->texture, layer->first_row, layer->row_count,
-                             &dst, WHITE);
+            sprite_draw_region(layer->texture, layer->first_col, layer->first_row,
+                               layer->col_count, layer->row_count, &dst, WHITE);
         }
 
         if (opaque) {
@@ -292,13 +335,7 @@ void parallax_cleanup(ParallaxSystem *ps, AssetCache *cache)
 {
     for (int i = 0; i < ps->count; i++) {
         asset_cache_texture_release(cache, ps->layers[i].texture);
-        ps->layers[i].texture = NULL;
-        ps->layers[i].tex_w = 0;
-        ps->layers[i].tex_h = 0;
-        ps->layers[i].speed = 0.0f;
-        ps->layers[i].opaque = 0;
-        ps->layers[i].first_row = 0;
-        ps->layers[i].row_count = 0;
+        ps->layers[i] = (ParallaxLayer){0};
     }
     ps->count = 0;
 }

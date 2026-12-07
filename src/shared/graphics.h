@@ -114,6 +114,30 @@ void texture_note_use(unsigned int texture_id);
 int texture_take_switches(void);
 
 /*
+ * ImageMetrics — Single-pass alpha summary of an image file.
+ *
+ * opaque          : 1 when every pixel has alpha 255 (no transparency).
+ * first_row/count : vertical band of rows with at least one pixel alpha > 0
+ *                   (0, 0 when the entire image is transparent).
+ * first_col/count : horizontal band of columns with at least one pixel
+ *                   alpha > 0 (0, 0 when the entire image is transparent).
+ * opaque_from_row : lowest y where every row in [y .. height - 1] has all
+ *                   pixels alpha == 255, or height if the bottom row is not opaque.
+ */
+typedef struct {
+    int opaque;
+    int first_row;
+    int row_count;
+    int first_col;
+    int col_count;
+    int opaque_from_row;
+} ImageMetrics;
+
+/* Decode an image file once and fill *out; returns 0 on read failure
+ * (leaving *out untouched), 1 on success. Defined in texture.c. */
+int image_file_metrics(const char *path, ImageMetrics *out);
+
+/*
  * image_file_is_opaque — 1 when every pixel of the image file has alpha 255.
  *
  * An opaque image hides whatever is behind it, so it can be drawn without
@@ -196,6 +220,35 @@ static inline void sprite_draw(const Texture2D *texture, const IntRect *source,
 }
 
 /*
+ * sprite_draw_region — Draw only source box (first_col, first_row, col_count,
+ * row_count) of a texture, positioned where it lands when the full texture
+ * is stretched over dest. Empty bands (col_count <= 0 or row_count <= 0) draw
+ * nothing and avoid calling texture_note_use.
+ */
+static inline void sprite_draw_region(const Texture2D *texture,
+                                      int first_col, int first_row,
+                                      int col_count, int row_count,
+                                      const IntRect *dest, Color tint)
+{
+    if (!texture || !dest || col_count <= 0 || row_count <= 0 ||
+        texture->width <= 0 || texture->height <= 0) return;
+    texture_note_use(texture->id);
+    float scale_x = (float)dest->w / (float)texture->width;
+    float scale_y = (float)dest->h / (float)texture->height;
+    int full_cols = (first_col == 0 && col_count == texture->width);
+    int full_rows = (first_row == 0 && row_count == texture->height);
+    Rectangle src = {(float)first_col, (float)first_row,
+                     (float)col_count, (float)row_count};
+    Rectangle dst = {
+        full_cols ? (float)dest->x : (float)dest->x + (float)first_col * scale_x,
+        full_rows ? (float)dest->y : (float)dest->y + (float)first_row * scale_y,
+        full_cols ? (float)dest->w : (float)col_count * scale_x,
+        full_rows ? (float)dest->h : (float)row_count * scale_y
+    };
+    DrawTexturePro(*texture, src, dst, (Vector2){0.0f, 0.0f}, 0.0f, tint);
+}
+
+/*
  * sprite_draw_rows — Draw only rows [first_row, first_row + row_count) of a
  * texture, exactly where they land when the whole texture is stretched over
  * dest.
@@ -214,12 +267,6 @@ static inline void sprite_draw(const Texture2D *texture, const IntRect *source,
 static inline void sprite_draw_rows(const Texture2D *texture, int first_row, int row_count,
                                     const IntRect *dest, Color tint)
 {
-    if (row_count <= 0) return;
-    texture_note_use(texture->id);
-    /* Screen pixels per texture row, e.g. 300 / 216 for a background layer. */
-    float scale_y = (float)dest->h / (float)texture->height;
-    Rectangle src = {0.0f, (float)first_row, (float)texture->width, (float)row_count};
-    Rectangle dst = {(float)dest->x, (float)dest->y + (float)first_row * scale_y,
-                     (float)dest->w, (float)row_count * scale_y};
-    DrawTexturePro(*texture, src, dst, (Vector2){0.0f, 0.0f}, 0.0f, tint);
+    if (!texture || !dest || row_count <= 0) return;
+    sprite_draw_region(texture, 0, first_row, texture->width, row_count, dest, tint);
 }

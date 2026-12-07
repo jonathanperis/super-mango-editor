@@ -96,10 +96,12 @@ static void *cache_acquire(AssetCache *cache, AssetKind kind, const char *path)
     if (!asset) return NULL;
 
     entry = &cache->entries[cache->count++];
-    entry->kind = kind;
+    *entry = (CachedAsset){
+        .kind = kind,
+        .asset = asset,
+        .holders = 1,
+    };
     memcpy(entry->path, path, strlen(path) + 1);
-    entry->asset = asset;
-    entry->holders = 1;
     return asset;
 }
 
@@ -149,6 +151,22 @@ Texture2D *asset_cache_texture_acquire(AssetCache *cache, const char *path)
 void asset_cache_texture_release(AssetCache *cache, Texture2D *texture)
 {
     cache_release(cache, ASSET_TEXTURE, texture);
+}
+
+int asset_cache_texture_metrics(AssetCache *cache, const char *path, ImageMetrics *out)
+{
+    if (!path || !out) return 0;
+    if (!cache) return image_file_metrics(path, out);
+
+    CachedAsset *entry = cache_find_path(cache, ASSET_TEXTURE, path);
+    if (!entry) return image_file_metrics(path, out);
+
+    if (!entry->has_metrics) {
+        if (!image_file_metrics(path, &entry->metrics)) return 0;
+        entry->has_metrics = 1;
+    }
+    *out = entry->metrics;
+    return 1;
 }
 
 SoundEffect *asset_cache_sound_acquire(AssetCache *cache, const char *path)

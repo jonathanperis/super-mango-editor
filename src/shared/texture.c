@@ -54,46 +54,69 @@ void texture_unload(Texture2D *texture)
 #endif
 }
 
-int image_file_is_opaque(const char *path)
+int image_file_metrics(const char *path, ImageMetrics *out)
 {
+    if (!path || !out) return 0;
     Image image = LoadImage(path);
-    if (!IsImageValid(image)) return 0;
-    Color *pixels = LoadImageColors(image);  /* RGBA8, whatever the file held */
-    int opaque = pixels != NULL;
-    for (int i = 0; opaque && i < image.width * image.height; i++)
-        if (pixels[i].a < 255) opaque = 0;
-    UnloadImageColors(pixels);
-    UnloadImage(image);
-    return opaque;
-}
-
-int image_file_visible_rows(const char *path, int *first_row, int *row_count)
-{
-    Image image = LoadImage(path);
-    if (!IsImageValid(image)) return 0;
+    if (!IsImageValid(image) || image.width <= 0 || image.height <= 0) {
+        if (IsImageValid(image)) UnloadImage(image);
+        return 0;
+    }
     Color *pixels = LoadImageColors(image);  /* RGBA8, whatever the file held */
     if (!pixels) {
         UnloadImage(image);
         return 0;
     }
-    /* Walk the rows top to bottom and remember the first and the last one
-     * that has at least one pixel with some alpha. */
-    int first = -1, last = -1;
-    for (int y = 0; y < image.height; y++) {
-        const Color *row = &pixels[y * image.width];
-        for (int x = 0; x < image.width; x++) {
-            if (row[x].a > 0) {
-                if (first < 0) first = y;
-                last = y;
-                break;
+
+    const int w = image.width;
+    const int h = image.height;
+    int min_r = h, max_r = -1;
+    int min_c = w, max_c = -1;
+    /* Any row at or above the last row containing alpha < 255 breaks full
+     * bottom-edge opacity; everything strictly below it is solid alpha 255. */
+    int last_non_opaque_row = -1;
+
+    for (int y = 0; y < h; y++) {
+        const Color *row = &pixels[y * w];
+        for (int x = 0; x < w; x++) {
+            unsigned char a = row[x].a;
+            if (a > 0) {
+                if (y < min_r) min_r = y;
+                if (y > max_r) max_r = y;
+                if (x < min_c) min_c = x;
+                if (x > max_c) max_c = x;
+            }
+            if (a < 255) {
+                last_non_opaque_row = y;
             }
         }
     }
+
     UnloadImageColors(pixels);
     UnloadImage(image);
-    /* A fully transparent image has no visible rows: count 0, draw nothing. */
-    *first_row = first < 0 ? 0 : first;
-    *row_count = first < 0 ? 0 : last - first + 1;
+
+    out->opaque          = (last_non_opaque_row < 0);
+    out->first_row       = (max_r < 0) ? 0 : min_r;
+    out->row_count       = (max_r < 0) ? 0 : (max_r - min_r + 1);
+    out->first_col       = (max_c < 0) ? 0 : min_c;
+    out->col_count       = (max_c < 0) ? 0 : (max_c - min_c + 1);
+    out->opaque_from_row = last_non_opaque_row + 1;
+    return 1;
+}
+
+int image_file_is_opaque(const char *path)
+{
+    ImageMetrics metrics;
+    return image_file_metrics(path, &metrics) ? metrics.opaque : 0;
+}
+
+int image_file_visible_rows(const char *path, int *first_row, int *row_count)
+{
+    ImageMetrics metrics;
+    if (!image_file_metrics(path, &metrics)) return 0;
+    /* Preserve empty-image (0, 0) semantics and keep caller defaults on error. */
+    if (first_row) *first_row = metrics.first_row;
+    if (row_count) *row_count = metrics.row_count;
     return 1;
 }
 
