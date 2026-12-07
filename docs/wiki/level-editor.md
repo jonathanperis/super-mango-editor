@@ -47,7 +47,7 @@ file to learn the tools.
 | Area | Size | Contents |
 |------|------|----------|
 | Toolbar | 1280 × 32 px | Tool selector (Select / Place / Delete), Grid and Debug toggles, zoom dropdown, Campaign (lit while the [Campaign View](#campaign-view) is open; clicking it then closes the view), Contrast (lit while on: every panel, button and field switches to a high-contrast style, black with white outlines and text at 7:1 or more; the level canvas keeps its colours; remembered for the next session), Fog (lit while the fog layers are drawn over the canvas), Entities (lit while the [Entities list](#entities-list) is open), file buttons (New, Open, Save As, Save), Play (Stop while a playtest runs). The current tool and every toggle that is on (Grid, Debug, Campaign, Contrast, Fog, Entities) are drawn in the selected colour, with a yellow outline in high contrast |
-| Canvas | 896 × 656 px | Scrollable level view with zoom. All entity types drawn at game-accurate sizes, over the level's background layers drawn as the game draws them (each scrolls with the view at its own speed); the toolbar's **Fog** toggle adds the fog layers (held still); the space outside the level (left of 0, past its last screen, below its height) is darkened |
+| Canvas | 896 × 656 px | Scrollable level view with zoom. All entity types drawn at game-accurate sizes, over the level's background layers drawn as the game draws them (each scrolls with the view at its own speed), and foreground strips drawn in list order inside floor gaps (falling back to `#1A6BA0` when empty or unloaded); the toolbar's **Fog** toggle adds the fog layers (held still); the space outside the level (left of 0, past its last screen, below its height) is darkened |
 | Panel | 384 × 656 px | Level config (at most half the column), entity palette and properties inspector, as collapsible sections that follow the tool: with an entity selected and the Select or Delete tool, the palette folds to its title (clicking it takes up Place) and the selection's properties fill the rest of the column, scrolling when they are taller; with Place, the palette fills the column above a 200 px properties panel |
 | Status bar | 1280 × 32 px | Cursor world coordinates, snap-to-grid state, active tool, validation summary, entity count (every placement except the player spawn), current filename with ` *` when modified, latest status message (a message too long for the bar ends in `...`; rest the pointer on it to read all of it, as with a long validation message in the side panel); under the canvas, in its bottom rows, the [minimap](#minimap) |
 
@@ -124,8 +124,14 @@ redoing a paste or duplicate selects all the copies again. The Delete tool and
 right-click also act on the whole selection when the entity they hit is part
 of it (on anything else they delete just that entity). A rail
 deleted together with the spike blocks and platforms riding it goes after them,
-so the pair can be deleted (alone, a ridden rail is refused). The Properties
-panel shows `N selected` with a count per type instead of fields.
+so the pair can be deleted (alone, a ridden rail is refused). When every
+selected entity has the same table-driven type (21 of the 31 types, listed in
+`s_row_tables` and drawn by `draw_table_properties()`), the Properties panel
+shows that type's editable fields (`N x <Type>`); for a mixed selection, or
+several entities of one of the 9 multi-placeable custom-panel types (Floor Gap,
+Checkpoint, Platform, Blue Flame, Fire Flame, Float Platform, and the three
+Bouncepad tiers), it falls back to `N selected` with a count per type instead
+of fields.
 
 Dragging keeps the point you grabbed under the cursor and starts only after the
 cursor moves 3 canvas pixels, so a plain click selects without moving anything.
@@ -167,7 +173,7 @@ shortcuts accept Command on macOS as well as Ctrl.
 
 If a hand-edited file or a property field leaves the level invalid, the canvas
 keeps drawing it with a red banner along the canvas's bottom edge, `The game
-cannot load this level yet: <error>` (click it to go to the field, as the
+cannot load this level yet: <error> (click to fix)` (click it to go to the field, as the
 status bar's summary does), and stays editable; an edit is refused only when it would add an
 error the level did not have. Only a problem the preview cannot draw past (an
 array count, the screen count, or the size of a platform, rail, spike strip,
@@ -242,7 +248,7 @@ The right panel lists all **31 placeable entity types** (`ENT_COUNT`) in collaps
 | Surfaces | Platform, Float Platform, Bridge, Bouncepad Small, Bouncepad Medium, Bouncepad High |
 | Decorations | Vine, Ladder, Rope |
 
-Palette rows are text labels; clicking one selects that type and switches to the Place tool. On the canvas, the placement ghost under the cursor uses the in-game sprite; which sprite, which part of its sheet and what size come from the same table row. Checkpoints use the editor's primitive marker instead, because they have no sprite asset.
+Every palette row draws an 18×18 thumbnail of its entity sprite (or an 18×18 coloured swatch — blue `#1A6BA0` for `ENT_FLOOR_GAP`, amber for `ENT_CHECKPOINT`, green `#00AA00` for `ENT_RAIL` — for the three types without a sprite texture) beside the text label; clicking one selects that type and switches to the Place tool. On the canvas, the placement ghost under the cursor uses the in-game sprite (which sprite, which part of its sheet and what size come from the same table row) at 50% opacity, or primitive shapes for the three non-sprite types: `ENT_CHECKPOINT` draws the small amber flag-pole marker, while `ENT_FLOOR_GAP` and `ENT_RAIL` draw semi-transparent blue and green rectangles.
 
 ---
 
@@ -289,7 +295,7 @@ rows.
 
 ## Properties Inspector
 
-When one entity is selected with the Select tool, the Properties panel displays its editable fields (with several selected of different types it shows how many of each type instead; with several of **one** type it shows that type's fields with the primary entity's values, and a value typed into a field is given to every selected entity as one undo step however the field is left (`Enter`, `Tab`, a click elsewhere, `Ctrl+S`, `F5` or Undo), or to none of them, with the reason in the status bar, when it would add a validation error to any). All fields match the TOML schema exactly — what you see in the inspector is what gets written to the file. The labels read as words (`Patrol left:` for `patrol_x0`, `Start frame:` for `frame_index`); resting the pointer on one shows what the value means, its unit and the TOML key, for example `Left end of the patrol, in pixels (patrol_x0)`.
+When one entity is selected with the Select tool, the Properties panel displays its editable fields. With several selected of different types — or several of one of the 9 multi-placeable custom-panel types that have no `s_row_tables` entry (Floor Gap, Checkpoint, Platform, Blue Flame, Fire Flame, Float Platform, and the three Bouncepad tiers) — it shows `N selected` with how many of each type instead. With several of **one** table-driven type (any of the 21 types in `s_row_tables`, using `draw_table_properties()`), it shows that type's fields (`N x <Type>`) with the primary entity's values, and a value typed into a field is given to every selected entity as one undo step however the field is left (`Enter`, `Tab`, a click elsewhere, `Ctrl+S`, `F5` or Undo), or to none of them, with the reason in the status bar, when it would add a validation error to any. All fields match the TOML schema exactly — what you see in the inspector is what gets written to the file. The labels read as words (`Patrol left:` for `patrol_x0`, `Start frame:` for `frame_index`); resting the pointer on one shows what the value means, its unit and the TOML key, for example `Left end of the patrol, in pixels (patrol_x0)`.
 
 **Example — Spider:**
 - `x`, `vx`, `patrol_x0`, `patrol_x1`, `frame_index`
@@ -360,11 +366,15 @@ hold a value that saving would then reject.
 - Collapsible Background Layers, Foreground Layers and Fog Layers lists (up
   to 8, 8 and 4 rows). Each row has the layer's image, its scroll speed and
   three small buttons: `^` moves the row up, `v` moves it down and `x` removes
-  that row. Layers are drawn in list order, first row furthest back, so moving
-  a row changes the canvas preview at once. `^` is switched off on the first
-  row and `v` on the last. Under the rows, `+ Add` appends a layer and
-  `- Remove Last` drops the last one. Every one of these clicks is one undo
-  step (`Undid: changed level settings`).
+  that row. In the canvas preview, **Background Layers** render in list order
+  (first row furthest back), each scrolling with the view at its own speed;
+  **Foreground Layers** render their loaded strips in list order inside floor
+  gaps (falling back to `#1A6BA0` rectangles when empty or unloaded); and **Fog
+  Layers** render in list order (held still) when the toolbar's **Fog** toggle
+  is on — so reordering or editing a row changes the canvas preview at once.
+  `^` is switched off on the first row and `v` on the last. Under the rows,
+  `+ Add` appends a layer and `- Remove Last` drops the last one. Every one of
+  these clicks is one undo step (`Undid: changed level settings`).
 
 The player start and the floor gaps are canvas entities: move the Player Spawn
 marker, and place or delete Floor Gap entities. A floor gap's `x` field rounds
@@ -421,7 +431,7 @@ it never reaches the canvas or the fields under the list.
 | Pan left / right | Mouse wheel over the canvas, or a trackpad's sideways swipe |
 | Pan up / down | `Shift + Mouse Wheel` over the canvas (at 3× and 5× the 300 px world is taller than the canvas); macOS reports Shift+wheel as horizontal scroll, which also pans up/down here |
 | Drag the view | Hold the middle mouse button, or `Space` with the left button, and drag over the canvas (the level follows the pointer; nothing is placed or selected) |
-| Change zoom | Toolbar dropdown (zooms around the canvas centre) or `Ctrl + Mouse Wheel` (zooms around the cursor; ¼×, ½×, 1×, 2×, 3×, 5×, stopping at ¼× and 5×) |
+| Change zoom | Toolbar dropdown (zooms around the canvas centre) or `Ctrl + Mouse Wheel` (`INPUT_CTRL` only, not Command on macOS; zooms around the cursor; ¼×, ½×, 1×, 2×, 3×, 5×, stopping at ¼× and 5×) |
 | Zoom to fit | `F`, or **Zoom: Fit** in the toolbar list: the largest zoom that shows the whole level, scrolled to its start; a level too long even for ¼× gets the exact zoom that shows it (the status bar gives it in per cent) |
 | Select everything | `Ctrl+A` on the canvas (up to 64 entities, the most a selection holds; the status bar says when there are more) |
 | Cut | `Ctrl+X`: copy the selection, then delete it (`Ctrl+V` pastes it back) |
@@ -464,7 +474,7 @@ While any leftover copy is waiting, the status bar shows **Recovery: N (Ctrl+R)*
 | Paste (offset from original) | `Ctrl+V` |
 | Duplicate the selection (offset, clipboard untouched) | `Ctrl+D` |
 
-`Ctrl+C` copies the whole selection. Each pasted entity is moved a little so it does not hide the original: exactly where dragging it 24 px right and 24 px down would put it (things whose height comes from the floor or water move only right, floor gaps one whole gap width), except rail riders, which step along their rail, and the pasted copies become the selection. A rail copied together with its riders pastes as a new rail carrying the copied riders. A paste is all or nothing: if one copy cannot be added, none is. Each further
+`Ctrl+C` copies the whole selection. Each pasted entity is moved a little so it does not hide the original: exactly where dragging it 24 px right and 24 px down would put it (things whose height comes from the floor or water move only right, floor gaps one whole gap width), except rail riders, which step along their rail, and the pasted copies become the selection. For a copied singleton (Player Spawn or Last Star), `Ctrl+V` moves the existing singleton by that 24 px offset (recording `CMD_MOVE`) rather than creating a second one. A rail copied together with its riders pastes as a new rail carrying the copied riders. A paste is all or nothing: if one copy cannot be added, none is. Each further
 `Ctrl+V` steps one more offset from the previous copy, so repeated pastes lay
 out a row instead of stacking on one spot; a new `Ctrl+C` starts again from the
 copied entity.
@@ -475,8 +485,11 @@ again keeps stepping. A rail rider stays on its own rail. The Player Spawn and
 the Last Star exist once per level and are not duplicated.
 
 Place, drag and Paste clamp entities into the world (patrol ranges included, and a
-pasted spike block's `t_offset` wraps onto its rail). Paste is refused while the
-level has validation errors. A copied rail rider remembers the rail it rode, so
+pasted spike block's `t_offset` wraps onto its rail). Paste and Duplicate refuse up
+front if the level has `level_validate_preview()` errors (bad counts, `screen_count`,
+or preview-blocking sizes), and each inserted copy is refused if adding it would
+introduce a new validation error (non-preview errors already in the level do not
+block Paste or Duplicate unless an insert adds a new error). A copied rail rider remembers the rail it rode, so
 a paste re-attaches it to that rail even after the rail was moved or other rails
 were deleted, and never to an identical rail next to it. Pasted into another
 level, it attaches to a rail with the same shape and position. When an entity
@@ -511,14 +524,14 @@ Enabling **Debug Mode** in the toolbar adds `--debug` to the game launch, showin
 |--------|--------|
 | Up / Down | Move the selected row (click a row to select it) |
 | Remove | Take the selected level out of the campaign; its file is not touched |
-| Add level... | Pick a level file with the native picker; it must sit directly in `levels/` (the [level-reference rule](../level-design/#level-references)) and not be listed already |
+| Add level... | Pick a level file with the native picker; it must sit directly in `levels/` (the [level-reference rule](../level-design/#level-references)), not be listed already, and keep the campaign within 128 levels (`CAMPAIGN_MAX_LEVELS`) |
 | Link in order | Set every listed level's `[last_star].next_phase` to the row below it, and clear the last one's, so the chain matches the order shown |
 | Undo (`Ctrl+Z`) / Redo (`Ctrl+Y` or `Ctrl+Shift+Z`) | Take back the last edit made in the view, or make it again (see below). Each is drawn dim, and takes no click, while there is nothing for it to do |
 | Save (`Ctrl+S`) | Write each level whose name or `next_phase` changed, and the manifest, to temporary files first; replace the real files only once all of them are written |
 | Revert | Throw away every unsaved change in the view (a name being typed included) by reading the manifest and its levels again; with unsaved changes the first Revert only warns, the second reverts |
 | Close (`Esc`, `Ctrl+M`, or the toolbar's lit Campaign button) | Back to the level; with unsaved campaign changes the first Close (or quit) only warns, the second discards them. A first `Esc` while a name is being typed only cancels the typing |
 
-Save is refused while the rules find something this view can fix: a campaign-wide problem, or a level that is out of order or has no name (Link in order fixes the order). A listed file that does not load is the file's own problem and may stay listed; the menu shows it disabled. Before writing anything, and again right before replacing the files, Save checks that every file it would rewrite (each changed level and the manifest itself) still holds what the view read when it opened, so a file changed by another program is never overwritten; it also refuses to rewrite the level open in the editor while that level has unsaved changes, and reloads it afterwards when it was clean. That reload keeps the level's undo history: undoing or redoing a Level Config step recorded before the Save leaves the `name` and `next_phase` the campaign wrote, unless that step itself changed them. A failure while writing the temporary files changes nothing on disk. The replacing itself is one quick rename per file, so it can fail half-way only if the system refuses a rename (a full disk, a file locked by another program on Windows); the status bar then says how many files were written and which one failed (`Campaign partly saved: 2 of 4 files written; writing levels/b.toml failed`), and the next Save writes the rest. If Windows moved a file aside and then could not move the new one in, the temporary file is the only complete copy: it is kept, and the status bar names it (`Campaign partly saved (1 of 4 files written). Save incomplete: the new levels/b.toml is safe in <path>`). A name typed but not yet applied counts as an unsaved change, so the title shows ` *` and quitting asks first. When the list is longer than the view, the mouse wheel over it scrolls the rows. While the view is open, clicks on it never reach the canvas and level shortcuts are ignored.
+Save is refused while the rules find something this view can fix: a campaign-wide problem, or a level whose `next_phase` is out of order (Link in order fixes the order). Clearing a level's `name` in Campaign View does not block Save: the menu falls back to the level's filename stem, and saving writes `"Untitled"` (`LEVEL_UNTITLED_NAME`). A listed file that does not load is the file's own problem and may stay listed; the menu shows it disabled. Before writing anything, and again right before replacing the files, Save checks that every file it would rewrite (each changed level and the manifest itself) still holds what the view read when it opened, so a file changed by another program is never overwritten; it also refuses to rewrite the level open in the editor while that level has unsaved changes, and reloads it afterwards when it was clean. That reload keeps the level's undo history: undoing or redoing a Level Config step recorded before the Save leaves the `name` and `next_phase` the campaign wrote, unless that step itself changed them. A failure while writing the temporary files changes nothing on disk. The replacing itself is one quick rename per file, so it can fail half-way only if the system refuses a rename (a full disk, a file locked by another program on Windows); the status bar then says how many files were written and which one failed (`Campaign partly saved: 2 of 4 files written; writing levels/b.toml failed`), and the next Save writes the rest. If Windows moved a file aside and then could not move the new one in, the temporary file is the only complete copy: it is kept, and the status bar names it (`Campaign partly saved (1 of 4 files written). Save incomplete: the new levels/b.toml is safe in <path>`). A name typed but not yet applied counts as an unsaved change, so the title shows ` *` and quitting asks first. When the list is longer than the view, the mouse wheel over it scrolls the rows. While the view is open, clicks on it never reach the canvas and level shortcuts are ignored.
 
 The buttons sit in one row along the bottom, in the table's order.
 
@@ -593,21 +606,21 @@ The editor uses focused modules in `src/editor/` and shared persistence/UI code 
 | `editor_validation.c` / `editor_validation.h` | In-memory level validation report used by status, save, autosave, and playtest |
 | `canvas.c` / `canvas.h` | Level preview rendering, `canvas_screen_to_world`, grid overlay |
 | `palette.c` / `palette.h` | Entity palette panel — category rows, type selection, a thumbnail of each entity's sprite (its first frame, trimmed to the art); a new type to place opens its category and scrolls into view |
-| `properties.c` / `properties.h`, `properties_entities.c`, `properties_config.c` | Property inspector panel — one `draw_<type>_properties()` function per entity type, chosen from the `s_property_panels` table, plus Level Config drawn by one `config_*` helper per settings group |
+| `properties.c` / `properties.h`, `properties_entities.c`, `properties_config.c` | Property inspector panel — `s_property_panels` maps 21 table-driven entity types to `draw_table_properties()` (`s_row_tables`) and 10 custom-panel types to `draw_<type>_properties()`, plus Level Config drawn by one `config_*` helper per settings group |
 | `asset_choices.c` / `asset_choices.h` | The files each asset dropdown offers. `editor_ui_test` fails when a file in `assets/sprites/backgrounds`, `foregrounds`, `levels` or `assets/sounds/levels` is missing from its list; a level path no list names shows its file name in the dropdown |
 | `tools.c` / `tools.h`, `tools_bounds.c`, `tools_place.c`, `tools_drag.c`, `tools_nudge.c` | Mouse interaction for Select / Place / Delete tools. Clamp and move are `tools_bounds.c`, new entities `tools_place.c`, the drag `tools_drag.c`, arrow keys `tools_nudge.c` |
 | `hit_test.c` / `hit_test.h` | Entity rectangles shared by click hit-testing and the selection outline; reverse-draw-order hit test |
 | `entity_meta.c` / `entity_meta.h` | The per-type table (names, category, capacity, where the placements live in `LevelDef`, the placement-ghost sprite) and the shared read/insert/remove helpers used by tools, undo and paste |
 | `src/shared/ui.c` / `ui.h`, `ui_widgets.c`, `ui_scroll.c` | Immediate-mode UI widget library shared with game settings. Widgets are `ui_widgets.c`; scrolling is `ui_scroll.c` |
 | `undo.c` / `undo.h` | Undo stack and `PlacementData` clipboard union |
-| `src/shared/serializer.h`, `serializer_load.c`, `serializer_load_*.c` | Public TOML API and staged parsing into `LevelDef`, including strict checkpoints |
+| `src/shared/serializer.h`, `serializer.c`, `serializer_load.c`, `serializer_load_header.c`, `serializer_schema.c`, `serializer_validate.c`, `serializer_types.c` | Public TOML API, schema table, strict validation, type helpers and staged parsing into `LevelDef`, including strict checkpoints |
 | `src/shared/serializer_save.c`, `serializer_emit.c`, `serializer_io.c` | TOML emission and atomic file persistence |
 | `file_dialog.c` | Native OS file pickers for Open and Save As (macOS `osascript`, Linux `zenity` or `kdialog`, Windows PowerShell), falling back to the in-window path prompt when there is none |
 | `dialog_choice.c` / `dialog_choice.h` | The two- and three-button prompts, drawn in the editor window by a small frame loop of their own (`dialog_choice`) |
 
 The `EditorState` struct mirrors the game's `GameState` design: one container passed by pointer to every function, owning its raylib render target, textures, level data, camera, tools, undo history and UI state. Text uses raylib's built-in font, which the UI borrows and never unloads. The standalone editor owns its process window; native file pickers use the existing OS-dialog boundary, and confirmations are drawn in that window.
 
-`dialog_choice` keeps the old blocking call, so its callers did not change: it runs its own loop of frames (input, draw, present) until a button is chosen. A prompt can open while events are handled or in the middle of drawing (a toolbar button or a field acts when it is drawn). For the second case the frame records what it has bound: `EditorState.drawing_target` names the render target texture mode is drawing into, and every clip goes through `ui_clip_begin` / `ui_scroll_begin`, which remember it in `UIState`. The prompt ends both, draws into a target of its own over a dimmed copy of the last complete frame (`prompt_backdrop`, copied by `dialog_choice_keep_frame` after every frame), and on return binds the target and sets the clip again, so the interrupted frame carries on. A mouse release it reads for a press made before it opened is put back in the input queue for the editor. Test builds answer prompts with queued events; once those run out, the prompt returns -1 (no answer), as it does at once in a hidden window.
+`dialog_choice` keeps the old blocking call, so its callers did not change: it runs its own loop of frames (input, draw, present) until a button is chosen. A prompt can open while events are handled or in the middle of drawing (a toolbar button or a field acts when it is drawn). For the second case the frame records what it has bound: `EditorState.drawing_target` names the render target texture mode is drawing into, and every clip goes through `ui_clip_begin` / `ui_scroll_begin`, which remember it in `UIState`. The prompt ends both, draws into a target of its own over a dimmed copy of the last complete frame (`prompt_backdrop`, retained after every frame when `dialog_choice_keep_frame()` swaps the `frame_target` and `prompt_backdrop` handles instead of copying pixels), and on return binds the target and sets the clip again, so the interrupted frame carries on. A mouse release it reads for a press made before it opened is put back in the input queue for the editor. Test builds answer prompts with queued events; once those run out, the prompt returns -1 (no answer), as it does at once in a hidden window.
 
 ---
 

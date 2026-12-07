@@ -109,7 +109,7 @@ Treat source and workflows as authoritative. When project documents, README, or 
 
 ## Verification and Runtime Controls
 
-`make doctor` names missing host packages before a first build. Run the 18-test `make test` suite (18 native binaries plus Python and JavaScript host checks) for runtime/editor changes. `make validate-levels` checks level and campaign data; `make docs-drift` checks semantic docs drift, generated catalog freshness, and roadmap quality. For documentation changes, also run `bun run lint`, `bun run build` and `bun run check-site` from `docs/`; compilation alone does not verify links. The game requires an audio device to start; on a machine with a display but no sound hardware, build the test-only `RAYLIB_AUDIO=null` variant (miniaudio's null playback device; release targets refuse it). See [Build System](../build-system/) and [Testing & Smoke Matrix](../testing/) for the full gates.
+`make doctor` names missing host packages before a first build. Run the 18-test `make test` suite (18 native binaries from `TEST_TARGETS` plus `parser-allocation-probe` — 19 binaries total — alongside Python and JavaScript host checks) for runtime/editor changes. `make validate-levels` checks level and campaign data; `make docs-drift` checks semantic docs drift, generated catalog freshness, and roadmap quality. For documentation changes, also run `bun run lint`, `bun run build` and `bun run check-site` from `docs/`; compilation alone does not verify links. The game requires an audio device to start; on a machine with a display but no sound hardware, build the test-only `RAYLIB_AUDIO=null` variant (miniaudio's null playback device; release targets refuse it). See [Build System](../build-system/) and [Testing & Smoke Matrix](../testing/) for the full gates.
 
 Terminal overlays use Up/Down or D-pad to select, Enter/Space/Start to confirm (A also confirms), and Esc/Back to exit (B also exits). Completion offers Next Level when configured, Replay, Level Select, and Exit; game over offers Retry, Level Select, and Exit. See [Controls](../controls/) for the full input reference.
 
@@ -289,7 +289,8 @@ changes.
 
 `ui_button_icon` and `ui_toggle_icon` put one of raygui's 16 × 16 icons before
 the label, the two centred together; the editor toolbar uses them for every
-button. The icons are raygui's own bitmaps, generated into
+button except the zoom dropdown (`ui_dropdown`) and the iconless `Entities`
+toggle (`ui_toggle`). The icons are raygui's own bitmaps, generated into
 `vendor/raygui/raygui_icons.h` by `tools/import_raygui_icons.py` (see
 `vendor/raygui/README.md`), and `ui_draw_icon` draws them in the label's
 colour, so they follow the style like the text does. Only the icons come from
@@ -330,9 +331,9 @@ view and say where the content starts; `ui_scroll_reveal` scrolls a field into
 view. `ui_scrollbar_input` (before the content, so a click on the bar is not
 also a click on the row under it) and `ui_scrollbar_draw` (after) add a
 scrollbar whose thumb can be dragged and whose track pages by one view. The
-editor's palette, Level Config, validation list and Campaign rows all use
-`UIScroll`; all but the validation list (which says "Rows 1-8 of 12") show a
-scrollbar.
+editor's palette, Level Config, Entities list, validation list and Campaign rows
+all use `UIScroll`; all but the validation list (which says "Rows 1-8 of 12")
+show a scrollbar.
 
 ---
 

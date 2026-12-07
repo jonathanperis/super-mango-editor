@@ -325,8 +325,9 @@ newly read level go before anything else happens?
 <summary>Answer</summary>
 
 `editor_load_level()` reads the file into a separate local `LevelDef
-new_level`, through `level_load_toml()`, which parses, checks every type,
-count and range, and returns an error instead of a partial level. Only when
+new_level`, through `editor_read_stable_level()` and `level_load_toml_file()`,
+which parses, checks every type, count and range, and returns an error instead
+of a partial level. Only when
 that succeeded does it call `editor_apply_loaded_level()` to copy the new level
 over the editor's current one. Any failure returns early with a status message,
 so the open level, its undo history and its unsaved edits are untouched. The

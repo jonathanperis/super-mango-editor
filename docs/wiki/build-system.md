@@ -91,11 +91,11 @@ was built with, compile and link settings apart:
 | `$(OBJDIR)/build-flags.txt` | `CC`, `CFLAGS` (with `EXTRA_CFLAGS`), `PROJECT_INCLUDES` | game, editor and tool objects |
 | `$(OBJDIR)/test-flags.txt` | `CC`, `TEST_CFLAGS`, `PROJECT_INCLUDES`, every per-object `TEST_OBJ_FLAGS_<source>` extra and the text of the two per-object lookups | test copies of objects |
 | `$(OBJDIR)/link-flags.txt` | `CC`, `CFLAGS`, `TEST_CFLAGS`, `LIBS` (with `EXTRA_LDFLAGS`), `EDITOR_LIBS`, `TEST_LIBS`, `MATH_LIBS` | every native program is relinked; no object recompiles |
-| `$(OBJDIR)/fuzz-flags.txt` | `CC`, `FUZZ_FLAGS`, `LIBS`, `MATH_LIBS` | the three fuzz replay programs |
+| `$(OBJDIR)/fuzz-flags.txt` | `CC`, `FUZZ_FLAGS`, `LIBS`, `MATH_LIBS` | the six fuzz replay programs |
 | `$(RAYLIB_BUILD)/make-options.txt` | the `build_raylib.py` options | raylib |
 | `$(WEB_RAYLIB_BUILD)/make-options.txt` | the Emscripten pin and `WEB_RAYLIB_OPTIONS` | Web raylib |
 | `$(OBJDIR)/web/build-flags.txt` | the Emscripten pin, `WEB_CFLAGS` (with `WEB_OPT` and `EXTRA_WEB_CFLAGS`), `WEB_INCLUDES` | Web objects |
-| `$(OBJDIR)/web/link-flags.txt` | the Emscripten pin, `WEB_OPT`, `EXTRA_WEB_CFLAGS`, `WEB_FLAGS`, `WEB_LINK_FLAGS` | the Web page is relinked (and the debug page re-derived); no object recompiles |
+| `$(OBJDIR)/web/link-flags.txt` | the Emscripten pin, `WEB_OPT`, `EXTRA_WEB_CFLAGS`, `WEB_FLAGS`, `WEB_LINK_FLAGS`, `WEB_ASSET_VERSION` | the Web page is relinked (and the debug page re-derived); no object recompiles |
 
 While parsing the Makefile, Make reads each stamp back and rewrites it only
 when the text differs. Every output lists its stamp as a prerequisite, so a
@@ -196,7 +196,8 @@ the CPU time of update and drawing per campaign level; `BENCH_CHECK=1` compares
 it with `tools/bench_budget.json` ([Optimization lessons](../optimization-lessons/)).
 Python 3.11+ and Node.js are required for host checks. Use a current Python
 (3.12+ recommended) for the raylib bootstrap, which also uses `tarfile` extraction
-filters. Linux dialogs use zenity.
+filters. Linux dialogs use `zenity` (falling back to `kdialog`, or an in-window
+`dialog_path` prompt if neither is installed or available).
 
 ### Compiler Flags Explained
 
@@ -320,10 +321,10 @@ Artifact compilation and HTTP delivery checks do not execute browser frames;
 startup/render changes also need the browser checks in [Testing](../testing/).
 
 **What the page does when something goes wrong.** `web/boot.js` sends every
-failure through one function, `fail()`: the game script or one of the preloaded
-files (`super-mango.wasm`, `super-mango.data`) does not download ("Failed to
-load game files"), `main()` or the runtime aborts ("Game startup failed"), the
-game ends with an error, or the browser takes the WebGL context away
+failure through one function, `fail()`: `super-mango.js` does not download
+("Failed to load game files..."), `.wasm`/`.data` download failures, `main()`,
+or runtime aborts route through Emscripten's `onAbort` ("Game startup failed.
+Reload to retry."), the game ends with an error, or the browser takes the WebGL context away
 (`webglcontextlost`: "WebGL context lost. Reload to continue."). Each host page
 only decides how to show the message and whether to offer a Reload button. On
 the standalone page the text lives in `#status-text`, which has
@@ -459,7 +460,7 @@ Builds the game and editor and runs `make test` in a separate `out-sanitize/` tr
 
 ### `make coverage`
 
-Rebuilds and runs `make test` in `out/coverage/` with clang source-based coverage, then prints an `llvm-cov` per-file summary and compares each file's line and branch coverage with `tools/coverage_baseline.txt` (`COVERAGE_TOLERANCE=<points>` makes a drop fail). `COVERAGE_MIN` and `COVERAGE_BRANCH_MIN` are floors for the total line and branch coverage, and `COVERAGE_NEW_FILE_MIN_LINES` / `COVERAGE_NEW_FILE_MIN_BRANCHES` the floors for a file the baseline does not list yet. All are empty (report only) by default; CI sets them. Requires clang plus `llvm-profdata`/`llvm-cov` (`xcrun` on macOS). See [Testing](../testing/#coverage).
+Rebuilds and runs `make test-native` (18 `TEST_TARGETS` plus `parser-allocation-probe`, excluding Python/Node checks) in `out/coverage/` with clang source-based coverage, then prints an `llvm-cov` per-file summary and compares each file's line and branch coverage with `tools/coverage_baseline.txt` (`COVERAGE_TOLERANCE=<points>` makes a drop fail). `COVERAGE_MIN` and `COVERAGE_BRANCH_MIN` are floors for the total line and branch coverage, and `COVERAGE_NEW_FILE_MIN_LINES` / `COVERAGE_NEW_FILE_MIN_BRANCHES` the floors for a file the baseline does not list yet. All are empty (report only) by default; CI sets them. Requires clang plus `llvm-profdata`/`llvm-cov` (`xcrun` on macOS). See [Testing](../testing/#coverage).
 
 ### `make coverage-ratchet`
 
@@ -748,11 +749,12 @@ make
 
 ## CI/CD Pipelines
 
-Six workflow files handle automated builds, docs checks, analysis, fuzzing and mutation testing; GitHub Pages publishing is part of `build.yml`:
+Seven workflow files handle automated builds, benchmarking, docs checks, analysis, fuzzing and mutation testing; GitHub Pages publishing is part of `build.yml`:
 
 | Workflow | File | Trigger | Purpose |
 |----------|------|---------|---------|
 | Build & Release | `build.yml` | Push to `main`, pull requests, `v*` tags, manual | Always-on `Docs drift` job (a required check; see the [release checklist](../release-checklist/)), which on `main` pushes also warns when `main` is more than 50 commits past the latest `v*` tag (this was the separate `Release freshness` job); a `Changed paths` job that marks documentation-only pull requests; native game/editor tests, smoke and packaging (Windows with GCC); a parallel `Sanitizers (Linux x86_64)` job runs `make sanitize` and `make sanitize-smoke` (ASan/UBSan/LeakSanitizer, undefined behaviour fatal); scripted replay smoke on Linux; level validation on every native OS; WASM build/artifact/package checks; one informational `Windows x86_64 extras (clang -Werror, Mesa desktop backend)` job builds and tests with Clang under `-Werror`, then runs the Windows (Mesa llvmpipe) tests, smoke and scripted smoke on real GLFW/OpenGL with GCC (hosted macOS runners have no OpenGL pixel format); a `Coverage (Linux x86_64)` job runs `make coverage` on the Memory backend with line and branch coverage floors and a per-file check against `tools/coverage_baseline.txt` (no file's line or branch coverage may drop more than 2 points, and a file not in the baseline yet must reach 80% of its lines and 60% of its branches), posts the per-file table and the baseline comparison to the job summary and uploads `summary.txt` as the `coverage-summary` artifact; the Windows build leg and the extras job each cover something the other does not (comments in `build.yml`): the GCC build leg ships and checks the release zip, the extras job catches Clang warnings in `_WIN32`-only code and runs the real GLFW/OpenGL backend and the scripted smoke. Superseded PR runs are cancelled; main/tag runs never are. Releases only on `v*` tags or manual dispatch on `main` (the tag is `v` plus the `VERSION` file; routine releases stay on 2.0.x) |
+| Bench | `bench.yml` | Push to `main`, pull requests (ignoring `docs/**` and `**.md`), manual | `Bench (informational)` runs `make bench BENCH_CHECK=1` on Ubuntu (headless Memory backend) against `tools/bench_budget.json` and publishes per-level update and drawing timings in the job summary; never blocks merges |
 | Docs | `docs.yml` | Relevant pull requests, weekly, manual | Frozen Bun install, lint, `bun audit`, build and `bun run check-site`; filters include root docs, source, content and workflows. `make docs-drift` is left to the always-on `Docs drift` job, and on `main` the `Pages build` job lints, builds and checks the site, so neither runs twice. The weekly run audits the lockfile against new advisories. Superseded PR runs are cancelled |
 | CodeQL | `codeql.yml` | Push/PR to `main`, weekly, manual | C/C++ (built), GitHub Actions, Python and JavaScript/TypeScript (no build) security-and-quality analysis; superseded PR runs are cancelled. The C/C++ job analyzes without uploading, drops code-quality (non-security) results located in third-party code (`out/` raylib headers, `vendor/`) with `tools/filter_codeql_sarif.py`, then uploads the SARIF with `upload-sarif` |
 | Fuzz | `fuzz.yml` | Weekly, manual | Coverage-guided libFuzzer (`make fuzz`, 300 seconds per harness) on the level loader, the editor's save → load round trip, the profile and ghost decoders, the campaign manifest loader and experiment capture decoder, the `--replay-script` parser and the key/button bindings. After a successful search `make fuzz-merge` minimises each corpus (`-merge=1`); the result is kept in the Actions cache for the next run and uploaded as the `fuzz-corpus` artifact (90 days), and a run that finds no cache entry downloads the newest such artifact with `gh run download` instead of starting from the seeds. `make fuzz-corpus-export` then picks out the inputs that reach code the committed seeds do not; they are uploaded as the `fuzz-corpus-new` artifact and listed in the job summary, to be committed into `tests/fuzz/corpus/` by hand (the job has read-only access). Not a required check. Every pull request still replays the fuzz seed corpus, plus 50 blind mutations of each seed, under `make sanitize` |
@@ -790,7 +792,7 @@ reports one check under its unexpanded name, so the four required build checks
 would never report. `Docs drift` and the `docs.yml` site build still run, and
 so does CodeQL. Pushes to `main`, tags and manual runs always build
 everything, and so does any pull request when `Changed paths` itself fails.
-`static-analysis.yml` skips the same paths with a `paths-ignore` filter.
+`static-analysis.yml` skips the same paths with a `paths-ignore` filter (ignoring all root `*.md` files, without `build.yml`'s `THIRD_PARTY_NOTICES.md` exception).
 
 **Why a pull request can wait an hour or two.** The jobs themselves take
 about five minutes. `Build (macOS arm64)` is a required check, and GitHub's
@@ -878,7 +880,10 @@ the Emscripten SDK (the setup-emsdk `version` in `build.yml`, `EMSCRIPTEN_VERSIO
 in the Makefile and every version quoted in the docs, grouped into one pull
 request; `make docs-drift` fails if they disagree), the Node.js version quoted
 in the README, `docs/README.md` and this page (grouped with `.node-version` in
-one `node` pull request; `make docs-drift` checks all three mentions), Mesa for
+one `node` pull request; `make docs-drift` checks all three mentions), the Bun
+version quoted in `docs/README.md` and this page (grouped with the workflow
+`bun-version` pins and `packageManager` in `docs/package.json` into one `bun`
+pull request), Mesa for
 the Windows extras job, the raylib tag and commit in `vendor/raylib/manifest.json`, and
 the vendored tomlc17 release. None of them automerge, and they are rebased
 only when they conflict with `main` (`rebaseWhen: conflicted`), not each time
@@ -908,7 +913,7 @@ from that allowlist. The canonical `emscripten-core/setup-emsdk@*` entry is allo
 alongside the existing integrations. Coordinate future owner/name changes with
 the repository settings rather than relaxing SHA pinning.
 
-Native rendered smoke uses `./out/super-mango --level levels/00_sandbox_01.toml --smoke-test-frames 5` and `./out/super-mango-editor --smoke-test`. Linux CI supplies a virtual display and audio sink. WebAssembly checks validate both normal/debug HTML/JS/WASM/data sets, JavaScript syntax, module compilation, host interfaces and archive contents.
+Native rendered smoke uses `./out/super-mango --level levels/00_sandbox_01.toml --smoke-test-frames 5` and `./out/super-mango-editor --smoke-test`. Linux CI supplies a virtual display and audio sink. WebAssembly checks validate the normal and debug HTML pages (`super-mango.html`, `super-mango-debug.html`) and their shared `super-mango.{js,wasm,data}` payload, JavaScript syntax, module compilation, host interfaces and archive contents.
 
 ---
 

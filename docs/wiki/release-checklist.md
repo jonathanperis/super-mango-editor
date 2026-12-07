@@ -54,7 +54,7 @@ RELEASE_PLATFORM=super-mango-wasm make dist-wasm
 python3 tools/check_wasm_artifacts.py --zip dist/super-mango-wasm.zip
 ```
 
-The verifier checks that the normal and debug `out/super-mango*.html`, `.js`, `.wasm`, and `.data` files exist, that the generated JavaScript references the expected asset basenames and does not depend on `emscripten_sleep`, that each HTML shell's pinned Content-Security-Policy matches its inline boot script, that each page names its game files with one version (the script tag, both preload links and the boot script's `assetQuery` carry the same `?v=<commit>`), that Node accepts the generated JavaScript syntax, and that `WebAssembly.compile` can compile the generated `.wasm` binary. With `--zip`, it also verifies the WebAssembly release archive includes those eight files, `README.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/tomlc17.txt`.
+The verifier checks that the five output files exist (`out/super-mango.html`, `out/super-mango.js`, `out/super-mango.wasm`, `out/super-mango.data`, and `out/super-mango-debug.html`, where the debug page shares the normal `.js`/`.wasm`/`.data` payload and does not ship a separate `super-mango-debug.js`), that the generated JavaScript references the expected asset basenames and does not depend on `emscripten_sleep`, that each HTML shell's pinned Content-Security-Policy matches its inline boot script, that each page names its game files with one version (the script tag, both preload links and the boot script's `assetQuery` carry the same `?v=<commit>`), that Node accepts the generated JavaScript syntax, and that `WebAssembly.compile` can compile the generated `.wasm` binary. With `--zip`, it also verifies the WebAssembly release archive includes those five files, `README.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/tomlc17.txt`.
 
 Report local SDK/cache failures separately from application failures and require green CI WebAssembly/artifact/Pages checks. Native rendered checks need graphics and audio services; Linux CI supplies Xvfb/Mesa and a PulseAudio null sink. A missing desktop device is an explicit verification gap, not a passing test.
 
@@ -74,8 +74,9 @@ Inspect the zip and confirm it contains:
 - `levels/`, including campaign manifest and learning labs
 - `README.txt`
 - `LICENSE`
-- `THIRD_PARTY_NOTICES.md` and `licenses/tomlc17.txt`
-- `licenses/raylib.txt`, `licenses/raylib-dependencies/glfw.txt` and the bundled
+- `THIRD_PARTY_NOTICES.md`, `licenses/tomlc17.txt`, and `licenses/raygui.txt`
+- `licenses/raylib.txt`, `licenses/raylib-dependencies/glfw.txt`,
+  `licenses/raylib-dependencies/sdl-gamecontrollerdb.txt`, and the bundled
   components' license-bearing source/header files, including marked source fixes
 - Windows only: runtime DLLs and available package notices under `licenses/msys2/`
 

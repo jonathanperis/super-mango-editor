@@ -296,32 +296,36 @@ repository root so the asset paths resolve, and give the game a lab level:
 ```sh
 make debug CC=clang
 lldb out/debug/super-mango -- --no-save --level levels/labs/01_collision.toml
-(lldb) b level_load
+(lldb) b level_apply
 (lldb) b player_update
 (lldb) run
 ```
 
-The game stops first in `level_load()`, before the first frame is drawn:
+The game stops first in `level_apply()`, after `read_stable_level()` has already parsed and validated the file through `level_load_toml_file()`, and before the first frame is drawn:
 
 ```text
 * thread #1, queue = 'com.apple.main-thread', stop reason = breakpoint 1.1
-    frame #0: 0x000000010001bea4 super-mango`level_load(gs=0x00000074bbdb0000, def=0x00000074bc140000) at level_loader.c:575:32
--> 575      if (level_validate_runtime(def, err, sizeof(err)) != 0) {
+    frame #0: 0x000000010001bea4 super-mango`level_apply(gs=0x00000074bbdb0000, def=0x00000074bc140000) at level_loader.c:743:32
+-> 743      world->runtime.current_level = def;
 (lldb) bt
-  * frame #0: ... super-mango`level_load(gs=0x00000074bbdb0000, def=0x00000074bc140000) at level_loader.c:575:32
-    frame #1: ... super-mango`game_level_load_initial(gs=0x00000074bbdb0000) at level_session.c:411:9
-    frame #2: ... super-mango`game_init(gs=0x00000074bbdb0000) at game_lifecycle.c:50:9
-    frame #3: ... super-mango`session_make_game(session=0x00000074bc400000, path="levels/labs/01_collision.toml", inherited=0x0000000000000000) at app_session.c:217:9
-    frame #4: ... super-mango`session_open_game(session=0x00000074bc400000, path="levels/labs/01_collision.toml", inherited=0x0000000000000000) at app_session.c:240:21
-    frame #5: ... super-mango`session_create(config=0x000000016fdfe8a0) at app_session.c:455:13
-    frame #6: ... super-mango`main(argc=6, argv=0x000000016fdfef98) at main.c:121:27
+  * frame #0: ... super-mango`level_apply(gs=0x00000074bbdb0000, def=0x00000074bc140000) at level_loader.c:743:32
+    frame #1: ... super-mango`game_level_commit(gs=0x00000074bbdb0000, staged=0x00000074bc140000, hash=...) at level_session.c:84:5
+    frame #2: ... super-mango`game_level_load_initial(gs=0x00000074bbdb0000) at level_session.c:184:5
+    frame #3: ... super-mango`game_init(gs=0x00000074bbdb0000) at game_lifecycle.c:75:9
+    frame #4: ... super-mango`session_make_game(session=0x00000074bc400000, path="levels/labs/01_collision.toml", inherited=0x0000000000000000) at app_session.c:547:9
+    frame #5: ... super-mango`session_open_game(session=0x00000074bc400000, path="levels/labs/01_collision.toml", inherited=0x0000000000000000) at app_session.c:573:21
+    frame #6: ... super-mango`session_create(config=0x000000016fdfe8a0) at app_session.c:883:13
+    frame #7: ... super-mango`main(argc=6, argv=0x000000016fdfef98) at main.c:272:27
 (lldb) p def->coin_count
 (const int) 1
 ```
 
 Read that backtrace from the bottom up and you have the startup path:
-`main` creates a session, the session makes a game, `game_init()` loads the
-first level, and `level_load()` validates it before copying anything. The
+`main` creates a session, the session makes a game, `game_init()` starts loading the
+first level, `read_stable_level()` parses and validates it via
+`level_load_toml_file()`, and `game_level_commit()` commits it via
+`level_apply()` (the standalone `level_load()` helper validates first for
+hand-built test fixtures and is not called during normal level loading). The
 collision lab has one coin.
 
 `c` (continue) runs on to the first simulation step:
@@ -367,7 +371,7 @@ Things to notice:
 - `player=0x...0230` is `gs` plus a small offset: the player lives inside the
   game state allocation, not in a separate one.
 
-Try this: delete the `level_load` breakpoint (`br del 1`) and make the
+Try this: delete the `level_apply` breakpoint (`br del 1`) and make the
 `player_update` one conditional, so it only stops once Mango moves:
 
 ```sh
