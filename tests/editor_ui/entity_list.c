@@ -313,6 +313,56 @@ done:
     return failed;
 }
 
+/*
+ * ParsedFilter skips listed_position() when no coordinate is searched (so a
+ * rail-less spike block still matches name and #index filters, while any
+ * numeric coordinate fails) and handles filters longer than 16 words (ED-7).
+ */
+static int entity_list_parsed_filter_and_overflow(void)
+{
+    int failed = 0;
+    EditorState es;
+    char long_filter[256];
+    size_t used = 0;
+
+    CHECK(open_editor(&es, NULL) == 0);
+    es.level.coin_count = 2;
+    es.level.coins[0] = (CoinPlacement){100.0f, 120.0f};
+    es.level.coins[1] = (CoinPlacement){240.0f, 120.0f};
+    es.level.spike_block_count = 1;
+    es.level.spike_blocks[0] = (SpikeBlockPlacement){.rail_index = -1, .t_offset = 0.0f};
+
+    /* Name-only and #index skip listed_position(), so the unattached spike block matches. */
+    CHECK(editor_entity_list_matches(&es.level, ENT_SPIKE_BLOCK, 0, "spike"));
+    CHECK(editor_entity_list_matches(&es.level, ENT_SPIKE_BLOCK, 0, "spike #0"));
+    CHECK(!editor_entity_list_matches(&es.level, ENT_SPIKE_BLOCK, 0, "spike 0"));
+    CHECK(!editor_entity_list_matches(&es.level, ENT_SPIKE_BLOCK, 0, "spike #1"));
+
+    /* Filters exceeding ENTITY_LIST_FILTER_MAX_WORDS (16) still match accurately. */
+    for (int i = 0; i < 18; i++)
+        used += (size_t)snprintf(long_filter + used, sizeof(long_filter) - used,
+                                 "%scoin", i ? " " : "");
+    CHECK(used + 8 < sizeof(long_filter));
+    CHECK(editor_entity_list_matches(&es.level, ENT_COIN, 1, long_filter));
+    snprintf(long_filter + used, sizeof(long_filter) - used, " #1 240");
+    CHECK(editor_entity_list_matches(&es.level, ENT_COIN, 1, long_filter));
+    CHECK(!editor_entity_list_matches(&es.level, ENT_COIN, 0, long_filter));
+
+    /* Multi-pass consistency: row_count, row_of, and rendering with #index / coord. */
+    key_frame(&es, KEY_F, INPUT_CTRL);
+    list_search(&es, "coin 240");
+    CHECK(editor_entity_list_row_count(&es) == 2);
+    CHECK(editor_entity_list_row_of(&es, ENT_COIN, 0) == -1);
+    CHECK(editor_entity_list_row_of(&es, ENT_COIN, 1) == 1);
+    list_search(&es, "spike");
+    CHECK(editor_entity_list_row_count(&es) == 2);
+    CHECK(editor_entity_list_row_of(&es, ENT_SPIKE_BLOCK, 0) == 1);
+done:
+    clear_dialog_seams();
+    close_editor(&es);
+    return failed;
+}
+
 /* One frame of the Level Config panel alone, drawn full height so nothing
  * is scrolled: a press at (mx, my) when click is set. */
 static void config_only_frame(EditorState *es, int click, int mx, int my)

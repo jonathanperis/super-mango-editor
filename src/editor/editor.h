@@ -772,6 +772,10 @@ typedef struct {
     uint64_t validated_document_hash;
     uint32_t last_validation_ms;
     int validation_cache_valid;
+    /* Set by editor_run_frame() for the duration of canvas_render() so
+     * canvas_check() reuses validated_document_hash instead of hashing the
+     * whole level twice per frame (0 outside -> direct fallback hashes fresh). */
+    int frame_document_hash_valid;
     /* canvas_render's preview and runtime checks of the document with this
      * hash (see canvas_check in canvas.c), so an unchanged level is not
      * checked again on every frame and every banner hover. */

@@ -109,7 +109,9 @@ void editor_run_frame(EditorState *es)
     if (es->playtest.running)
         editor_render_play_overlay(es);
     else {
+        es->frame_document_hash_valid = es->validation_cache_valid;
         canvas_render(es);
+        es->frame_document_hash_valid = 0;
         editor_render_toolbar(es);
         editor_render_side_panels(es);
         editor_render_status_bar(es);

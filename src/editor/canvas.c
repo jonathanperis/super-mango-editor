@@ -196,7 +196,9 @@ static const EntityType s_hazard_and_enemy_sprites[] = {
  * when the document has changed since they last ran. */
 static void canvas_check(EditorState *es)
 {
-    uint64_t hash = editor_document_hash(&es->level);
+    uint64_t hash = es->frame_document_hash_valid
+                        ? es->validated_document_hash
+                        : editor_document_hash(&es->level);
     if (es->canvas_check.valid && es->canvas_check.hash == hash) return;
     es->canvas_check.valid = 1;
     es->canvas_check.hash = hash;
@@ -709,6 +711,8 @@ static void render_water(EditorState *es)
     for (int g = 0; g < es->level.floor_gap_count; g++) {
         float gx = (float)es->level.floor_gaps[g];
         float wy = (float)(GAME_H - WATER_ART_H);
+        EditorRect bounds = { gx, wy, (float)FLOOR_GAP_W, (float)WATER_ART_H };
+        if (!canvas_shows(es, &bounds)) continue;
 
         IntRect dst = {
             w2s_x(es, gx),
@@ -737,11 +741,13 @@ static void render_rails(EditorState *es)
         const RailPlacement *rp = &es->level.rails[i];
         float rx = (float)rp->x;
         float ry = (float)rp->y;
+        int rw = rp->w * RAIL_TILE_W;
+        int rh = rp->layout == RAIL_LAYOUT_RECT ? rp->h * RAIL_TILE_H : RAIL_TILE_H;
+        /* Include the 2-px outline margin so edge-touching rails are never clipped. */
+        EditorRect bounds = { rx - 2.0f, ry - 2.0f, (float)rw + 4.0f, (float)rh + 4.0f };
+        if (!canvas_shows(es, &bounds)) continue;
 
         if (rp->layout == RAIL_LAYOUT_RECT) {
-            int rw = rp->w * RAIL_TILE_W;
-            int rh = rp->h * RAIL_TILE_H;
-
             /* Draw rectangle outline using four 2-px-thick edges */
             int sx = w2s_x(es, rx);
             int sy = w2s_y(es, ry);
@@ -750,8 +756,6 @@ static void render_rails(EditorState *es)
             draw_outline(sx, sy, sw, sh, 2, (Color){0,0xAA,0,255});
         } else {
             /* RAIL_LAYOUT_HORIZ — horizontal line */
-            int rw = rp->w * RAIL_TILE_W;
-
             int sx0 = w2s_x(es, rx);
             int sx1 = w2s_x(es, rx + (float)rw);
             int sy  = w2s_y(es, ry);
@@ -818,13 +822,12 @@ static void render_rails(EditorState *es)
 static void render_float_platforms(EditorState *es)
 {
     /*
-     * Build rail paths from placements so RAIL-mode float platforms
-     * can be positioned at their actual rail coordinates instead of (0,0).
+     * Build rail paths lazily on the first RAIL-mode float platform so
+     * levels without rail riders skip the 24 KB rail build pass altogether.
      */
     Rail tmp_rails[MAX_RAILS];
     int  tmp_rail_count = 0;
-    rail_init_from_placements(tmp_rails, &tmp_rail_count,
-                              es->level.rails, es->level.rail_count);
+    int  rails_built = 0;
 
     for (int i = 0; i < es->level.float_platform_count; i++) {
         const FloatPlatformPlacement *fp = &es->level.float_platforms[i];
@@ -832,14 +835,22 @@ static void render_float_platforms(EditorState *es)
         float fy = fp->y;
 
         /* RAIL mode: compute position from rail path */
-        if (fp->mode == FLOAT_PLATFORM_RAIL &&
-            fp->rail_index >= 0 && fp->rail_index < tmp_rail_count) {
-            rail_get_world_pos(&tmp_rails[fp->rail_index],
-                               fp->t_offset, &fx, &fy);
-            fx -= fp->tile_count * FLOAT_PLATFORM_PIECE_W * 0.5f;
-            fy -= FLOAT_PLATFORM_H * 0.5f;
+        if (fp->mode == FLOAT_PLATFORM_RAIL) {
+            if (!rails_built) {
+                rail_init_from_placements(tmp_rails, &tmp_rail_count,
+                                          es->level.rails, es->level.rail_count);
+                rails_built = 1;
+            }
+            if (fp->rail_index >= 0 && fp->rail_index < tmp_rail_count) {
+                rail_get_world_pos(&tmp_rails[fp->rail_index],
+                                   fp->t_offset, &fx, &fy);
+                fx -= fp->tile_count * FLOAT_PLATFORM_PIECE_W * 0.5f;
+                fy -= FLOAT_PLATFORM_H * 0.5f;
+            }
         }
         int   total_w = fp->tile_count * FLOAT_PLATFORM_PIECE_W;
+        EditorRect bounds = { fx, fy, (float)total_w, (float)FLOAT_PLATFORM_H };
+        if (!canvas_shows(es, &bounds)) continue;
 
         if (es->textures.float_platform) {
             /* Draw each piece of the 3-slice platform strip */
@@ -886,6 +897,10 @@ static void render_spike_rows(EditorState *es)
 
     for (int i = 0; i < es->level.spike_row_count; i++) {
         const SpikeRowPlacement *sr = &es->level.spike_rows[i];
+        EditorRect bounds = {
+            sr->x, spike_y, (float)(sr->count * SPIKE_TILE_W), (float)SPIKE_TILE_H
+        };
+        if (!canvas_shows(es, &bounds)) continue;
 
         for (int t = 0; t < sr->count; t++) {
             draw_tex(es, es->textures.spike, NULL,
@@ -908,6 +923,11 @@ static void render_spike_platforms(EditorState *es)
 {
     for (int i = 0; i < es->level.spike_platform_count; i++) {
         const SpikePlatformPlacement *sp = &es->level.spike_platforms[i];
+        EditorRect bounds = {
+            sp->x, sp->y, (float)(sp->tile_count * SPIKE_PLAT_PIECE_W),
+            (float)SPIKE_PLAT_SRC_H
+        };
+        if (!canvas_shows(es, &bounds)) continue;
 
         for (int t = 0; t < sp->tile_count; t++) {
             /*
@@ -939,6 +959,11 @@ static void render_bridges(EditorState *es)
 {
     for (int i = 0; i < es->level.bridge_count; i++) {
         const BridgePlacement *br = &es->level.bridges[i];
+        EditorRect bounds = {
+            br->x, br->y, (float)(br->brick_count * BRIDGE_TILE_W),
+            (float)BRIDGE_TILE_H
+        };
+        if (!canvas_shows(es, &bounds)) continue;
 
         for (int t = 0; t < br->brick_count; t++) {
             IntRect src = { 0, 0, BRIDGE_TILE_W, BRIDGE_TILE_H };
@@ -968,6 +993,11 @@ static void render_bouncepads(EditorState *es)
 
     /* Small bouncepads (green) */
     for (int i = 0; i < es->level.bouncepad_small_count; i++) {
+        EditorRect bounds = {
+            es->level.bouncepads_small[i].x, bp_y,
+            (float)BOUNCEPAD_W, (float)BOUNCEPAD_SRC_H
+        };
+        if (!canvas_shows(es, &bounds)) continue;
         draw_tex(es, es->textures.bouncepad_small, &src,
                  es->level.bouncepads_small[i].x, bp_y,
                  BOUNCEPAD_W, BOUNCEPAD_SRC_H);
@@ -975,6 +1005,11 @@ static void render_bouncepads(EditorState *es)
 
     /* Medium bouncepads (wood) */
     for (int i = 0; i < es->level.bouncepad_medium_count; i++) {
+        EditorRect bounds = {
+            es->level.bouncepads_medium[i].x, bp_y,
+            (float)BOUNCEPAD_W, (float)BOUNCEPAD_SRC_H
+        };
+        if (!canvas_shows(es, &bounds)) continue;
         draw_tex(es, es->textures.bouncepad_medium, &src,
                  es->level.bouncepads_medium[i].x, bp_y,
                  BOUNCEPAD_W, BOUNCEPAD_SRC_H);
@@ -982,6 +1017,11 @@ static void render_bouncepads(EditorState *es)
 
     /* High bouncepads (red) */
     for (int i = 0; i < es->level.bouncepad_high_count; i++) {
+        EditorRect bounds = {
+            es->level.bouncepads_high[i].x, bp_y,
+            (float)BOUNCEPAD_W, (float)BOUNCEPAD_SRC_H
+        };
+        if (!canvas_shows(es, &bounds)) continue;
         draw_tex(es, es->textures.bouncepad_high, &src,
                  es->level.bouncepads_high[i].x, bp_y,
                  BOUNCEPAD_W, BOUNCEPAD_SRC_H);
@@ -1003,6 +1043,12 @@ static void render_vines(EditorState *es)
 
     for (int i = 0; i < es->level.vine_count; i++) {
         const VinePlacement *v = &es->level.vines[i];
+        if (v->tile_count <= 0) continue;
+        EditorRect bounds = {
+            v->x, v->y, (float)VINE_W,
+            (float)((v->tile_count - 1) * VINE_STEP + VINE_H)
+        };
+        if (!canvas_shows(es, &bounds)) continue;
 
         /* Select texture by vine type: 0 = green, 1 = brown */
         Texture2D *tex = (v->vine_type == 1)
@@ -1032,6 +1078,12 @@ static void render_ladders(EditorState *es)
 
     for (int i = 0; i < es->level.ladder_count; i++) {
         const LadderPlacement *ld = &es->level.ladders[i];
+        if (ld->tile_count <= 0) continue;
+        EditorRect bounds = {
+            ld->x, ld->y, (float)LADDER_W,
+            (float)((ld->tile_count - 1) * LADDER_STEP + LADDER_H)
+        };
+        if (!canvas_shows(es, &bounds)) continue;
 
         for (int t = 0; t < ld->tile_count; t++) {
             float tile_y = ld->y + (float)(t * LADDER_STEP);
@@ -1056,6 +1108,12 @@ static void render_ropes(EditorState *es)
 
     for (int i = 0; i < es->level.rope_count; i++) {
         const RopePlacement *rp = &es->level.ropes[i];
+        if (rp->tile_count <= 0) continue;
+        EditorRect bounds = {
+            rp->x, rp->y, (float)ROPE_W,
+            (float)((rp->tile_count - 1) * ROPE_STEP + ROPE_H)
+        };
+        if (!canvas_shows(es, &bounds)) continue;
 
         for (int t = 0; t < rp->tile_count; t++) {
             float tile_y = rp->y + (float)(t * ROPE_STEP);
@@ -1089,6 +1147,7 @@ static void render_sprites(EditorState *es, const EntityType *types, int count)
         for (int i = 0; i < editor_entity_count(&es->level, type); i++) {
             EditorRect r;
             if (!editor_entity_bounds(&es->level, type, i, &r)) continue;
+            if (!canvas_shows(es, &r)) continue;
             draw_tex(es, tex, src, r.x, r.y, (int)r.w, (int)r.h);
         }
     }
@@ -1100,10 +1159,16 @@ static void render_checkpoints(EditorState *es)
 {
     /* Where the pointer is in the world: the same for every checkpoint. */
     float cursor_x, cursor_y;
+    float zoom = es->camera.zoom > 0.0f ? es->camera.zoom : 1.0f;
     canvas_screen_to_world(es, es->mouse.x, es->mouse.y, &cursor_x, &cursor_y);
 
     for (int i = 0; i < es->level.checkpoint_count; i++) {
         const CheckpointPlacement *cp = &es->level.checkpoints[i];
+        /* Include the "CP NN" screen-space label width so flags just left of
+         * the viewport keep drawing their visible label text. */
+        EditorRect bounds = { cp->x - 5.0f, cp->y - 20.0f,
+                              12.0f + 64.0f / zoom, 22.0f };
+        if (!canvas_shows(es, &bounds)) continue;
         int hovered;
         int selected = editor_is_selected(es, ENT_CHECKPOINT, i);
         int invalid = cp->x <= es->level.player_start_x ||
@@ -1378,12 +1443,18 @@ static void render_grid(EditorState *es)
 {
     /* ---- TILE_SIZE grid, inside the level ---- */
     Color grid = {0x40,0x40,0x40,0x40};
+    float zoom = es->camera.zoom > 0.0f ? es->camera.zoom : 1.0f;
+    int world_w = EDITOR_WORLD_W(es);
+    int first_wx = ((int)(es->camera.x / (float)TILE_SIZE) - 1) * TILE_SIZE;
+    int last_wx  = (int)(es->camera.x + (float)CANVAS_W / zoom) + TILE_SIZE;
     int x0, y0, x1, y1;
     level_screen_rect(es, &x0, &y0, &x1, &y1);
     if (x1 <= x0 || y1 <= y0) return;
+    if (first_wx < 0) first_wx = 0;
+    if (last_wx > world_w) last_wx = world_w;
 
-    /* Vertical grid lines */
-    for (int wx = 0; wx <= EDITOR_WORLD_W(es); wx += TILE_SIZE) {
+    /* Vertical grid lines (clamped to visible world X, like render_floor) */
+    for (int wx = first_wx; wx <= last_wx; wx += TILE_SIZE) {
         int sx = w2s_x(es, (float)wx);
         if (sx < x0 || sx > x1) continue;
 
@@ -1413,10 +1484,16 @@ static void render_grid(EditorState *es)
  */
 static void render_screens(EditorState *es)
 {
+    float zoom = es->camera.zoom > 0.0f ? es->camera.zoom : 1.0f;
+    int total_screens = EDITOR_WORLD_W(es) / GAME_W;
+    int first_screen = (int)(es->camera.x / (float)GAME_W) - 1;
+    int last_screen  = (int)((es->camera.x + (float)CANVAS_W / zoom) / (float)GAME_W) + 1;
     int x0, y0, x1, y1;
     level_screen_rect(es, &x0, &y0, &x1, &y1);
     if (y1 <= y0) return;
-    for (int screen = 0; screen < EDITOR_WORLD_W(es) / GAME_W; screen++) {
+    if (first_screen < 0) first_screen = 0;
+    if (last_screen >= total_screens) last_screen = total_screens - 1;
+    for (int screen = first_screen; screen <= last_screen; screen++) {
         int wx = screen * GAME_W;
         int sx = w2s_x(es, (float)wx);
         if (sx < -2 || sx > CANVAS_W + 2) continue;
