@@ -172,7 +172,11 @@ static int fog_waves_fade_overlap_and_fill(void)
     /* A band of no rows draws nothing, so it does not even switch texture. */
     (void)texture_take_switches();
     sprite_draw_rows(fog.textures[0], 0, 0, &(IntRect){0, 0, GAME_W, GAME_H}, WHITE);
+    sprite_draw_region(fog.textures[0], 0, 0, 0, 16, &(IntRect){0, 0, GAME_W, GAME_H}, WHITE);
     CHECK(texture_take_switches() == 0);
+    /* A valid column/row region switches texture and draws without error. */
+    sprite_draw_region(fog.textures[0], 10, 96, 32, 16, &(IntRect){0, 0, GAME_W, GAME_H}, WHITE);
+    CHECK(texture_take_switches() == 1);
     CHECK(fog.instances[0].active);
     fog.instances[0].tex_index = 0;
 

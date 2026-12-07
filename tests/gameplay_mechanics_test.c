@@ -1572,10 +1572,60 @@ static int parallax_scrolls_and_wraps(void)
     CHECK(image_file_visible_rows("assets/sprites/backgrounds/missing_layer.png",
                                   &first, &rows) == 0);
     CHECK(first == 165 && rows == 51);
-    /* A fully transparent image has no visible rows, so nothing is drawn. */
+    /* A fully transparent image has no visible rows or columns. */
     CHECK(image_file_visible_rows("tests/fixtures/images/transparent.png",
                                   &first, &rows) == 1);
     CHECK(first == 0 && rows == 0);
+
+    /* image_file_metrics captures horizontal bounds and bottom opacity too. */
+    ImageMetrics m = { .opaque = 7, .first_col = 7, .col_count = 7, .opaque_from_row = 7 };
+    CHECK(image_file_metrics("assets/sprites/backgrounds/missing_layer.png", &m) == 0);
+    CHECK(m.opaque == 7 && m.first_col == 7 && m.col_count == 7 && m.opaque_from_row == 7);
+
+    CHECK(image_file_metrics("tests/fixtures/images/transparent.png", &m) == 1);
+    CHECK(m.opaque == 0 && m.first_row == 0 && m.row_count == 0 &&
+          m.first_col == 0 && m.col_count == 0 && m.opaque_from_row > 0);
+
+    CHECK(image_file_metrics("assets/sprites/backgrounds/sky_blue.png", &m) == 1);
+    CHECK(m.opaque == 1 && m.first_row == 0 && m.row_count == 216 &&
+          m.first_col == 0 && m.col_count == 384 && m.opaque_from_row == 0);
+
+    CHECK(image_file_metrics("assets/sprites/backgrounds/clouds_mg_1.png", &m) == 1);
+    CHECK(m.opaque == 0 && m.first_row == 165 && m.row_count == 51 &&
+          m.first_col == 0 && m.col_count == 384 && m.opaque_from_row == 209);
+
+    CHECK(image_file_metrics("assets/sprites/backgrounds/clouds_lonely.png", &m) == 1);
+    CHECK(m.opaque == 0 && m.first_row == 39 && m.row_count == 31 &&
+          m.first_col == 213 && m.col_count == 89 && m.opaque_from_row == 216);
+
+    /* Default 7-layer stack trims rows occluded behind later opaque bands
+     * (keeping +1 row overlap) and records sparse horizontal column bounds. */
+    parallax_cleanup(&ps, NULL);
+    parallax_init(&ps, NULL);
+    CHECK(ps.count == 7);
+    CHECK(ps.layers[0].first_row == 0 && ps.layers[0].row_count == 104);
+    CHECK(ps.layers[1].first_row == 47 && ps.layers[1].row_count == 73);
+    CHECK(ps.layers[5].first_col == 213 && ps.layers[5].col_count == 89);
+    BeginDrawing();
+    parallax_render(&ps, 0);
+    parallax_render(&ps, 800);
+    EndDrawing();
+    parallax_cleanup(&ps, NULL);
+
+    /* Mixed-height stack (as in labs/06_camera.toml): an opaque 320x180
+     * foreground layer covers the entire 384x216 sky behind it (0 rows). */
+    const char mixed_paths[2][64] = {"assets/sprites/backgrounds/sky_blue.png",
+                                     "assets/sprites/backgrounds/forest_leafs.png"};
+    const float mixed_speeds[2] = {0.0f, 0.1f};
+    parallax_init_from_def(&ps, NULL, mixed_paths, mixed_speeds, 2);
+    CHECK(ps.count == 2);
+    CHECK(ps.layers[0].row_count == 0);
+    CHECK(ps.layers[1].opaque == 1 && ps.layers[1].row_count == 180);
+    (void)texture_take_switches();
+    BeginDrawing();
+    parallax_render(&ps, 0);
+    EndDrawing();
+    CHECK(texture_take_switches() == 1);
 done:
     parallax_cleanup(&ps, NULL);
     if (!failed && ps.count != 0) failed = 1;

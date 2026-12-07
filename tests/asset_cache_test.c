@@ -362,6 +362,58 @@ static int null_cache_loads_private_copies(void)
     return failed;
 }
 
+static int texture_metrics_are_cached_per_entry(void)
+{
+    const char *path = TEST_OUT "asset-cache-metrics.png";
+    AssetCache cache = {0};
+    Counts live = live_now();
+    int failed = 0;
+
+    if (strlen(path) >= ASSET_CACHE_PATH_SIZE) return 0;  /* unusually long OUTDIR */
+    int size = 0;
+    unsigned char *bytes = LoadFileData(COIN_PNG, &size);
+    if (!bytes || !SaveFileData(path, bytes, size)) {
+        fprintf(stderr, "asset_cache_test: cannot write %s\n", path);
+        UnloadFileData(bytes);
+        return 1;
+    }
+    UnloadFileData(bytes);
+
+    Texture2D *tex = asset_cache_texture_acquire(&cache, path);
+    failed |= expect_int("metrics test acquires texture", tex != NULL, 1);
+
+    ImageMetrics first = {0};
+    failed |= expect_int("first metrics call succeeds",
+                         asset_cache_texture_metrics(&cache, path, &first), 1);
+    failed |= expect_int("entry remembers measured metrics",
+                         cache_entry(&cache, path) && cache_entry(&cache, path)->has_metrics, 1);
+    failed |= expect_int("coin metrics are partial",
+                         first.opaque == 0 && first.row_count > 0 && first.col_count > 0, 1);
+
+    /* Delete the file on disk: a cache hit serves metrics without touching disk. */
+    remove(path);
+    ImageMetrics cached = {0};
+    failed |= expect_int("cached metrics ignore removed file",
+                         asset_cache_texture_metrics(&cache, path, &cached), 1);
+    failed |= expect_int("cached metrics match initial measurement",
+                         memcmp(&first, &cached, sizeof(first)) == 0, 1);
+
+    /* Unacquired / NULL cache calls fall back cleanly without mutating the table. */
+    ImageMetrics direct = {0};
+    failed |= expect_int("NULL cache measures from disk",
+                         asset_cache_texture_metrics(NULL, COIN_PNG, &direct), 1);
+    failed |= expect_int("direct metrics match cached",
+                         memcmp(&first, &direct, sizeof(first)) == 0, 1);
+    failed |= expect_int("missing path returns 0 cleanly",
+                         asset_cache_texture_metrics(&cache, "assets/no-such-metrics.png", &direct), 0);
+    failed |= expect_int("unacquired fallback leaves cache count untouched", cache.count, 1);
+
+    asset_cache_texture_release(&cache, tex);
+    asset_cache_clear(&cache);
+    failed |= expect_counts("metrics test leaves nothing loaded", live_now(), live);
+    return failed;
+}
+
 int asset_cache_contract_test(void)
 {
     return holders_are_counted_and_idle_entries_stay_loaded() |
@@ -369,7 +421,8 @@ int asset_cache_contract_test(void)
            missing_file_is_tried_again() |
            wav_sound_and_music_still_load() |
            full_table_makes_room_from_idle_entries() |
-           null_cache_loads_private_copies();
+           null_cache_loads_private_copies() |
+           texture_metrics_are_cached_per_entry();
 }
 
 /* ------------------------------------------------------------------ */

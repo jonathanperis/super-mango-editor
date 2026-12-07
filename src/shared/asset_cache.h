@@ -69,11 +69,13 @@ typedef enum {
 } AssetKind;
 
 typedef struct {
-    AssetKind kind;
-    char      path[ASSET_CACHE_PATH_SIZE];  /* the key; "" for the font  */
-    void     *asset;    /* Texture2D *, SoundEffect *, MusicTrack * or
-                           TextFont *, by kind; never NULL in a used entry */
-    int       holders;  /* acquires not yet released; 0 = idle           */
+    AssetKind    kind;
+    char         path[ASSET_CACHE_PATH_SIZE];  /* the key; "" for the font  */
+    void        *asset;    /* Texture2D *, SoundEffect *, MusicTrack * or
+                              TextFont *, by kind; never NULL in a used entry */
+    int          holders;  /* acquires not yet released; 0 = idle           */
+    ImageMetrics metrics;  /* pixel alpha bounds (textures only, lazy)      */
+    int          has_metrics; /* 1 once metrics were measured for this entry  */
 } CachedAsset;
 
 /*
@@ -88,6 +90,11 @@ typedef struct AssetCache {
 /* The texture for path: the cached one, or a newly loaded one. */
 Texture2D *asset_cache_texture_acquire(AssetCache *cache, const char *path);
 void asset_cache_texture_release(AssetCache *cache, Texture2D *texture);
+
+/* Alpha bounds for path: served from the cache entry once measured so
+ * reloads and shared layers avoid redundant PNG decodes. Returns 1 on success,
+ * 0 if path cannot be read (leaving *out untouched). cache may be NULL. */
+int asset_cache_texture_metrics(AssetCache *cache, const char *path, ImageMetrics *out);
 
 /* The sound effect for path. Releasing does not stop a sound that is
  * playing (unlike music, it is short and does not loop); a holder that

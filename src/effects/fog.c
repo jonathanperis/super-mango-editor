@@ -157,13 +157,18 @@ void fog_init(FogSystem *fog, AssetCache *cache,
         }
 
         /*
-         * Find the band of rows that has anything to show, once, so
-         * fog_render can skip the see-through rows above and below it.
-         * If the file cannot be read again, every row is drawn.
+         * Find the band of rows that has anything to show, once (and reuse
+         * cached ImageMetrics across level reloads), so fog_render can skip
+         * the see-through rows above and below it. If the file cannot be read,
+         * every row is drawn.
          */
         fog->first_row[i] = 0;
         fog->row_count[i] = fog->textures[i]->height;
-        image_file_visible_rows(paths[i], &fog->first_row[i], &fog->row_count[i]);
+        ImageMetrics metrics;
+        if (asset_cache_texture_metrics(cache, paths[i], &metrics)) {
+            fog->first_row[i] = metrics.first_row;
+            fog->row_count[i] = metrics.row_count;
+        }
 
         /* Alpha blending is selected by the frame owner. */
     }
