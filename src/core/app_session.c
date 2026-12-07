@@ -824,6 +824,8 @@ AppSession *session_create(const AppSessionConfig *config)
     /* Say which path does not fit: main.c just exits when this fails. */
     const char *too_long = NULL;
     if (level && strlen(level) >= sizeof(session->boot_level_path)) too_long = "--level";
+    else if (config && config->profile_path && strlen(config->profile_path) >= sizeof(session->profile.path))
+        too_long = "--profile";
     else if (config && config->replay_script_path &&
              strlen(config->replay_script_path) >= sizeof(session->replay_script_path))
         too_long = "--replay-script";

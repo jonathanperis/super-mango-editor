@@ -577,9 +577,14 @@ int game_profile_open(GameProfile *profile, const char *path)
 #else
     char *base = path ? NULL : preference_path("SuperMango", "SuperMango");
     int size = (path || base) ? snprintf(profile->path, sizeof(profile->path), "%s%s", path ? path : base,
-                                        path ? "" : "profile.toml") : -1;
+                                         path ? "" : "profile.toml") : -1;
     free(base);
-    found = size < 0 || (size_t)size >= sizeof(profile->path) ? -1 : read_native(profile->path, &profile->baseline);
+    if (size < 0 || (size_t)size >= sizeof(profile->path)) {
+        profile->path[0] = '\0';
+        found = -1;
+    } else {
+        found = read_native(profile->path, &profile->baseline);
+    }
 #endif
     if (found < 0 || (found > 0 && game_profile_decode(&profile->data, profile->baseline))) {
         snprintf(profile->status, sizeof(profile->status), "Profile unreadable/invalid; original preserved. Using this run only.");
