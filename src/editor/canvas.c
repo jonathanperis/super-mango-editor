@@ -1499,7 +1499,7 @@ static void render_screens(EditorState *es)
         if (sx < -2 || sx > CANVAS_W + 2) continue;
 
         DrawRectangle(sx,y0,2,y1-y0,ui_color(&es->ui, UI_COLOR_ACCENT));
-        char number[8];
+        char number[16];
         snprintf(number, sizeof(number), "%d", screen + 1);
         ui_label_color(&es->ui, sx + 5, y0 + 4, number, ui_color(&es->ui, UI_COLOR_ACCENT));
     }
