@@ -1,14 +1,14 @@
 /* Browsers keep an AudioContext suspended until the player interacts with
  * the page. raylib's miniaudio backend resumes its contexts only on 'click'
  * and 'touchend', so a player who starts the game from the keyboard heard
- * nothing until they clicked. This listener also resumes on a key press or a
- * mouse button press. It never calls miniaudio.unlock(): that removes
+ * nothing until they clicked. This listener also resumes on a key press, a
+ * pointer press/release, or a touch release. It never calls miniaudio.unlock(): that removes
  * miniaudio's own listeners on its first call, even when no context could
  * resume yet. It only resumes contexts of devices miniaudio has started,
  * and stays installed until every one of them is running. */
 (function(root) {
     'use strict';
-    const EVENTS = ['keydown', 'pointerdown'];
+    const EVENTS = ['keydown', 'pointerdown', 'pointerup', 'touchend'];
 
     // The started devices' AudioContexts, or null before raylib has one.
     function startedContexts(miniaudio) {

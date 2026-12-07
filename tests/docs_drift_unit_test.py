@@ -496,7 +496,13 @@ class DocsDriftUnitTest(unittest.TestCase):
                 '/* l */\n#include "../game.h"\n#include "loop.h"\n#include "tomlc17.h"\n', encoding="utf-8")
             (src / "core" / "loop.h").write_text("/* l */\n", encoding="utf-8")
             (src / "shared" / "util.h").write_text("/* u */\n", encoding="utf-8")
+            (src / "levels" / "exported").mkdir(parents=True)
+            (src / "levels" / "exported" / "00_sandbox_01.h").write_text("/* x */\n", encoding="utf-8")
+            (src / "levels" / "exported" / "00_sandbox_01.c").write_text(
+                '#include "00_sandbox_01.h"\n#include "../../game.h"\n', encoding="utf-8")
             edges = graph.include_edges(src)
+            sources = graph.source_files(src)
+        self.assertFalse(any("exported" in str(p) for p in sources))
         self.assertEqual(edges, {"src": {"src/shared"}, "src/core": {"src"}, "src/shared": set()})
         self.assertIn("`src/shared/serializer.c`", graph.render())
         self.assertIsNone(graph.replace_block("no markers", "x"))

@@ -176,9 +176,9 @@
             print: function(text) { console.log(prefix + text); },
             printErr: function(text) { console.error(prefix + text); },
             /* path is a bare file name; scriptDirectory is where
-               super-mango.js came from. */
+               super-mango.js came from ('' when Emscripten asks for .data). */
             locateFile: function(path, scriptDirectory) {
-                return assetUrl(scriptDirectory, path, query);
+                return assetUrl(scriptDirectory || base, path, query);
             },
             onAbort: function() { fail('Game startup failed. Reload to retry.', true); },
             onGameEnded: function(fatal, profileError) {

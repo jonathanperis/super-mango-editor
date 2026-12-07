@@ -56,15 +56,26 @@ assert.equal(boot.statusText(null), '');
     assert.equal(p.window.Module, p.module, 'Emscripten reads its settings from window.Module');
     assert.equal(p.body.children.length, 1);
     assert.equal(p.body.children[0].src, '/super-mango.js?v=1a2b');
-    // Emscripten passes the folder super-mango.js came from.
+    // Emscripten passes the folder super-mango.js came from, or '' for .data.
     assert.equal(p.module.locateFile('super-mango.wasm', '/'), '/super-mango.wasm?v=1a2b');
-    assert.equal(p.module.locateFile('super-mango.data', ''), 'super-mango.data?v=1a2b');
+    assert.equal(p.module.locateFile('super-mango.data', ''), '/super-mango.data?v=1a2b');
     boot.preload(p.document, '/', '?v=1a2b');
     boot.preload(p.document, '/', '?v=1a2b');
     assert.deepEqual(p.head.children.map(link => [link.rel, link.as, link.crossOrigin, link.href]), [
         ['preload', 'fetch', 'anonymous', '/super-mango.wasm?v=1a2b'],
         ['preload', 'fetch', 'anonymous', '/super-mango.data?v=1a2b'],
     ], 'preload addresses must equal locateFile addresses, once each');
+}
+{
+    const p = page({ assetBase: '/super-mango-editor/', assetQuery: '?v=1a2b', injectScript: true });
+    assert.equal(p.body.children[0].src, '/super-mango-editor/super-mango.js?v=1a2b');
+    assert.equal(p.module.locateFile('super-mango.wasm', '/super-mango-editor/'), '/super-mango-editor/super-mango.wasm?v=1a2b');
+    assert.equal(p.module.locateFile('super-mango.data', ''), '/super-mango-editor/super-mango.data?v=1a2b');
+    boot.preload(p.document, '/super-mango-editor/', '?v=1a2b');
+    assert.deepEqual(p.head.children.map(link => link.href), [
+        '/super-mango-editor/super-mango.wasm?v=1a2b',
+        '/super-mango-editor/super-mango.data?v=1a2b',
+    ], 'prefixed sub-route preload and locateFile addresses must match');
 }
 
 // ── A normal start ────────────────────────────────────────────────────────

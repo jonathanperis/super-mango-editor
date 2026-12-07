@@ -63,7 +63,11 @@ def included_fragments(root: Path) -> set[Path]:
 
 def game_sources(root: Path) -> list[Path]:
     """Sources built with the game flags, in a stable order."""
-    sources = sorted((root / "src").rglob("*.c"))
+    src_root = root / "src"
+    sources = sorted(
+        p for p in src_root.rglob("*.c")
+        if p.relative_to(src_root).parts[:2] != ("levels", "exported")
+    )
     sources += sorted((root / "vendor" / "tomlc17").glob("*.c"))
     # C helpers built by the Makefile (tools/level_check.c for validate-levels).
     sources += sorted((root / "tools").glob("*.c"))

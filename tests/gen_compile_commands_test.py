@@ -32,6 +32,7 @@ def fake_tree(root: Path) -> None:
     write(root / "src/main.c")
     write(root / "src/shared/audio.c")
     write(root / "src/shared/graphics.c")
+    write(root / "src/levels/exported/00_sandbox_01.c")
     write(root / "vendor/tomlc17/tomlc17.c")
     write(root / "tools/level_check.c")
     write(root / "tests/rail_test.c", '#include "../src/shared/graphics.c"\n')
@@ -98,6 +99,8 @@ def check_fake_tree() -> None:
         assert str(root / "tests/editor_ui/canvas.c") not in files
         assert str(root / "tests/editor_ui/palette.c") not in files
         assert str(root / "tests/helpers/standalone.c") in files
+        assert "build/obj/src/levels/exported/00_sandbox_01.o" not in table
+        assert str(root / "src/levels/exported/00_sandbox_01.c") not in files
         # graphics.c is included by a test and is still a game source.
         assert "build/obj/src/shared/graphics.o" in table
         assert gen.included_fragments(root) == {root / "tests/editor_ui/canvas.c",

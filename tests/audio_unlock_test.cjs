@@ -54,5 +54,29 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     await tick();
     assert.equal(playback.resumes, 2, 'listener stayed installed after audio ran');
     assert.equal(miniaudioListeners, 0, 'called miniaudio.unlock, which drops its own listeners');
+
+    // Touch-release (touchend / pointerup) must unlock audio when pointerdown
+    // alone is not granted user activation (such as iOS WebKit).
+    for (const releaseEvent of ['touchend', 'pointerup']) {
+        const touchView = new EventTarget();
+        const touchPlayback = context('suspended');
+        touchView.miniaudio = {
+            device_state: {stopped: STOPPED, started: STARTED},
+            devices: [{webaudio: touchPlayback, state: STARTED}],
+            unlock() { miniaudioListeners++; }
+        };
+        install(touchView);
+        touchView.dispatchEvent(new Event('pointerdown'));
+        await tick();
+        assert.equal(touchPlayback.state, 'suspended');
+        touchPlayback.allow = true;
+        touchView.dispatchEvent(new Event(releaseEvent));
+        await tick();
+        assert.equal(touchPlayback.state, 'running', `${releaseEvent} did not resume audio`);
+        assert.equal(touchPlayback.resumes, 2);
+        touchView.dispatchEvent(new Event(releaseEvent));
+        await tick();
+        assert.equal(touchPlayback.resumes, 2, `${releaseEvent} listener stayed installed after running`);
+    }
     console.log('audio_unlock_test: ok');
 })().catch(error => { console.error(error); process.exit(1); });
