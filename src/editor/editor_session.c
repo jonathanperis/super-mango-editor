@@ -348,6 +348,20 @@ void editor_update_window_title(EditorState *es)
     SetWindowTitle(title);
 }
 
+void editor_clear_interaction_state(EditorState *es)
+{
+    if (!es) return;
+    es->drag.active = 0;
+    es->drag.moved = 0;
+    es->drag.count = 0;
+    es->resize.active = 0;
+    es->paint.active = 0;
+    es->paint.grouped = 0;
+    es->paint.count = 0;
+    es->box.active = 0;
+    es->last_click_valid = 0;
+}
+
 void editor_reset_new_level(EditorState *es)
 {
     if (!es || !editor_finish_field_edit(es)) return;
@@ -356,11 +370,13 @@ void editor_reset_new_level(EditorState *es)
     es->load_report.count = 0;   /* a fresh document; an old Open no longer matters */
     es->load_report.total = 0;
     es->file_path[0] = '\0';
+    es->file_target[0] = '\0';
     memset(&es->source_fingerprint, 0, sizeof(es->source_fingerprint));
     es->source_state = EDITOR_SOURCE_UNKNOWN;
     es->recovery_original_path[0] = '\0';
     (void)editor_set_recovery_document(es, NULL);
     undo_clear(es->undo);
+    editor_clear_interaction_state(es);
     editor_set_document_save_point(es);
     editor_select_none(es);
     /* A copied rail rider can no longer name a rail in this document. */

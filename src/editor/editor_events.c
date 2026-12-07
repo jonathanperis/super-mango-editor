@@ -153,6 +153,10 @@ static void open_dropped_level(EditorState *es, const char *path)
         editor_set_status(es, "Release the mouse to finish placing first (Esc stops it)");
         return;
     }
+    if (es->box.active) {
+        editor_set_status(es, "Release the mouse to finish selecting first (Esc cancels it)");
+        return;
+    }
     if (!path) {
         editor_set_status(es, "Drop one .toml level to open it");
         return;
@@ -342,6 +346,8 @@ static void editor_key_while_dragging(EditorState *es, int key)
     else if (!is_modifier_key(key))
         editor_set_status(es, es->paint.active
             ? "Release the mouse to finish the row first (Esc ends it)"
+            : es->box.active
+            ? "Release the mouse to finish selecting first (Esc cancels it)"
             : es->resize.active
             ? "Release the mouse to finish the resize first (Esc cancels it)"
             : "Release the mouse to finish the move first (Esc cancels it)");
@@ -633,7 +639,7 @@ static void editor_key(EditorState *es, const InputEvent *event)
     int key = event->key;
     int ctrl = (event->mods & (INPUT_CTRL | INPUT_SUPER)) != 0;
     int shift = (event->mods & INPUT_SHIFT) != 0;
-    if (es->drag.active || es->paint.active) {
+    if (es->drag.active || es->paint.active || es->box.active) {
         editor_key_while_dragging(es, key);
         return;
     }
@@ -764,7 +770,8 @@ static void editor_mouse_down(EditorState *es, const InputEvent *event, float wx
          * "Placed N" step (or, with the group full, left out of history
          * altogether). The same goes for a click under an open dropdown
          * list. */
-        if (!es->drag.active && !es->paint.active && es->ui.dropdown_open_id == 0 && !es->campaign &&
+        if (!es->drag.active && !es->paint.active && !es->box.active &&
+            es->ui.dropdown_open_id == 0 && !es->campaign &&
             canvas_contains(event->x, event->y) &&
             editor_finish_field_edit(es))
             tools_right_click(es, wx, wy);

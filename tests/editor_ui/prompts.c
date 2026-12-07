@@ -366,3 +366,48 @@ done:
     close_editor(&es);
     return failed;
 }
+
+/*
+ * Pasting into dialog_path preserves paths over 512 bytes up to EDITOR_PATH_MAX - 1
+ * and rejects pastes that would overflow without truncating to a prefix (ED-4).
+ */
+static int dialog_path_pastes_long_paths_without_truncation(void)
+{
+    int failed = 0;
+    EditorState es;
+    char buf[EDITOR_PATH_MAX];
+    char long_path[601];
+    char too_long[EDITOR_PATH_MAX + 5];
+
+    CHECK(open_editor(&es, NULL) == 0);
+    memset(long_path, 'p', sizeof(long_path) - 1);
+    memcpy(long_path + sizeof(long_path) - 6, ".toml", 5);
+    long_path[sizeof(long_path) - 1] = '\0';
+
+    /* 600-byte path (including line breaks stripped by append_text) survives whole. */
+    buf[0] = '\0';
+    input_clear();
+    editor_test_set_clipboard(long_path);
+    push_key(KEY_V, INPUT_CTRL);
+    push_key(KEY_ENTER, 0);
+    CHECK(dialog_path("Open Level", "Type the path:", buf, (int)sizeof(buf)) == FILE_DIALOG_SELECTED);
+    CHECK(strlen(buf) == 600 && strcmp(buf, long_path) == 0);
+
+    /* An oversized paste (>1023 bytes) is refused whole rather than truncated. */
+    snprintf(buf, sizeof(buf), "prefix/");
+    memset(too_long, 'x', EDITOR_PATH_MAX - 1);
+    too_long[EDITOR_PATH_MAX - 1] = '\0';
+    input_clear();
+    editor_test_set_clipboard(too_long);
+    push_key(KEY_V, INPUT_CTRL);
+    push_text("ok.toml");
+    push_key(KEY_ENTER, 0);
+    CHECK(dialog_path("Open Level", "Type the path:", buf, (int)sizeof(buf)) == FILE_DIALOG_SELECTED);
+    CHECK(strcmp(buf, "prefix/ok.toml") == 0);
+done:
+    editor_test_set_clipboard("");
+    input_clear();
+    clear_dialog_seams();
+    close_editor(&es);
+    return failed;
+}

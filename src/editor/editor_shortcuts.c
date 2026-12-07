@@ -59,10 +59,10 @@ const char *editor_shortcut_tooltip(EditorShortcutId id)
 
 int editor_shortcut_sheet_event(EditorState *es, const InputEvent *event)
 {
-    /* Not during a drag or a painted row: the sheet would take the mouse
-     * release that ends it. */
+    /* Not during a drag, marquee box or painted row: the sheet would take
+     * the mouse release that ends it. */
     if (event->type == INPUT_KEY_DOWN && event->key == KEY_F1 && !es->drag.active &&
-        !es->paint.active) {
+        !es->paint.active && !es->box.active) {
         es->shortcut_sheet_open = !es->shortcut_sheet_open;
         return 1;
     }

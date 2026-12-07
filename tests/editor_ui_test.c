@@ -426,6 +426,9 @@ int main(int argc, char **argv)
         CASE(closing_the_window_during_a_prompt_still_quits),
         CASE(unfocused_editor_slows_its_frames),
         CASE(side_panels_match_their_snapshot),
+        CASE(box_select_stops_across_drops_shortcuts_and_loads),
+        CASE(dialog_path_pastes_long_paths_without_truncation),
+        CASE(platform_fallback_and_multi_checkpoints_draw_correctly),
 #undef CASE
     };
     TestHooks hooks = {.after_each = editor_ui_after_each};

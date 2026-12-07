@@ -360,3 +360,78 @@ cleanup:
     undo_destroy(es.undo);
     return result;
 }
+
+/*
+ * When the recovery path is unavailable after disk write succeeds (e.g. an
+ * overlong preference folder), Save and Save As still update the document's
+ * save point, fingerprint baseline, and recent list, and return 0 with a
+ * non-fatal autosave warning (ED-2).
+ */
+static int save_still_finalizes_when_recovery_path_unavailable(void)
+{
+    const char *first = TEST_OUT "save_no_recovery.toml";
+    const char *second = TEST_OUT "save_as_no_recovery.toml";
+    EditorState es;
+    SerializerFileFingerprint disk_fp;
+    int result = 1;
+
+    ensure_out_dir();
+    remove(first);
+    remove(second);
+    memset(&es, 0, sizeof(es));
+    es.undo = undo_create();
+    if (!es.undo) return 1;
+
+    editor_level_init_defaults(&es.level);
+    strncpy(es.file_path, first, sizeof(es.file_path) - 1);
+    es.source_state = EDITOR_SOURCE_EXPECTED_MISSING;
+    es.modified = 1;
+    /* Long enough to pass editor_path_fits(), too long once joined with
+     * "editor_recovery_<16hex>.toml" so editor_set_recovery_document fails. */
+    memset(es.preference_root, 'a', EDITOR_PATH_MAX - 8);
+    es.preference_root[EDITOR_PATH_MAX - 8] = '\0';
+
+    if (expect_int("save succeeds without recovery", editor_save_current_level(&es), 0) != 0 ||
+        expect_int("save cleared dirty", es.modified, 0) != 0 ||
+        expect_int("baseline tracks existing file", es.source_state,
+                   EDITOR_SOURCE_EXPECTED_EXISTING) != 0 ||
+        expect_int("fingerprint valid", es.source_fingerprint.valid, 1) != 0 ||
+        expect_int("save recent added", es.recent_file_count, 1) != 0 ||
+        expect_int("save warning status",
+                   strstr(es.status_message, "but autosave is unavailable") != NULL, 1) != 0)
+        goto cleanup;
+
+    /* Next save replaces cleanly rather than failing CREATE_ONLY. */
+    es.level.coin_score++;
+    editor_refresh_dirty(&es);
+    if (expect_int("second save succeeds", editor_save_current_level(&es), 0) != 0 ||
+        expect_int("second save cleared dirty", es.modified, 0) != 0)
+        goto cleanup;
+
+    /* Save As also finalizes state and recent files even without recovery. */
+    es.level.coin_score++;
+    editor_refresh_dirty(&es);
+    file_dialog_test_set_save_result(FILE_DIALOG_SELECTED, second);
+    if (expect_int("save as succeeds without recovery",
+                   editor_save_current_level_as(&es), 0) != 0 ||
+        expect_int("save as cleared dirty", es.modified, 0) != 0 ||
+        expect_int("save as baseline existing", es.source_state,
+                   EDITOR_SOURCE_EXPECTED_EXISTING) != 0 ||
+        expect_int("save as recent added", es.recent_file_count, 2) != 0 ||
+        expect_int("save as warning status",
+                   strstr(es.status_message, "but autosave is unavailable") != NULL, 1) != 0 ||
+        expect_int("disk fingerprint matches",
+                   serializer_fingerprint_utf8(second, &disk_fp) == 1 &&
+                   serializer_fingerprint_equal(&es.source_fingerprint, &disk_fp), 1) != 0 ||
+        expect_int("clean document discards without prompt",
+                   editor_confirm_discard_changes(&es, "close"), 1) != 0)
+        goto cleanup;
+    result = 0;
+
+cleanup:
+    file_dialog_test_set_save_result(-1, NULL);
+    undo_destroy(es.undo);
+    remove(first);
+    remove(second);
+    return result;
+}

@@ -406,6 +406,8 @@ int main(int argc, char **argv)
         CASE(paste_moves_like_a_drag),
         CASE(extreme_floats_round_trip_through_save),
         CASE(create_only_save_without_hard_links),
+        CASE(campaign_add_enforces_max_levels),
+        CASE(save_still_finalizes_when_recovery_path_unavailable),
 #undef CASE
     };
     return test_run_cases("editor_validation", cases, sizeof(cases) / sizeof(cases[0]),

@@ -392,3 +392,56 @@ done:
     return failed;
 }
 
+/*
+ * Platform fallback rectangles span the full tile_width (ED-5), and
+ * secondary checkpoints in a multi-selection highlight in selection blue (ED-6).
+ */
+static int platform_fallback_and_multi_checkpoints_draw_correctly(void)
+{
+    int failed = 0;
+    EditorState es;
+    Texture2D *saved_platform_tex = NULL;
+    Image frame = {0};
+    Color fallback_pixel;
+    Color checkpoint_pixel;
+
+    CHECK(open_editor(&es, NULL) == 0);
+    saved_platform_tex = es.textures.platform;
+    es.textures.platform = NULL;
+    es.camera.zoom = 1.0f;
+    es.show_grid = 0;
+
+    es.level.platform_count = 1;
+    es.level.platforms[0] = (PlatformPlacement){
+        .x = 192.0f, .tile_width = 3, .tile_height = 2, .tile_path = ""
+    };
+    es.level.checkpoint_count = 2;
+    es.level.checkpoints[0] = (CheckpointPlacement){200.0f, 180.0f};
+    es.level.checkpoints[1] = (CheckpointPlacement){380.0f, 180.0f};
+    CHECK(editor_select_items(&es, (Selection[]){{ENT_CHECKPOINT, 0}, {ENT_CHECKPOINT, 1}}, 2) == 2);
+
+    ui_frame(&es, NEUTRAL_X, NEUTRAL_Y);
+    BeginDrawing();
+    ClearBackground(BLACK);
+    canvas_render(&es);
+    rlDrawRenderBatchActive();
+    frame = snapshot_grab_screen();
+    EndDrawing();
+
+    /* Third tile column of the 3-tile platform at y = 180 (world) -> (312, 212). */
+    fallback_pixel = GetImageColor(frame, 192 + 2 * TILE_SIZE + TILE_SIZE / 2,
+                                   180 + TOOLBAR_H);
+    CHECK(fallback_pixel.r == 0x8B && fallback_pixel.g == 0x6B &&
+          fallback_pixel.b == 0x4B && fallback_pixel.a == 255);
+
+    /* Secondary selected checkpoint's pole at x = 380, y = 166 (world) -> (380, 198). */
+    checkpoint_pixel = GetImageColor(frame, 380, 166 + TOOLBAR_H);
+    CHECK(checkpoint_pixel.r == 74 && checkpoint_pixel.g == 144 &&
+          checkpoint_pixel.b == 217 && checkpoint_pixel.a == 255);
+done:
+    UnloadImage(frame);
+    es.textures.platform = saved_platform_tex;
+    close_editor(&es);
+    return failed;
+}
+
