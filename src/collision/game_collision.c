@@ -62,15 +62,16 @@ static int damage_ends_pass(GameState *gs, float source_x, float source_y)
 static void collect_health_stars(GameState *gs, const IntRect *phit,
                                  HealthStar *stars, int count, const char *name)
 {
+    if (gs->world.hearts >= MAX_HEARTS) return;   /* nothing to heal */
     for (int i = 0; i < count; i++) {
         if (!stars[i].active) continue;
-        if (gs->world.hearts >= MAX_HEARTS) return;   /* nothing to heal */
         IntRect sbox = health_star_get_hitbox(&stars[i]);
         if (rect_intersects(phit, &sbox)) {
             stars[i].active = 0;
             gs->world.hearts++;
             sound_play(gs->assets.audio.coin, 128);
             if (gs->screen.debug_mode) debug_log(&gs->screen.debug, "%s[%d] collected", name, i);
+            if (gs->world.hearts >= MAX_HEARTS) return;
         }
     }
 }
@@ -369,10 +370,12 @@ void game_collide(GameState *gs, float dt)
         }
     }
 
-    /* Stars — every colour restores one heart; one loop serves all three. */
-    collect_health_stars(gs, &phit, gs->world.star_yellows, gs->world.star_yellow_count, "STAR_YELLOW");
-    collect_health_stars(gs, &phit, gs->world.star_greens, gs->world.star_green_count, "STAR_GREEN");
-    collect_health_stars(gs, &phit, gs->world.star_reds, gs->world.star_red_count, "STAR_RED");
+    /* Stars — every colour restores one heart; skip when already at MAX_HEARTS. */
+    if (gs->world.hearts < MAX_HEARTS) {
+        collect_health_stars(gs, &phit, gs->world.star_yellows, gs->world.star_yellow_count, "STAR_YELLOW");
+        collect_health_stars(gs, &phit, gs->world.star_greens, gs->world.star_green_count, "STAR_GREEN");
+        collect_health_stars(gs, &phit, gs->world.star_reds, gs->world.star_red_count, "STAR_RED");
+    }
 
     /* Last star — triggers phase transition or level completion */
     if (gs->world.last_star.active) {

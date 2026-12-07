@@ -86,8 +86,8 @@ void player_resolve_floor_collision(Player *player,
     float phys_center_x = player->x + player->w / 2.0f;
     int over_ground = span_find(phys_center_x, floor_gaps, floor_gap_count, FLOOR_GAP_W) < 0;
 
-    if (over_ground && player->y >= ground_snap) {
-        player->y = ground_snap;   /* snap to floor in all cases */
+    if (player->vy >= 0.0f && over_ground && player->y >= ground_snap) {
+        player->y = ground_snap;   /* snap to floor when not rising */
 
         int bounced = 0;
         for (int l = 0; l < bouncepad_list_count && !bounced; l++) {
@@ -162,6 +162,39 @@ void player_resolve_platform_collisions(Player *player,
 
     float bottom = player->y + player->h - PLAYER_FLOOR_SINK;
 
+    /*
+     * Stay-on check first — keeps a rider on a float platform that moved
+     * DOWNWARD before other crossing checks run.
+     *
+     * The rider was carried down with the platform, so prev_bottom is below
+     * fp->prev_y and the crossing test misses, though the feet are still on
+     * the surface.  Checking stay-on first ensures another surface sitting just
+     * beneath the moving platform within gravity's one-step drop (~0.22 px)
+     * cannot claim on_ground first; snapping back to sfp->y lowers `bottom` to
+     * sfp->y so only a genuinely higher crossing surface can take over below.
+     *
+     * The outer `player->vy >= 0` guard already excludes upward jumps,
+     * so this check cannot mistakenly re-snap a player who just jumped.
+     */
+    if (prev_fp_landed_idx >= 0 &&
+        prev_fp_landed_idx < float_platform_count) {
+
+        const FloatPlatform *sfp = &float_platforms[prev_fp_landed_idx];
+        if (sfp->active) {
+            int h_ov = (player->x + player->w - PLAYER_PHYS_PAD_X > sfp->x) &&
+                       (player->x + PLAYER_PHYS_PAD_X < sfp->x + sfp->w);
+            /* gap > 0 means player is below the surface (gravity or rising platform). */
+            float gap = bottom - sfp->y;
+            if (h_ov && gap >= 0.0f && gap < (float)FLOAT_PLATFORM_STICK_TOL) {
+                player->y          = sfp->y - player->h + PLAYER_FLOOR_SINK;
+                player->vy         = 0.0f;
+                player->on_ground  = 1;
+                *out_fp_landed_idx = prev_fp_landed_idx;
+                bottom             = sfp->y;
+            }
+        }
+    }
+
     for (int i = 0; i < platform_count; i++) {
         const Platform *plat = &platforms[i];
 
@@ -205,57 +238,22 @@ void player_resolve_platform_collisions(Player *player,
      *   • *out_fp_landed_idx is set to the matching index so the frame update
      *     can drive the crumble timer and nudge the player on rail platforms.
      */
-    {
-        for (int i = 0; i < float_platform_count; i++) {
-            const FloatPlatform *fp = &float_platforms[i];
-            if (!fp->active) continue;
+    for (int i = 0; i < float_platform_count; i++) {
+        const FloatPlatform *fp = &float_platforms[i];
+        if (!fp->active) continue;
 
-            /* Horizontal overlap using the same inset physics box. */
-            int h_overlap = (player->x + player->w - PLAYER_PHYS_PAD_X > fp->x) &&
-                            (player->x + PLAYER_PHYS_PAD_X < fp->x + fp->w);
-            if (!h_overlap) continue;
+        /* Horizontal overlap using the same inset physics box. */
+        int h_overlap = (player->x + player->w - PLAYER_PHYS_PAD_X > fp->x) &&
+                        (player->x + PLAYER_PHYS_PAD_X < fp->x + fp->w);
+        if (!h_overlap) continue;
 
-            /* Vertical crossing, relative to the moving top surface. */
-            if (prev_bottom <= fp->prev_y && bottom >= fp->y) {
-                player->y          = fp->y - player->h + PLAYER_FLOOR_SINK;
-                player->vy         = 0.0f;
-                player->on_ground  = 1;
-                *out_fp_landed_idx = i;
-                bottom = fp->y;
-            }
-        }
-
-        /*
-         * Stay-on check — keeps a rider on a platform that moved DOWNWARD.
-         *
-         * The rider was carried down with the platform, so prev_bottom is
-         * below fp->prev_y and the crossing test fails, though the feet are
-         * still on the surface.  We detect this by remembering which platform
-         * the player was on last frame (prev_fp_landed_idx) and checking
-         * whether the player's physics bottom is still within
-         * FLOAT_PLATFORM_STICK_TOL pixels of that surface.  If so, snap back
-         * and re-establish contact.
-         *
-         * The outer `player->vy >= 0` guard already excludes upward jumps,
-         * so this check cannot mistakenly re-snap a player who just jumped.
-         */
-        if (!player->on_ground &&
-            prev_fp_landed_idx >= 0 &&
-            prev_fp_landed_idx < float_platform_count) {
-
-            const FloatPlatform *sfp = &float_platforms[prev_fp_landed_idx];
-            if (sfp->active) {
-                int h_ov = (player->x + player->w - PLAYER_PHYS_PAD_X > sfp->x) &&
-                           (player->x + PLAYER_PHYS_PAD_X < sfp->x + sfp->w);
-                /* gap > 0 means player is below the surface (platform rose). */
-                float gap = bottom - sfp->y;
-                if (h_ov && gap >= 0.0f && gap < (float)FLOAT_PLATFORM_STICK_TOL) {
-                    player->y          = sfp->y - player->h + PLAYER_FLOOR_SINK;
-                    player->vy         = 0.0f;
-                    player->on_ground  = 1;
-                    *out_fp_landed_idx = prev_fp_landed_idx;
-                }
-            }
+        /* Vertical crossing, relative to the moving top surface. */
+        if (prev_bottom <= fp->prev_y && bottom >= fp->y) {
+            player->y          = fp->y - player->h + PLAYER_FLOOR_SINK;
+            player->vy         = 0.0f;
+            player->on_ground  = 1;
+            *out_fp_landed_idx = i;
+            bottom = fp->y;
         }
     }
 }

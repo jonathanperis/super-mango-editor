@@ -77,6 +77,11 @@ void player_handle_input(Player *player, SoundEffect *snd_jump,
                                   surfaces->ropes, surfaces->rope_count);
     }
 
+    int input_dir = 0;
+    if (physical_left || replay_left)   input_dir = -1;
+    if (physical_right || replay_right) input_dir =  1;
+    const int input_run = (physical_run || replay_run) ? 1 : 0;
+
     if (player->on_vine) {
         /*
          * Climbing controls — vertical movement along the vine, reduced
@@ -86,20 +91,23 @@ void player_handle_input(Player *player, SoundEffect *snd_jump,
         if (physical_up || replay_up) player->vy = -CLIMB_SPEED;
         if (physical_down || replay_down) player->vy =  CLIMB_SPEED;
 
-        player->vx = 0.0f;
-        if (physical_left || replay_left) {
-            player->vx = -CLIMB_H_SPEED;
-            player->facing_left = 1;
-        }
-        if (physical_right || replay_right) {
-            player->vx = CLIMB_H_SPEED;
-            player->facing_left = 0;
-        }
+        player->vx = (float)input_dir * CLIMB_H_SPEED;
+        if (input_dir < 0) player->facing_left = 1;
+        if (input_dir > 0) player->facing_left = 0;
 
-        /* Jump dismount — leap off the vine with a normal upward impulse */
+        /* Keep run intent current while climbing so leaving the climbable
+         * uses today's Shift state instead of stale pre-climb state. */
+        player->is_running     = input_run;
+        player->air_is_running = input_run;
+
+        /* Jump dismount — leap off the vine with a normal upward impulse and
+         * refresh move_dir from current horizontal keys before physics runs. */
         if (jump_down) {
-            player->on_vine   = 0;
+            player->on_vine  = 0;
+            player->move_dir = input_dir;
             player_start_jump(player, snd_jump);
+        } else {
+            player->move_dir = 0;
         }
     } else {
         /*
@@ -115,16 +123,10 @@ void player_handle_input(Player *player, SoundEffect *snd_jump,
          *
          * Run key: Left or Right Shift → higher max speed, less air control.
          */
-        player->is_running = (physical_run || replay_run) ? 1 : 0;
-        player->move_dir   = 0;
-        if (physical_left || replay_left) {
-            player->move_dir    = -1;
-            player->facing_left = 1;
-        }
-        if (physical_right || replay_right) {
-            player->move_dir    = 1;
-            player->facing_left = 0;
-        }
+        player->is_running = input_run;
+        player->move_dir   = input_dir;
+        if (input_dir < 0) player->facing_left = 1;
+        if (input_dir > 0) player->facing_left = 0;
 
         /*
          * Jump: Space or A/Cross — fresh presses are buffered briefly so a
