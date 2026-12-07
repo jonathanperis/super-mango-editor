@@ -445,3 +445,82 @@ done:
     return failed;
 }
 
+/*
+ * Direct canvas_render() after editor_run_frame() still re-validates mutated
+ * levels via the standalone fallback (ED-8), and scrolled viewport culling
+ * draws visible entities at scrolled coordinates while handling rail-less
+ * float platforms cleanly (ED-9).
+ */
+static int canvas_fallback_hash_and_viewport_culling(void)
+{
+    int failed = 0;
+    EditorState es;
+    Image frame = {0};
+    Color cp_pixel;
+
+    CHECK(open_editor(&es, NULL) == 0);
+    es.level.screen_count = 16;
+    es.camera.zoom = 1.0f;
+    es.show_grid = 1;
+
+    /* Populate screen 0 (offscreen once scrolled) and screen 10 (visible). */
+    es.level.last_star = (LastStarPlacement){400.0f, 180.0f};
+    es.level.floor_gap_count = 1;
+    es.level.floor_gaps[0] = 96;
+    es.level.rail_count = 1;
+    es.level.rails[0] = (RailPlacement){RAIL_LAYOUT_RECT, 64, 80, 4, 3, 1};
+    es.level.float_platform_count = 2;
+    es.level.float_platforms[0] = (FloatPlatformPlacement){
+        .mode = FLOAT_PLATFORM_STATIC, .x = 80.0f, .y = 140.0f, .tile_count = 3
+    };
+    es.level.float_platforms[1] = (FloatPlatformPlacement){
+        .mode = FLOAT_PLATFORM_RAIL, .tile_count = 3, .rail_index = 0,
+        .t_offset = 2.0f, .speed = 2.0f
+    };
+    es.level.spike_row_count = 1;
+    es.level.spike_rows[0] = (SpikeRowPlacement){160.0f, 3};
+    es.level.spike_platform_count = 1;
+    es.level.spike_platforms[0] = (SpikePlatformPlacement){200.0f, 160.0f, 3};
+    es.level.bridge_count = 1;
+    es.level.bridges[0] = (BridgePlacement){220.0f, 120.0f, 4};
+    es.level.bouncepad_small_count = 1;
+    es.level.bouncepads_small[0] = (BouncepadPlacement){260.0f, -380.0f, BOUNCEPAD_GREEN};
+    es.level.vine_count = 1;
+    es.level.vines[0] = (VinePlacement){300.0f, 40.0f, 3, VINE_GREEN};
+    es.level.ladder_count = 1;
+    es.level.ladders[0] = (LadderPlacement){330.0f, 60.0f, 4};
+    es.level.rope_count = 1;
+    es.level.ropes[0] = (RopePlacement){360.0f, 50.0f, 3};
+    es.level.coin_count = 2;
+    es.level.coins[0] = (CoinPlacement){100.0f, 100.0f};
+    es.level.coins[1] = (CoinPlacement){10.0f * GAME_W + 200.0f, 120.0f};
+    es.level.checkpoint_count = 2;
+    es.level.checkpoints[0] = (CheckpointPlacement){140.0f, 180.0f};
+    es.level.checkpoints[1] = (CheckpointPlacement){10.0f * GAME_W + 250.0f, 180.0f};
+
+    /* editor_run_frame() uses the frame hash and leaves frame_document_hash_valid = 0. */
+    editor_run_frame(&es);
+    CHECK(es.validation_cache_valid && !es.frame_document_hash_valid);
+    CHECK(!es.canvas_check.runtime_failed && !es.canvas_check.preview_failed);
+
+    /* Mutate es.level directly and invoke standalone canvas_render(): must detect
+     * the new runtime error even without another editor_run_frame(). */
+    es.level.coins[0].x = -50.0f;
+    es.camera.x = 10.0f * GAME_W;
+    BeginDrawing();
+    ClearBackground(BLACK);
+    canvas_render(&es);
+    rlDrawRenderBatchActive();
+    frame = snapshot_grab_screen();
+    EndDrawing();
+
+    CHECK(es.canvas_check.runtime_failed && !es.frame_document_hash_valid);
+    /* Checkpoint 1 at world x = 10 * GAME_W + 250 -> screen x = 250, y = 166 + TOOLBAR_H. */
+    cp_pixel = GetImageColor(frame, 250, 166 + TOOLBAR_H);
+    CHECK(cp_pixel.r == 225 && cp_pixel.g == 169 && cp_pixel.b == 65 && cp_pixel.a == 255);
+done:
+    UnloadImage(frame);
+    close_editor(&es);
+    return failed;
+}
+

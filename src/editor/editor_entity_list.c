@@ -25,7 +25,10 @@
 
 /* A search word is cut short at this many characters; no type name or
  * coordinate is longer. */
-#define ENTITY_LIST_WORD_MAX 32
+#define ENTITY_LIST_WORD_MAX        32
+/* Almost all filter strings hold a few words (type + coordinates + #index);
+ * anything longer still matches via overflow_rest without arbitrary limits. */
+#define ENTITY_LIST_FILTER_MAX_WORDS 16
 
 /* ------------------------------------------------------------------ */
 /* Opening and closing                                                 */
@@ -165,28 +168,135 @@ static int name_contains(const char *name, const char *word)
     return 0;
 }
 
-int editor_entity_list_matches(const LevelDef *level, EntityType type, int index,
-                               const char *filter)
+typedef enum {
+    FILTER_WORD_NAME = 0,
+    FILTER_WORD_COORD,
+    FILTER_WORD_INDEX
+} FilterWordKind;
+
+typedef struct {
+    FilterWordKind kind;
+    char text[ENTITY_LIST_WORD_MAX];
+    long number;
+} FilterWord;
+
+/*
+ * ParsedFilter — The search query tokenized once per frame/call rather than
+ * per entity.  `needs_position` tracks whether any coordinate word is present
+ * so name-only and "#index" filters skip listed_position() / rail geometry.
+ */
+typedef struct {
+    FilterWord words[ENTITY_LIST_FILTER_MAX_WORDS];
+    int count;
+    int has_index_filter;
+    int needs_position;
+    int overflow;
+    const char *overflow_rest;
+} ParsedFilter;
+
+static void parse_filter(const char *filter, ParsedFilter *out)
 {
-    char word[ENTITY_LIST_WORD_MAX] = {0};
     const char *rest = filter ? filter : "";
-    const char *name = editor_entity_type_name(type);
-    int x = 0, y = 0;
-    int has_position = listed_position(level, type, index, &x, &y);
+    char word[ENTITY_LIST_WORD_MAX] = {0};
     int after_hash = 0;
 
-    while (next_word(&rest, word, &after_hash)) {
-        long number;
+    memset(out, 0, sizeof(*out));
+    for (;;) {
+        const char *before = rest;
+        long number = 0;
+        FilterWordKind kind = FILTER_WORD_NAME;
+
+        if (!next_word(&rest, word, &after_hash)) break;
         if (after_hash && word_is_number(word, &number)) {
-            /* "#3" is an index: Coin #3, not something at x or y 3. */
-            if (number != (long)index) return 0;
+            kind = FILTER_WORD_INDEX;
+            out->has_index_filter = 1;
         } else if (word_is_number(word, &number)) {
-            if (!has_position || (number != (long)x && number != (long)y)) return 0;
-        } else if (!name_contains(name, word)) {
+            kind = FILTER_WORD_COORD;
+            out->needs_position = 1;
+        }
+        if (out->count < ENTITY_LIST_FILTER_MAX_WORDS) {
+            FilterWord *dst = &out->words[out->count++];
+            dst->kind = kind;
+            dst->number = number;
+            memcpy(dst->text, word, sizeof(dst->text));
+        } else if (!out->overflow) {
+            out->overflow = 1;
+            out->overflow_rest = before;
+        }
+    }
+}
+
+static int type_matches_parsed(EntityType type, const ParsedFilter *pf)
+{
+    const char *name = editor_entity_type_name(type);
+
+    for (int i = 0; i < pf->count; i++) {
+        if (pf->words[i].kind == FILTER_WORD_NAME &&
+            !name_contains(name, pf->words[i].text))
             return 0;
+    }
+    if (pf->overflow) {
+        char word[ENTITY_LIST_WORD_MAX] = {0};
+        const char *rest = pf->overflow_rest;
+        int after_hash = 0;
+        long number;
+        while (next_word(&rest, word, &after_hash)) {
+            if (!word_is_number(word, &number) && !name_contains(name, word))
+                return 0;
         }
     }
     return 1;
+}
+
+static int entity_matches_index_and_pos(const LevelDef *level, EntityType type,
+                                        int index, const ParsedFilter *pf)
+{
+    int x = 0, y = 0;
+    int has_position = 0;
+    int pos_checked = 0;
+
+    for (int i = 0; i < pf->count; i++) {
+        const FilterWord *w = &pf->words[i];
+        if (w->kind == FILTER_WORD_INDEX) {
+            if (w->number != (long)index) return 0;
+        } else if (w->kind == FILTER_WORD_COORD) {
+            if (!pos_checked) {
+                has_position = listed_position(level, type, index, &x, &y);
+                pos_checked = 1;
+            }
+            if (!has_position || (w->number != (long)x && w->number != (long)y))
+                return 0;
+        }
+    }
+    if (pf->overflow) {
+        char word[ENTITY_LIST_WORD_MAX] = {0};
+        const char *rest = pf->overflow_rest;
+        int after_hash = 0;
+        while (next_word(&rest, word, &after_hash)) {
+            long number;
+            if (after_hash && word_is_number(word, &number)) {
+                if (number != (long)index) return 0;
+            } else if (word_is_number(word, &number)) {
+                if (!pos_checked) {
+                    has_position = listed_position(level, type, index, &x, &y);
+                    pos_checked = 1;
+                }
+                if (!has_position || (number != (long)x && number != (long)y))
+                    return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+int editor_entity_list_matches(const LevelDef *level, EntityType type, int index,
+                               const char *filter)
+{
+    ParsedFilter pf;
+
+    parse_filter(filter, &pf);
+    return type_matches_parsed(type, &pf) &&
+           entity_matches_index_and_pos(level, type, index, &pf);
 }
 
 const char *editor_entity_list_filter(const EditorState *es)
@@ -202,46 +312,75 @@ const char *editor_entity_list_filter(const EditorState *es)
 /* Walking the rows                                                    */
 /* ------------------------------------------------------------------ */
 
-/* How many entities of one type the search text lists. */
-static int listed_count(const EditorState *es, EntityType type, const char *filter)
+/* Count matching entities per type in one pass and return the total rows
+ * (headings included).  Empty or name-only filters resolve in O(ENT_COUNT). */
+static int count_listed_types(const LevelDef *level, const ParsedFilter *pf,
+                              int listed_counts[ENT_COUNT])
 {
-    int total = editor_entity_count(&es->level, type);
-    int listed = 0;
-
-    for (int i = 0; i < total; i++)
-        if (editor_entity_list_matches(&es->level, type, i, filter)) listed++;
-    return listed;
-}
-
-/*
- * The rows, top to bottom: for each type that has listed entities, in
- * EntityType order, one heading row and then one row per listed entity in
- * index order.  The three functions below all walk that same order.
- */
-int editor_entity_list_row_count(const EditorState *es)
-{
-    const char *filter = editor_entity_list_filter(es);
     int rows = 0;
+    int check_per_entity = pf->has_index_filter || pf->needs_position || pf->overflow;
 
     for (int t = 0; t < ENT_COUNT; t++) {
-        int listed = listed_count(es, (EntityType)t, filter);
+        EntityType type = (EntityType)t;
+        int total = editor_entity_count(level, type);
+        int listed = 0;
+
+        if (total > 0 && type_matches_parsed(type, pf)) {
+            if (!check_per_entity) {
+                listed = total;
+            } else {
+                for (int i = 0; i < total; i++) {
+                    if (entity_matches_index_and_pos(level, type, i, pf))
+                        listed++;
+                }
+            }
+        }
+        listed_counts[t] = listed;
         if (listed > 0) rows += 1 + listed;
     }
     return rows;
 }
 
+/*
+ * The rows, top to bottom: for each type that has listed entities, in
+ * EntityType order, one heading row and then one row per listed entity in
+ * index order.  The functions below all walk that same order.
+ */
+int editor_entity_list_row_count(const EditorState *es)
+{
+    ParsedFilter pf;
+    int listed_counts[ENT_COUNT];
+
+    parse_filter(editor_entity_list_filter(es), &pf);
+    return count_listed_types(&es->level, &pf, listed_counts);
+}
+
 int editor_entity_list_row_of(const EditorState *es, EntityType type, int index)
 {
-    const char *filter = editor_entity_list_filter(es);
+    ParsedFilter pf;
+    int check_per_entity;
     int row = 0;
 
+    parse_filter(editor_entity_list_filter(es), &pf);
+    check_per_entity = pf.has_index_filter || pf.needs_position || pf.overflow;
     for (int t = 0; t < ENT_COUNT; t++) {
-        int total = editor_entity_count(&es->level, (EntityType)t);
-        if (listed_count(es, (EntityType)t, filter) == 0) continue;
-        row++;   /* the type's heading */
+        EntityType cur = (EntityType)t;
+        int total = editor_entity_count(&es->level, cur);
+        int heading_written = 0;
+
+        if (total == 0 || !type_matches_parsed(cur, &pf)) continue;
+        if (!check_per_entity) {
+            if (cur == type) return (index >= 0 && index < total) ? row + 1 + index : -1;
+            row += 1 + total;
+            continue;
+        }
         for (int i = 0; i < total; i++) {
-            if (!editor_entity_list_matches(&es->level, (EntityType)t, i, filter)) continue;
-            if ((EntityType)t == type && i == index) return row;
+            if (!entity_matches_index_and_pos(&es->level, cur, i, &pf)) continue;
+            if (!heading_written) {
+                row++;   /* the type's heading */
+                heading_written = 1;
+            }
+            if (cur == type && i == index) return row;
             row++;
         }
     }
@@ -282,6 +421,9 @@ void editor_entity_list_render(EditorState *es, int start_y, int available_h)
     const int rows_top = start_y + ENTITY_LIST_ROWS_TOP;
     const int rows_h = available_h - ENTITY_LIST_ROWS_TOP;
     const char *filter;
+    ParsedFilter pf;
+    int listed_counts[ENT_COUNT];
+    int check_per_entity;
     char listed_text[32];
     int open = 1;
     int total_rows, y, listed_entities = 0;
@@ -311,7 +453,9 @@ void editor_entity_list_render(EditorState *es, int start_y, int available_h)
 
     if (rows_h <= 0) return;
     filter = editor_entity_list_filter(es);
-    total_rows = editor_entity_list_row_count(es);
+    parse_filter(filter, &pf);
+    total_rows = count_listed_types(&es->level, &pf, listed_counts);
+    check_per_entity = pf.has_index_filter || pf.needs_position || pf.overflow;
 
     /* The scrollbar takes its clicks before the rows can see them. */
     (void)ui_scrollbar_input(&es->ui, &es->entity_list.scroll, x + PROP_W - SCROLLBAR_W,
@@ -323,7 +467,7 @@ void editor_entity_list_render(EditorState *es, int start_y, int available_h)
     for (int t = 0; t < ENT_COUNT; t++) {
         EntityType type = (EntityType)t;
         int total = editor_entity_count(&es->level, type);
-        int listed = listed_count(es, type, filter);
+        int listed = listed_counts[t];
         char text[64];
 
         if (listed == 0) continue;
@@ -338,7 +482,9 @@ void editor_entity_list_render(EditorState *es, int start_y, int available_h)
 
         for (int i = 0; i < total; i++) {
             int in_view, hovered;
-            if (!editor_entity_list_matches(&es->level, type, i, filter)) continue;
+            if (check_per_entity &&
+                !entity_matches_index_and_pos(&es->level, type, i, &pf))
+                continue;
 
             /* Rows scrolled out of the panel are neither drawn nor
              * clickable: the pointer there is on another panel. */

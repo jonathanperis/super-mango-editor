@@ -429,6 +429,8 @@ int main(int argc, char **argv)
         CASE(box_select_stops_across_drops_shortcuts_and_loads),
         CASE(dialog_path_pastes_long_paths_without_truncation),
         CASE(platform_fallback_and_multi_checkpoints_draw_correctly),
+        CASE(entity_list_parsed_filter_and_overflow),
+        CASE(canvas_fallback_hash_and_viewport_culling),
 #undef CASE
     };
     TestHooks hooks = {.after_each = editor_ui_after_each};
