@@ -13,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -133,6 +134,13 @@ def main() -> None:
     assert not keep(TOP + "/examples/core/x.c", TOP, False)
     assert not keep(TOP + "/srcs/x.c", TOP, False)
     assert not keep("other/src/x.c", TOP, False)
+
+    # Resolve emcmake through PATH (handles emcmake.bat on Windows without shell=True).
+    with patch.object(build_raylib.shutil, "which", return_value=r"C:\emsdk\emcmake.bat") as which:
+        assert build_raylib.resolve_emcmake() == r"C:\emsdk\emcmake.bat"
+        which.assert_called_once_with("emcmake")
+    with patch.object(build_raylib.shutil, "which", return_value=None):
+        expect_exit(build_raylib.resolve_emcmake, "missing emcmake must raise SystemExit")
     print("build_raylib_test: ok")
 
 

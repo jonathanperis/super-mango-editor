@@ -37,8 +37,16 @@ def module_of(path: Path, src: Path = SRC) -> str:
     return "src" if len(rel.parts) == 1 else f"src/{rel.parts[0]}"
 
 
+def is_exported_level_artifact(path: Path, src: Path) -> bool:
+    """Ignore gitignored src/levels/exported/*.{c,h} leftovers from an old export flow."""
+    return path.relative_to(src).parts[:2] == ("levels", "exported")
+
+
 def source_files(src: Path = SRC) -> list[Path]:
-    return sorted(p for p in src.rglob("*") if p.suffix in {".c", ".h"} and p.is_file())
+    return sorted(
+        p for p in src.rglob("*")
+        if p.suffix in {".c", ".h"} and p.is_file() and not is_exported_level_artifact(p, src)
+    )
 
 
 def include_edges(src: Path = SRC) -> dict[str, set[str]]:

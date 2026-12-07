@@ -184,6 +184,7 @@ def main() -> int:
     check_shipped_wav_loops(asset_manifest)
     check_physics_caps(constants)
     check_no_unused_ctypes()
+    check_ignored_exported_src_leftovers()
 
     print("validate_levels_test: ok")
     return 0
@@ -261,6 +262,31 @@ def check_no_unused_ctypes() -> None:
     source = (ROOT / "tools" / "validate_levels.py").read_text(encoding="utf-8")
     if "import ctypes" in source:
         raise AssertionError("tools/validate_levels.py imports ctypes again")
+
+
+def check_ignored_exported_src_leftovers() -> None:
+    """Gitignored src/levels/exported/*.{c,h} leftovers do not pollute constants or asset checks."""
+    original_root = validate_levels.ROOT
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        (root / "src" / "levels" / "exported").mkdir(parents=True)
+        (root / "src" / "game_constants.h").write_text("#define GAME_W 480\n", encoding="utf-8")
+        (root / "src" / "levels" / "exported" / "00_sandbox_01.h").write_text(
+            "#define GAME_W 999\n#define MAX_COINS 999\n", encoding="utf-8"
+        )
+        (root / "src" / "levels" / "exported" / "00_sandbox_01.c").write_text(
+            'const char *unused = "assets/sprites/missing.png";\n', encoding="utf-8"
+        )
+        validate_levels.ROOT = root
+        try:
+            constants = validate_levels.load_max_constants()
+            if constants != {"GAME_W": 480}:
+                raise AssertionError(f"exported header polluted constants: {constants}")
+            errors = validate_levels.validate_source_asset_literals(set())
+            if errors:
+                raise AssertionError(f"exported source checked for asset literals: {errors}")
+        finally:
+            validate_levels.ROOT = original_root
 
 
 def check_campaign_display_names() -> None:

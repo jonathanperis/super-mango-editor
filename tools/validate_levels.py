@@ -486,6 +486,11 @@ def validate_schema(
     return errors
 
 
+def is_exported_level_artifact(path: Path, src_root: Path) -> bool:
+    """True for gitignored src/levels/exported/*.{c,h} leftovers."""
+    return path.relative_to(src_root).parts[:2] == ("levels", "exported")
+
+
 def load_max_constants() -> dict[str, int]:
     """MAX_* limits plus the shared world/climbable sizes from the C headers."""
     constants: dict[str, int] = {}
@@ -497,7 +502,10 @@ def load_max_constants() -> dict[str, int]:
         for dimension in ("W", "H", "STEP")
     }
 
-    for header in (ROOT / "src").rglob("*.h"):
+    src_root = ROOT / "src"
+    for header in sorted(src_root.rglob("*.h")):
+        if is_exported_level_artifact(header, src_root):
+            continue
         for line in header.read_text(encoding="utf-8").splitlines():
             match = define_re.match(line)
             if match and (match.group(1).startswith("MAX_") or
@@ -761,10 +769,11 @@ def validate_paths(
 def validate_source_asset_literals(asset_manifest: set[str]) -> list[str]:
     errors: list[str] = []
 
-    for source_path in sorted((ROOT / "src").rglob("*.[ch]")):
+    src_root = ROOT / "src"
+    for source_path in sorted(src_root.rglob("*.[ch]")):
         # .gitignore lists src/levels/exported/: leftovers of an old export
         # workflow that no target builds. They are not the game's source.
-        if "exported" in source_path.relative_to(ROOT / "src").parts[:2]:
+        if is_exported_level_artifact(source_path, src_root):
             continue
         rel_source = source_path.relative_to(ROOT)
         for line_no, line in enumerate(source_path.read_text(encoding="utf-8").splitlines(), 1):

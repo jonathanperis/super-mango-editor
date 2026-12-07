@@ -104,7 +104,7 @@ def main() -> None:
     if args.platform == "web":
         # Size over speed for the download, like the Makefile's WEB_OPT. CMake
         # appends its Release flags (-O3) after CMAKE_C_FLAGS, so set them.
-        command = ["emcmake", *command, "-DPLATFORM=Web", "-DCMAKE_C_FLAGS_RELEASE=-Os -DNDEBUG"]
+        command = [resolve_emcmake(), *command, "-DPLATFORM=Web", "-DCMAKE_C_FLAGS_RELEASE=-Os -DNDEBUG"]
     else:
         command += ["-DPLATFORM=" + ("Memory" if args.platform == "memory" else "Desktop"),
                     "-DCMAKE_C_COMPILER=" + args.cc]
@@ -284,6 +284,14 @@ def write_gamepad_mappings(source: Path, pin: dict) -> None:
     target = folder / "mappings.h"
     if target.read_text(encoding="utf-8") != text:
         target.write_text(text, encoding="utf-8", newline="\n")
+
+
+def resolve_emcmake() -> str:
+    """Resolve emcmake (emcmake.bat on Windows) without shell=True."""
+    emcmake = shutil.which("emcmake")
+    if not emcmake:
+        raise SystemExit("emcmake is required on PATH for WebAssembly builds")
+    return emcmake
 
 
 if __name__ == "__main__":

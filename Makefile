@@ -422,9 +422,12 @@ PYTHON_TESTS = tests/validate_levels_test.py tests/gen_sounds_test.py \
                tests/roadmap_quality_test.py tests/import_raygui_icons_test.py \
                tests/bench_test.py
 
-test: $(OUTDIR) $(TEST_TARGETS) web-host-contract parser-allocation-probe parser-encoding-probe ## Test: Native test binaries plus the Python and Node host checks
-	$(foreach script,$(PYTHON_TESTS),python3 $(script)$(newline))
+.PHONY: test-native
+test-native: $(OUTDIR) $(TEST_TARGETS) parser-allocation-probe
 	$(foreach program,$(TEST_TARGETS),$(call run_native_test,$(program))$(newline))
+
+test: test-native web-host-contract parser-encoding-probe ## Test: Native test binaries plus the Python and Node host checks
+	$(foreach script,$(PYTHON_TESTS),python3 $(script)$(newline))
 
 $(TEST_TARGETS): | $(OUTDIR)
 $(filter-out $(OUTDIR)/session-test $(OUTDIR)/game-events-test,$(TEST_TARGETS)): $(PLATFORM_OBJS)
@@ -622,16 +625,15 @@ smoke: all editor ## Test: Boot every level and the editor for SMOKE_FRAMES fram
 scripted-smoke: all editor ## Test: Replay scripted input scenarios for each of SMOKE_SEEDS
 	python3 tools/run_scripted_smoke.py --binary $(TARGET) --editor $(EDITOR_TARGET) --frames $(SMOKE_FRAMES) --seeds $(SMOKE_SEEDS) --replay-dir $(OUTDIR)/replays-smoke
 
+SANITIZE_MAKE_FLAGS = EXTRA_CFLAGS="$(EXTRA_CFLAGS) $(SANITIZE_CFLAGS)" \
+                      EXTRA_LDFLAGS="$(EXTRA_LDFLAGS) $(SANITIZE_LDFLAGS)"
+
 sanitize: ## Test: test and fuzz-corpus under ASan/UBSan in OUTDIR-sanitize
-	$(SANITIZE_ENV) $(MAKE) all editor test OUTDIR="$(OUTDIR)-sanitize" \
-		EXTRA_CFLAGS="$(EXTRA_CFLAGS) $(SANITIZE_CFLAGS)" \
-		EXTRA_LDFLAGS="$(EXTRA_LDFLAGS) $(SANITIZE_LDFLAGS)"
-	$(SANITIZE_ENV) $(MAKE) fuzz-corpus OUTDIR="$(OUTDIR)-sanitize"
+	$(SANITIZE_ENV) $(MAKE) all editor test OUTDIR="$(OUTDIR)-sanitize" $(SANITIZE_MAKE_FLAGS)
+	$(SANITIZE_ENV) $(MAKE) fuzz-corpus OUTDIR="$(OUTDIR)-sanitize" $(SANITIZE_MAKE_FLAGS)
 
 sanitize-smoke: ## Test: smoke under ASan/UBSan in OUTDIR-sanitize
-	$(SANITIZE_ENV) $(MAKE) smoke OUTDIR="$(OUTDIR)-sanitize" \
-		EXTRA_CFLAGS="$(EXTRA_CFLAGS) $(SANITIZE_CFLAGS)" \
-		EXTRA_LDFLAGS="$(EXTRA_LDFLAGS) $(SANITIZE_LDFLAGS)"
+	$(SANITIZE_ENV) $(MAKE) smoke OUTDIR="$(OUTDIR)-sanitize" $(SANITIZE_MAKE_FLAGS)
 
 # ── Coverage (clang source-based) ───────────────────────────────────
 # Rebuild the native tests with profile instrumentation in their own tree,
@@ -674,7 +676,7 @@ coverage: $(RAYLIB_LIB) ## Test: Per-file line and branch coverage of the native
 	rm -rf "$(COVERAGE_OUTDIR)/profiles"
 	mkdir -p "$(COVERAGE_OUTDIR)/profiles" "$(COVERAGE_OUTDIR)/obj/tests"
 	LLVM_PROFILE_FILE="$(abspath $(COVERAGE_OUTDIR))/profiles/%p-%m.profraw" \
-		$(MAKE) test OUTDIR="$(COVERAGE_OUTDIR)" RAYLIB_BUILD="$(RAYLIB_BUILD)" \
+		$(MAKE) test-native OUTDIR="$(COVERAGE_OUTDIR)" RAYLIB_BUILD="$(RAYLIB_BUILD)" \
 		EXTRA_CFLAGS="$(EXTRA_CFLAGS) $(COVERAGE_FLAGS)" \
 		EXTRA_LDFLAGS="$(EXTRA_LDFLAGS) -fprofile-instr-generate"
 	$(LLVM_PROFDATA) merge -sparse "$(COVERAGE_OUTDIR)"/profiles/*.profraw \

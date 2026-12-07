@@ -1945,11 +1945,15 @@ static int experiment_export_goes_to_the_player_data_folder(void)
     char home[4096], xdg[4096], exported[4096], misplaced[64];
     int home_set, xdg_set, found = 0, result = 1;
     char *folder = NULL, *expected = NULL;
+#ifdef _WIN32
+    char *isolated = NULL;
+#endif
 
     save_env("HOME", home, sizeof(home), &home_set);
     save_env("XDG_DATA_HOME", xdg, sizeof(xdg), &xdg_set);
 #ifndef _WIN32
     /* preference_path makes every missing folder below the base. */
+    (void)mkdir(MANGO_TEST_OUTDIR, 0700);
     (void)mkdir(EXPORT_HOME, 0700);
     setenv("HOME", EXPORT_HOME, 1);
     setenv("XDG_DATA_HOME", EXPORT_HOME, 1);
@@ -1973,6 +1977,7 @@ static int experiment_export_goes_to_the_player_data_folder(void)
     snprintf(tape.level_path, sizeof(tape.level_path), "%s", "levels/00_sandbox_01.toml");
     gs.screen.experiment = &tape;
     long long before = (long long)time(NULL);
+#ifndef _WIN32
     game_experiment_export(&gs);
     long long after = (long long)time(NULL);
     gs.screen.experiment = NULL;
@@ -1993,9 +1998,43 @@ static int experiment_export_goes_to_the_player_data_folder(void)
                    strncmp(gs.screen.debug.log[0].text, "Exported to player data: mango-experiment-",
                            strlen("Exported to player data: mango-experiment-")) == 0, 1))
         goto done;
+#else
+    /* On Windows preference_path ignores HOME and points into %APPDATA%, so
+     * keep the parity check above read-only and isolate file writes under TEST_OUT. */
+    (void)_mkdir(MANGO_TEST_OUTDIR);
+    (void)_mkdir(EXPORT_HOME);
+    isolated = preference_path_at(EXPORT_HOME, GAME_DATA_ORGANIZATION, GAME_DATA_APPLICATION);
+    if (expect_int("isolated export folder under TEST_OUT",
+                   isolated != NULL &&
+                   strncmp(isolated, EXPORT_HOME "/", strlen(EXPORT_HOME "/")) == 0, 1)) {
+        gs.screen.experiment = NULL;
+        goto done;
+    }
+    if (expect_int("isolated export succeeds",
+                   game_experiment_export_at(&gs, isolated, before, exported, sizeof(exported)),
+                   EXPERIMENT_EXPORT_OK)) {
+        gs.screen.experiment = NULL;
+        goto done;
+    }
+    gs.screen.experiment = NULL;
+    snprintf(misplaced, sizeof(misplaced), "mango-experiment-%lld.toml", before);
+    if (serializer_probe_path_utf8(exported) == SERIALIZER_PATH_EXISTING &&
+        strncmp(exported, isolated, strlen(isolated)) == 0)
+        found = 1;
+    (void)remove(exported);
+    if (serializer_probe_path_utf8(misplaced) == SERIALIZER_PATH_EXISTING) {
+        (void)remove(misplaced);
+        fprintf(stderr, "session_test: F9 wrote %s into the working folder\n", misplaced);
+        goto done;
+    }
+    if (expect_int("export written in isolated TEST_OUT folder", found, 1)) goto done;
+#endif
     result = 0;
 
 done:
+#ifdef _WIN32
+    free(isolated);
+#endif
     free(folder);
     free(expected);
     restore_env("HOME", home, home_set);
