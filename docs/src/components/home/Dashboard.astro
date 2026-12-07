@@ -203,8 +203,9 @@ const manualColumns = SECTION_CATEGORIES.map(category => ({
 <section id="downloads" class="section downloads-section" aria-labelledby="downloads-title">
     <h2 id="downloads-title">Take it home</h2>
     <p>
-        Native builds for each platform come with every tagged release. To get the
-        level editor and the learning labs too, build from source with <a href={`${base}/docs/build-system/`}><code>make builder</code></a>.
+        Tagged native archives already include the game, the level editor and the
+        TOML lab levels. Clone and build from source with <a href={`${base}/docs/build-system/`}><code>make builder</code></a>
+        to read the C code, work through the debugging exercises and run <code>make timing-lab</code>.
     </p>
     <div class="download-row">
         <a class="pixel-button pixel-button-ghost" href="https://github.com/jonathanperis/super-mango-editor/releases/latest" target="_blank" rel="noreferrer noopener" aria-label="Download Super Mango for Linux x86_64">Linux <small>x86_64</small></a>
@@ -282,7 +283,7 @@ const manualColumns = SECTION_CATEGORIES.map(category => ({
             // Keep the game in view: when it starts, and when a touch
             // button is pressed after the page was scrolled.
             onRunning() { gameViewport?.scrollIntoView({block: 'start', behavior: 'instant'}); },
-            onTouch(action, pressed) {
+            onTouch(_action, pressed) {
                 if (pressed) gameViewport?.scrollIntoView({block: 'start', behavior: 'instant'});
             },
             onFailure: showFailure,

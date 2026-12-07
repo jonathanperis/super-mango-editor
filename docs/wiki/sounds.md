@@ -15,7 +15,13 @@ match, and `make docs-drift` runs `tools/gen_sounds.py --check`; see
 [Generated Sounds](../assets/#generated-sounds) for what "match" allows.
 raylib handles decoded `Sound` samples and streamed `Music`;
 the project-owned `SoundEffect` and `MusicTrack` types manage their lifetimes.
-WAV files still load, so a level may name a `.wav` sound of its own.
+WAV files still load, so a level may name a `.wav` sound of its own. The three
+shipped campaign levels still name `assets/sounds/levels/water.wav` or
+`lava.wav` in `music_path` so their file-byte hash (`serializer_fingerprint_utf8`,
+which keys Continue points and time-trial ghosts) does not change and orphan
+saved records; `rename_shipped_wav_loop()` in `src/shared/serializer_load.c`
+rewrites those three shipped loop paths (`water.wav`, `lava.wav`, `winds.wav`)
+to `.qoa` on load while leaving custom `.wav` paths untouched.
 
 ---
 
@@ -130,7 +136,7 @@ down from 1 MiB as WAV). See [Asset Inventory](../asset-inventory/).
 3. Add a row to the `s_optional_chunks` table in `src/core/game_resources.c`:
 
 ```c
-{ CHUNK_FIELD(<name>), "assets/sounds/<category>/<name>.qoa", "<name>.qoa" },
+{ CHUNK_FIELD(<name>), "assets/sounds/<category>/<name>.qoa" },
 ```
 
    `game_resources_load` loads every row through `sound_load`, printing a

@@ -20,7 +20,7 @@ assets/
     ├── backgrounds/        ← Parallax background layers
     ├── collectibles/       ← Coins, stars
     ├── entities/           ← Enemy sprites
-    ├── foregrounds/        ← Fog, water, lava, clouds
+    ├── foregrounds/        ← Foreground strips (water, lava, clouds, smoke) and fog overlays
     ├── hazards/            ← Spike, saw, flame sprites
     ├── levels/             ← Level tilesets and themes
     ├── player/             ← Player sprite sheet
@@ -66,7 +66,14 @@ Layers are TOML array-of-tables and are drawn in array order (first = furthest b
 
 ### Foreground Strip and Fog Layers
 
-`foreground_layers` currently select the level foreground strip texture used by the water/lava renderer; the active runtime takes the last valid configured path. Atmospheric overlays are configured separately with `fog_layers` and loaded into the fog system.
+`foreground_layers` select up to 8 animated foreground strip textures rendered
+at the bottom of the canvas (inside floor gaps) in list order (`first = furthest
+back`). `speed` scales the rightward scroll rate (`WATER_SCROLL_SPEED * speed`
+when `speed > 0`, or the default `WATER_SCROLL_SPEED` of `40 px/s` when `0.0`
+or omitted); when `foreground_layers` is empty or no configured strip loads,
+the renderer falls back to `water.png`. Atmospheric overlays are configured
+separately with `fog_layers` (up to 4 layers) and loaded into the fog system,
+where `speed` scales the drift rate (`1.0x` when `0.0` or omitted).
 
 ```toml
 [[foreground_layers]]
@@ -93,7 +100,7 @@ records attribution and unresolved license evidence.
 
 | File | Used By | Description |
 |------|---------|-------------|
-| `sky_blue.png` | `levels/00_sandbox_01.toml`, every lab | Static sky gradient backdrop |
+| `sky_blue.png` | `levels/00_sandbox_01.toml`, every lab | Static sky gradient backdrop (384x216) |
 | `clouds_bg.png` | `levels/00_sandbox_01.toml` | Background cloud layer |
 | `glacial_mountains.png` | `levels/00_sandbox_01.toml` | Distant mountains |
 | `clouds_mg_3.png` | `levels/00_sandbox_01.toml` | Midground cloud layer 3 |
@@ -101,27 +108,29 @@ records attribution and unresolved license evidence.
 | `clouds_lonely.png` | `levels/00_sandbox_01.toml` | Single cloud layer |
 | `clouds_mg_1.png` | `levels/00_sandbox_01.toml` | Foreground cloud layer |
 | `sky_fire.png` | `levels/01_lugio_01.toml`, `02_lugio_02.toml` | Volcanic sky backdrop |
-| `sky_fire_lightened.png` | Theme variant (no current level) | Lightened volcanic sky variant |
 | `volcanic_mountains.png` | `levels/01_lugio_01.toml`, `02_lugio_02.toml` | Volcanic mountain layer |
-| `volcanic_mountains_lightened.png` | Theme variant (no current level) | Lightened volcanic mountains |
 | `smoke_bg.png`, `smoke_mg_1.png`, `smoke_mg_2.png`, `smoke_mg_3.png`, `smoke_lonely.png` | Volcanic levels | Smoke parallax layers |
-| `smoke_mg_1_lightened.png` | Theme variant (no current level) | Lightened smoke midground |
-| `forest_leafs.png` | `levels/labs/06_camera.toml` | Forest leaf layer |
+| `forest_leafs.png` | `levels/labs/06_camera.toml` | Forest leaf layer (320x180) |
+| `castle_pillars.png` | Theme variant (no current level; see [Unused Assets](#unused-assets)) | Castle/dungeon pillar background (320x180) |
+| `sky_blue_lightened.png`, `glacial_mountains_lightened.png`, `clouds_mg_1_lightened.png` | Theme variants (no current level; see [Unused Assets](#unused-assets)) | Lightened sky, mountain, and cloud variants |
+| `sky_fire_lightened.png`, `volcanic_mountains_lightened.png`, `smoke_mg_1_lightened.png` | Theme variants (no current level; see [Unused Assets](#unused-assets)) | Lightened volcanic sky, mountain, and smoke variants |
 
 ### Foregrounds — `assets/sprites/foregrounds/`
 
 | File | Used By | Description |
 |------|---------|-------------|
-| `fog_1.png` | `fog_layers` in `levels/00_sandbox_01.toml` | Fog overlay layer, semi-transparent sliding effect |
-| `fog_2.png` | `fog_layers` (no current level) | Fog overlay layer, semi-transparent sliding effect |
-| `water.png` | `foreground_layers` / `water->texture` | 384x64 sprite sheet, 8 frames of 48x64 with 16x31 art crop |
-| `lava.png` | `foreground_layers` / `water->texture` | Lava-themed foreground strip |
-| `clouds.png` | Editor foreground choice (no current level) | Decorative cloud layer |
-| `fog_fire_1.png`, `fog_fire_2.png` | `fog_layers` in the volcanic levels | Fire fog overlay layers |
-| `smoke.png` | Theme variant (no current level) | Smoke overlay layer |
+| `fog_1.png` | `fog_layers` in `levels/00_sandbox_01.toml` | 320x180 fog overlay layer, semi-transparent sliding effect |
+| `fog_2.png` | `fog_layers` (no current level) | 320x180 fog overlay layer, semi-transparent sliding effect |
+| `fog_fire_1.png`, `fog_fire_2.png` | `fog_layers` in the volcanic levels | 320x180 fire fog overlay layers |
+| `water.png` | `foreground_layers` (`levels/00_sandbox_01.toml`, `labs/03_checkpoints.toml`), `Water.default_strip` fallback (`water.c`) | 384x64 foreground strip sprite sheet, 8 frames of 48x64 with 16x31 art crop |
+| `lava.png` | `foreground_layers` (`levels/01_lugio_01.toml`, `02_lugio_02.toml`) | 384x64 lava-themed foreground strip |
+| `clouds.png` | Editor foreground choice (no current level) | 384x64 cloud-themed foreground strip |
+| `smoke.png` | Editor foreground choice / theme variant (no current level) | 384x64 smoke-themed foreground strip (recolored from `clouds.png`) |
 
 `fog.c` loads a level's `fog_layers` paths into `fog->textures[]` in array order
-(up to `MAX_FOG_TEXTURES`).
+(up to `MAX_FOG_TEXTURES`), and `water.c` loads `foreground_layers` into
+`w->layers[]` in list order (up to `MAX_BACKGROUND_LAYERS`, falling back to
+`water.png` when empty or unloaded).
 
 ### Player — `assets/sprites/player/`
 
@@ -233,8 +242,11 @@ bundle and the browser from the page's favicon, so neither uses it.
 ### Frame Source Rect Formula
 
 ```c
-frame.x = anim_frame_index * FRAME_W;   // column x 48
-frame.y = ANIM_ROW[anim_state] * FRAME_H; // row x 48
+// src/player/player_animation.c (PLAYER_SHEET_COLS = 4, PLAYER_FRAME_W/H = 48 in player.h)
+int sheet_frame_index = ANIM_FIRST_FRAME[player->anim_state] +
+                        player->anim_frame_index;
+player->frame.x = (sheet_frame_index % PLAYER_SHEET_COLS) * PLAYER_FRAME_W;
+player->frame.y = (sheet_frame_index / PLAYER_SHEET_COLS) * PLAYER_FRAME_H;
 ```
 
 ### Horizontal Flipping

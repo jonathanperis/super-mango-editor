@@ -93,6 +93,6 @@ contact Google Fonts:
 
 The fonts are used unmodified. The full license texts are in
 `docs/public/licenses/fonts/`, which the site publishes beside the font files
-(`/licenses/fonts/`), and in each package's `LICENSE`.
+(`/super-mango-editor/licenses/fonts/`), and in each package's `LICENSE`.
 
 The documentation's Asset Provenance page records each component's evidence.
