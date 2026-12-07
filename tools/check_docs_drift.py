@@ -19,6 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from check_wasm_artifacts import REQUIRED_OUT
+from package_release import WASM_FILES
 from validate_levels import campaign_manifest_entries, load_level, load_max_constants, validate_schema
 
 try:
@@ -278,9 +280,14 @@ def check_cli_and_workflows() -> None:
     if "--seed" not in source_doc:
         fail("docs/wiki/source-files.md: CLI flags missing `--seed`")
     build_doc = read(DOCS / "build-system.md")
-    for workflow in ["build.yml", "docs.yml", "codeql.yml"]:
-        if workflow not in build_doc:
-            fail(f"docs/wiki/build-system.md: workflow docs missing `{workflow}`")
+    workflows = sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml"))
+    if workflows:
+        readme = read(ROOT / "README.md")
+        for workflow in workflows:
+            if f"`{workflow}`" not in build_doc:
+                fail(f"docs/wiki/build-system.md: workflow docs missing `{workflow}`")
+            if f"`{workflow}`" not in readme:
+                fail(f"README.md: workflow docs missing `{workflow}`")
     for token in ["Astro 7", "Vite 8", "Rolldown", "Sätteri Markdown processor", "output: \"static\""]:
         if token not in build_doc:
             fail(f"docs/wiki/build-system.md: Astro 7 docs toolchain missing `{token}`")
@@ -925,6 +932,7 @@ LEARNING_PAGES = [
     "entity-walkthrough.md",
     "debugging-c.md",
     "c-concepts.md",
+    "testing.md",
 ]
 
 # Names that only exist inside the Token exercise in entity-walkthrough.md.
@@ -1121,7 +1129,11 @@ def source_defines() -> dict[str, list[str]]:
         rel = path.relative_to(ROOT).as_posix()
         if any(rel.startswith(prefix) for prefix in ignored_src_prefixes()):
             continue
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            text = read(path)
+        except UnicodeDecodeError:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        for line in text.splitlines():
             match = re.match(r"^\s*#\s*define\s+(\w+)(?!\()\s+(.+?)\s*(?:/\*.*|//.*)?$", line)
             if match:
                 defines.setdefault(match.group(1), []).append(match.group(2))
@@ -1192,6 +1204,18 @@ def values_match(doc_value: str, source_value: str, defines: dict[str, list[str]
             and abs(doc_number - source_number) <= 1e-6 * max(1.0, abs(source_number)))
 
 
+REQUIRED_CONSTANT_ROWS = (
+    "EFFECT_VOICES",
+    "COIN_STREAK_GAP_STEPS",
+    "COIN_STREAK_MAX_RISE",
+    "GHOST_MAX_STEPS",
+    "GHOST_WEB_BUDGET",
+    "GHOST_FORMAT_VERSION",
+    "GHOST_TEXT_MAX",
+    "GHOST_COORD_OFFSET",
+)
+
+
 def check_constant_values() -> None:
     defines = source_defines()
 
@@ -1205,11 +1229,16 @@ def check_constant_values() -> None:
             fail(f"{page_label(page, line_no)}: `{name}` is documented as `{doc_value}` "
                  f"but src/ defines `{values[0]}`")
 
+    seen_rows: set[str] = set()
     constants = DOCS / "constants-reference.md"
     for line_no, line in enumerate(read(constants).splitlines(), start=1):
         row = re.match(r"^\|\s*`([A-Z][A-Z0-9_]+)`\s*\|\s*`([^`]+)`\s*\|", line)
         if row:
+            seen_rows.add(row.group(1))
             compare(constants, line_no, row.group(1), row.group(2))
+    for required in REQUIRED_CONSTANT_ROWS:
+        if required not in seen_rows:
+            fail(f"docs/wiki/constants-reference.md: missing required constant row `{required}`")
     for page in doc_pages():
         _, fenced = split_code(read(page))
         for line_no, line in fenced:
@@ -1518,6 +1547,407 @@ def check_entity_type_counts() -> None:
                  f"({', '.join(listed)}); the editor's entity enum has {len(kinds)} ({', '.join(kinds)})")
 
 
+GLOSSARY_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_/-])(--[a-z][a-z0-9-]*)")
+WASM_FILE_COUNT_RE = re.compile(
+    rf"\b(\d+|{SCREEN_WORD_PATTERN})\s+(?:output\s+|wasm\s+|webassembly\s+)?files\b",
+    re.I,
+)
+
+
+def check_glossary_flags() -> None:
+    """Every --flag token in docs/wiki/glossary.md must exist in src/main.c."""
+    valid_flags = set(re.findall(r'"(--[a-z0-9-]+)"', read(ROOT / "src" / "main.c")))
+    glossary = DOCS / "glossary.md"
+    for line_no, line in enumerate(read(glossary).splitlines(), start=1):
+        cleaned = re.sub(r"\]\([^)\n]+\)", "]()", line)
+        for match in GLOSSARY_FLAG_RE.finditer(cleaned):
+            flag = match.group(1)
+            if flag not in valid_flags:
+                fail(f"{page_label(glossary, line_no)}: unknown CLI flag `{flag}` (not in src/main.c)")
+
+
+def check_duplicate_headings() -> None:
+    """Reject duplicate ## headings and duplicate ### headings within the same ## section."""
+    for page in sorted(DOCS.glob("*.md")):
+        text = read(page)
+        _, fenced = split_code(text)
+        fenced_lines = {line_no for line_no, _ in fenced}
+        current_h2: str | None = None
+        seen_h2: dict[str, int] = {}
+        seen_h3: dict[tuple[str | None, str], int] = {}
+        prev_heading: tuple[int, str] | None = None
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            if line_no in fenced_lines:
+                continue
+            match = re.match(r"^(#{1,6})\s+(.+?)\s*$", line)
+            if not match:
+                continue
+            hashes, raw_heading = match.group(1), match.group(2).strip()
+            level = len(hashes)
+            norm = " ".join(raw_heading.split()).casefold()
+            if level == 2:
+                current_h2 = norm
+                if norm in seen_h2:
+                    fail(
+                        f"{page_label(page, line_no)}: duplicate heading `{hashes} {raw_heading}` "
+                        f"(already on line {seen_h2[norm]})"
+                    )
+                else:
+                    seen_h2[norm] = line_no
+            elif level == 3:
+                key = (current_h2, norm)
+                if key in seen_h3:
+                    fail(
+                        f"{page_label(page, line_no)}: duplicate heading `{hashes} {raw_heading}` "
+                        f"(already on line {seen_h3[key]})"
+                    )
+                else:
+                    seen_h3[key] = line_no
+            elif prev_heading == (level, norm):
+                fail(f"{page_label(page, line_no)}: consecutive duplicate heading `{hashes} {raw_heading}`")
+            prev_heading = (level, norm)
+
+
+def expand_braces(pattern: str) -> list[str]:
+    """Expand shell brace groups such as super-mango{,-debug}.{html,js}."""
+    match = re.search(r"\{([^{}]+)\}", pattern)
+    if not match:
+        return [pattern]
+    prefix = pattern[:match.start()]
+    suffix = pattern[match.end():]
+    expanded: list[str] = []
+    for choice in match.group(1).split(","):
+        expanded.extend(expand_braces(prefix + choice + suffix))
+    return expanded
+
+
+def check_wasm_file_counts(
+    section_text: str,
+    page: Path,
+    line_offset: int,
+    context: str,
+    reported_lines: set[tuple[Path, int]],
+) -> None:
+    """Reject stale WASM artifact file counts inside a doc section."""
+    for rel_no, line in enumerate(section_text.splitlines(), start=1):
+        line_no = line_offset + rel_no
+        if (page, line_no) in reported_lines:
+            continue
+        for match in WASM_FILE_COUNT_RE.finditer(line):
+            count = parse_screen_count_token(match.group(1))
+            if count is not None and count != len(WASM_FILES):
+                reported_lines.add((page, line_no))
+                fail(
+                    f"{page_label(page, line_no)}: {context} says {match.group(1)} files; "
+                    f"WASM_FILES has {len(WASM_FILES)}"
+                )
+
+
+def check_wasm_artifact_parity() -> None:
+    """WASM artifact lists and counts in the release/build/site docs match WASM_FILES."""
+    expected = set(WASM_FILES)
+    if set(REQUIRED_OUT) != expected:
+        fail("tools/check_wasm_artifacts.py: REQUIRED_OUT differs from WASM_FILES in tools/package_release.py")
+
+    reported_lines: set[tuple[Path, int]] = set()
+    checklist_path = ROOT / "docs" / "wiki" / "release-checklist.md"
+    build_path = ROOT / "docs" / "wiki" / "build-system.md"
+    docs_readme_path = ROOT / "docs" / "README.md"
+
+    for page in (checklist_path, build_path, docs_readme_path):
+        text = read(page)
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            label = page_label(page, line_no)
+            if "{,-debug}" in line:
+                fail(f"{label}: stale `{{,-debug}}` WASM expansion; debug shares the normal payload")
+            for token in re.findall(r"(?:out/)?super-mango[\w.-]*\{[^{}\s]+\}[\w.{},-]*", line):
+                names = [item.removeprefix("out/") for item in expand_braces(token)]
+                extra = [name for name in names if name not in expected]
+                if extra:
+                    fail(f"{label}: `{token}` expands to non-existent WASM artifact(s): {', '.join(extra)}")
+            for match in re.finditer(r"\bsuper-mango-debug\.(js|wasm|data)\b", line):
+                before = line[:match.start()]
+                if not re.search(r"\b(?:does not|not|no)\b[^.\n;]{0,45}$", before):
+                    fail(f"{label}: stale `{match.group(0)}` reference; debug page shares normal .js/.wasm/.data")
+            if re.search(r"super-mango|wasm|webassembly", line, re.I):
+                check_wasm_file_counts(line, page, line_no - 1, "WASM docs", reported_lines)
+
+    checklist = read(checklist_path)
+    if "## 3. WebAssembly Gates" not in checklist:
+        fail("docs/wiki/release-checklist.md: missing `## 3. WebAssembly Gates` section")
+    else:
+        before_sec, wasm_tail = checklist.split("## 3. WebAssembly Gates", 1)
+        wasm_sec = wasm_tail.split("\n## ", 1)[0]
+        for name in WASM_FILES:
+            if name not in wasm_sec:
+                fail(f"docs/wiki/release-checklist.md: WebAssembly Gates missing `{name}`")
+        check_wasm_file_counts(wasm_sec, checklist_path, before_sec.count("\n"), "WebAssembly Gates", reported_lines)
+
+    build_text = read(build_path)
+    for heading in ("### `make web`", "### `make dist-wasm`"):
+        if heading not in build_text:
+            continue
+        before_sec, tail = build_text.split(heading, 1)
+        sec = tail.split("\n### ", 1)[0].split("\n## ", 1)[0]
+        check_wasm_file_counts(sec, build_path, before_sec.count("\n"), heading, reported_lines)
+
+    docs_readme = read(docs_readme_path)
+    if "## Local Game Preview" not in docs_readme:
+        fail("docs/README.md: missing `## Local Game Preview` section")
+        return
+    before_sec, preview_tail = docs_readme.split("## Local Game Preview", 1)
+    preview_sec = preview_tail.split("\n## ", 1)[0]
+    check_wasm_file_counts(preview_sec, docs_readme_path, before_sec.count("\n"), "Local Game Preview", reported_lines)
+    copied: set[str] = set()
+    for line in preview_sec.splitlines():
+        if line.strip().startswith("cp ") and "docs/out/" in line:
+            for token in line.split():
+                if "super-mango" in token:
+                    for expanded in expand_braces(token):
+                        copied.add(expanded.removeprefix("out/"))
+    if copied != expected:
+        fail(f"docs/README.md: Local Game Preview copies {sorted(copied)}, expected {sorted(expected)}")
+
+
+def split_c_initializer_fields(body: str) -> list[str]:
+    """Split top-level comma-separated fields inside `{ ... }`."""
+    fields: list[str] = []
+    current: list[str] = []
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in body:
+        if in_string:
+            current.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+            current.append(ch)
+        elif ch in "([{":
+            depth += 1
+            current.append(ch)
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+            current.append(ch)
+        elif ch == "," and depth == 0:
+            fields.append("".join(current).strip())
+            current = []
+        else:
+            current.append(ch)
+    tail = "".join(current).strip()
+    if tail:
+        fields.append(tail)
+    return fields
+
+
+def check_optional_chunks_docs() -> None:
+    """s_optional_chunks initializer examples in sounds.md must match ChunkLoadSpec."""
+    resources = read(ROOT / "src" / "core" / "game_resources.c")
+    spec = re.search(r"typedef\s+struct\s*\{([^{}]*)\}\s*ChunkLoadSpec\s*;", resources, re.S)
+    if not spec:
+        fail("src/core/game_resources.c: `ChunkLoadSpec` struct not found")
+        return
+    body = C_COMMENT_RE.sub(" ", spec.group(1))
+    expected_fields = len([part for part in body.split(";") if part.strip()])
+
+    sounds_path = DOCS / "sounds.md"
+    _, fenced = split_code(read(sounds_path))
+    blocks: list[tuple[int, str]] = []
+    block_start = 0
+    block_lines: list[str] = []
+    prev_no = -2
+    for line_no, line in fenced:
+        if line_no != prev_no + 1:
+            if block_lines:
+                blocks.append((block_start, "\n".join(block_lines)))
+            block_start = line_no
+            block_lines = [line]
+        else:
+            block_lines.append(line)
+        prev_no = line_no
+    if block_lines:
+        blocks.append((block_start, "\n".join(block_lines)))
+
+    found = 0
+    for start_line, block in blocks:
+        for match in re.finditer(r"\{([^{}]*CHUNK_FIELD\([^{}]*)\}", block):
+            found += 1
+            line_no = start_line + block.count("\n", 0, match.start())
+            fields = split_c_initializer_fields(match.group(1))
+            if len(fields) != expected_fields:
+                fail(
+                    f"{page_label(sounds_path, line_no)}: `s_optional_chunks` initializer has "
+                    f"{len(fields)} fields, but `ChunkLoadSpec` in src/core/game_resources.c has {expected_fields}"
+                )
+    if found == 0:
+        fail("docs/wiki/sounds.md: missing `s_optional_chunks` `CHUNK_FIELD(...)` initializer example")
+
+
+def check_404_astro_hearts() -> None:
+    """docs/src/pages/404.astro must reference gs->world.hearts (not stale gs->hearts)."""
+    game_h = C_COMMENT_RE.sub(" ", read(ROOT / "src" / "game.h"))
+    world_match = re.search(r"typedef\s+struct\s+GameWorld\s*\{([^{}]*)\}\s*GameWorld\s*;", game_h, re.S)
+    state_match = re.search(r"typedef\s+struct\s+GameState\s*\{([^{}]*)\}\s*GameState\s*;", game_h, re.S)
+    if not world_match or not re.search(r"\bint\s+hearts\s*;", world_match.group(1)):
+        fail("src/game.h: expected `int hearts;` inside `GameWorld`")
+    if not state_match or not re.search(r"\bGameWorld\s+world\s*;", state_match.group(1)):
+        fail("src/game.h: expected `GameWorld world;` inside `GameState`")
+    elif re.search(r"\bint\s+hearts\s*;", state_match.group(1)):
+        fail("src/game.h: unexpected direct `hearts` member on `GameState`")
+
+    page = ROOT / "docs" / "src" / "pages" / "404.astro"
+    text = read(page)
+    has_world_hearts = False
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        if re.search(r"\bgs(?:->|-&gt;)hearts\b", line):
+            fail(f"{page_label(page, line_no)}: stale `gs->hearts` reference; use `gs->world.hearts`")
+        if re.search(r"\bgs(?:->|-&gt;)world\.hearts\b", line):
+            has_world_hearts = True
+    if not has_world_hearts:
+        fail("docs/src/pages/404.astro: expected `gs->world.hearts` reference")
+
+
+def check_website_fonts_provenance() -> None:
+    """When THIRD_PARTY_NOTICES.md has ## Website fonts, asset-provenance.md must cover them."""
+    notices = read(ROOT / "THIRD_PARTY_NOTICES.md")
+    if "## Website fonts" not in notices:
+        return
+    section = notices.split("## Website fonts", 1)[1].split("\n## ", 1)[0]
+    provenance = read(DOCS / "asset-provenance.md")
+    if "website fonts" not in provenance.lower():
+        fail("docs/wiki/asset-provenance.md: missing Website fonts row matching THIRD_PARTY_NOTICES.md")
+    if "@fontsource" not in provenance:
+        fail("docs/wiki/asset-provenance.md: missing `@fontsource` provenance for Website fonts")
+    for pkg in sorted(set(re.findall(r"`(@fontsource/[a-z0-9-]+)`", section))):
+        if pkg not in provenance:
+            fail(f"docs/wiki/asset-provenance.md: missing `{pkg}` from THIRD_PARTY_NOTICES.md")
+
+
+def check_fuzz_harness_count_docs() -> None:
+    """docs/wiki/build-system.md fuzz-flags.txt count matches len(FUZZ_HARNESSES)."""
+    makefile = read(ROOT / "Makefile")
+    fuzz_match = re.search(r"^FUZZ_HARNESSES\s*=\s*(.+)$", makefile, re.M)
+    if not fuzz_match:
+        fail("Makefile: `FUZZ_HARNESSES` not found")
+        return
+    harnesses = fuzz_match.group(1).split()
+    build_doc = read(DOCS / "build-system.md")
+    fuzz_rows = {
+        line_no: line
+        for line_no, line in enumerate(build_doc.splitlines(), start=1)
+        if line.lstrip().startswith("|") and "fuzz-flags.txt" in line
+    }
+    if not fuzz_rows:
+        fail("docs/wiki/build-system.md: missing `fuzz-flags.txt` row in Flag stamps table")
+    for line_no, line in fuzz_rows.items():
+        count_match = re.search(rf"\b(\d+|{SCREEN_WORD_PATTERN})\s+fuzz replay programs\b", line, re.I)
+        if not count_match:
+            fail(f"docs/wiki/build-system.md:{line_no}: `fuzz-flags.txt` row must state fuzz replay program count")
+        elif parse_screen_count_token(count_match.group(1)) != len(harnesses):
+            fail(
+                f"docs/wiki/build-system.md:{line_no}: `fuzz-flags.txt` says {count_match.group(1)} "
+                f"fuzz replay programs; Makefile FUZZ_HARNESSES has {len(harnesses)}"
+            )
+    for line_no, line in enumerate(build_doc.splitlines(), start=1):
+        if line_no in fuzz_rows:
+            continue
+        for match in re.finditer(rf"\b(\d+|{SCREEN_WORD_PATTERN})\s+fuzz replay programs\b", line, re.I):
+            count = parse_screen_count_token(match.group(1))
+            if count is not None and count != len(harnesses):
+                fail(
+                    f"docs/wiki/build-system.md:{line_no}: says {match.group(1)} fuzz replay programs; "
+                    f"Makefile FUZZ_HARNESSES has {len(harnesses)}"
+                )
+
+
+def check_coverage_target_docs() -> None:
+    """make coverage cites test-native (not make test) in build-system.md and testing.md."""
+    makefile = read(ROOT / "Makefile")
+    cov_match = re.search(r"^coverage:[^\n]*\n((?:\t[^\n]*\n|#[^\n]*\n|\s*\n)*)", makefile, re.M)
+    if not cov_match or "test-native" not in cov_match.group(1):
+        fail("Makefile: `coverage` target must invoke `test-native`")
+
+    sections = [
+        (DOCS / "build-system.md", "### `make coverage`", "\n### "),
+        (DOCS / "testing.md", "## Coverage", "\n## "),
+    ]
+    for path, heading, next_heading in sections:
+        text = read(path)
+        rel = path.relative_to(ROOT).as_posix()
+        if heading not in text:
+            fail(f"{rel}: missing `{heading}` section")
+            continue
+        sec = text.split(heading, 1)[1].split(next_heading, 1)[0]
+        if "test-native" not in sec:
+            fail(f"{rel}: {heading} must cite `make test-native`")
+        if re.search(r"\bmake\s+test\b(?![\w-])", sec):
+            fail(f"{rel}: {heading} must cite `make test-native`, not `make test`")
+
+
+def check_renovate_bun_parity() -> None:
+    """renovate.json customManagers cover Bun in build-system.md, docs/README.md, and docs/package.json."""
+    renovate = json.loads(read(ROOT / "renovate.json"))
+    bun_managers = [
+        item for item in renovate.get("customManagers", [])
+        if item.get("depNameTemplate") == "bun"
+    ]
+    if not bun_managers:
+        fail("renovate.json: missing `customManagers` entry for `bun`")
+    else:
+        bun_mgr = bun_managers[0]
+        patterns = " ".join(bun_mgr.get("managerFilePatterns", []))
+        for required_file in ("build-system", "README"):
+            if required_file not in patterns:
+                fail(f"renovate.json: `bun` customManager must cover `{required_file}`")
+        regex_str = bun_mgr["matchStrings"][0].replace("(?<currentValue>", "(?P<currentValue>")
+        bun_re = re.compile(regex_str)
+        pkg_json = json.loads(read(ROOT / "docs" / "package.json"))
+        pkg_mgr = str(pkg_json.get("packageManager", ""))
+        pkg_bun = pkg_mgr.removeprefix("bun@") if pkg_mgr.startswith("bun@") else ""
+        for rel in ("docs/wiki/build-system.md", "docs/README.md"):
+            text = read(ROOT / rel)
+            found = [match.group("currentValue") for match in bun_re.finditer(text)]
+            if not found:
+                fail(f"{rel}: must quote the Bun version matching renovate.json's `bun` customManager")
+            elif pkg_bun and any(ver != pkg_bun for ver in found):
+                fail(f"{rel}: quotes Bun {', '.join(found)}; docs/package.json packageManager is {pkg_bun}")
+
+    build_doc = read(DOCS / "build-system.md")
+    if "customManagers" not in build_doc:
+        fail("docs/wiki/build-system.md: missing Renovate `customManagers` documentation")
+    else:
+        renovate_sec = build_doc.split("customManagers", 1)[1].split("\n\n", 1)[0]
+        if "Bun" not in renovate_sec or "packageManager" not in renovate_sec:
+            fail("docs/wiki/build-system.md: Renovate `customManagers` docs must cover Bun and `packageManager`")
+
+
+def check_build_and_renovate_parity() -> None:
+    check_fuzz_harness_count_docs()
+    check_coverage_target_docs()
+    check_renovate_bun_parity()
+
+
+def check_editor_serializer_docs() -> None:
+    """level-editor.md must name existing serializer modules rather than serializer_*.c globs."""
+    editor_doc = DOCS / "level-editor.md"
+    text = read(editor_doc)
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        for token in re.findall(r"\b(?:src/shared/)?serializer[\w_-]*\*[\w._-]*\.[ch]\b", line):
+            fail(
+                f"{page_label(editor_doc, line_no)}: stale serializer glob `{token}`; "
+                "name the existing src/shared/serializer*.c files explicitly"
+            )
+    for path in sorted((ROOT / "src" / "shared").glob("serializer*.c")):
+        if path.name not in text:
+            fail(f"docs/wiki/level-editor.md: missing serializer module `{path.name}`")
+
+
 def main() -> int:
     check_test_targets_documented()
     check_source_file_map()
@@ -1563,6 +1993,14 @@ def main() -> int:
     check_in_progress_branches()
     check_generated_sound_format()
     check_entity_type_counts()
+    check_glossary_flags()
+    check_duplicate_headings()
+    check_wasm_artifact_parity()
+    check_optional_chunks_docs()
+    check_404_astro_hearts()
+    check_website_fonts_provenance()
+    check_build_and_renovate_parity()
+    check_editor_serializer_docs()
 
     if FAILURES:
         print("docs drift check failed:")

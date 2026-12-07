@@ -509,5 +509,290 @@ class DocsDriftUnitTest(unittest.TestCase):
         page = f"a\n{graph.START}\nold\n{graph.END}\nb"
         self.assertEqual(graph.replace_block(page, "NEW"), "a\nNEW\nb")
 
+    def clean_failures(self, check):
+        drift.FAILURES.clear()
+        check()
+        found = list(drift.FAILURES)
+        drift.FAILURES.clear()
+        return found
+
+    def test_all_github_workflows_must_be_documented(self):
+        self.assertEqual(self.clean_failures(drift.check_cli_and_workflows), [])
+        workflows = sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml"))
+        self.assertGreaterEqual(len(workflows), 7)
+
+        build_doc = ROOT / "docs" / "wiki" / "build-system.md"
+        readme = ROOT / "README.md"
+        for workflow in ("bench.yml", "fuzz.yml", "mutation.yml", "static-analysis.yml"):
+            with self.subTest(doc="build-system", workflow=workflow):
+                found = self.mutated_failures(drift.check_cli_and_workflows, build_doc, f"`{workflow}`", "`removed`")
+                self.assertTrue(any(f"docs/wiki/build-system.md: workflow docs missing `{workflow}`" in item
+                                    for item in found), found)
+            with self.subTest(doc="README", workflow=workflow):
+                found = self.mutated_failures(drift.check_cli_and_workflows, readme, f"`{workflow}`", "`removed`")
+                self.assertTrue(any(f"README.md: workflow docs missing `{workflow}`" in item
+                                    for item in found), found)
+
+        # Synthetic repo check: any new *.yml added under .github/workflows/ is discovered dynamically.
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / ".github" / "workflows").mkdir(parents=True)
+            (root / "docs" / "wiki").mkdir(parents=True)
+            (root / ".github" / "workflows" / "nightly.yml").write_text("on: workflow_dispatch\n", encoding="utf-8")
+            (root / "README.md").write_text("CI: `nightly.yml`\n", encoding="utf-8")
+            (root / "docs" / "wiki" / "source-files.md").write_text("CLI: `--seed`\n", encoding="utf-8")
+            (root / "docs" / "wiki" / "build-system.md").write_text(
+                "Astro 7 Vite 8 Rolldown Sätteri Markdown processor output: \"static\" "
+                "src/fetch.ts is not used.\n",
+                encoding="utf-8",
+            )
+            with patch.object(drift, "ROOT", root), patch.object(drift, "DOCS", root / "docs" / "wiki"):
+                found = self.clean_failures(drift.check_cli_and_workflows)
+            self.assertEqual(found, ["docs/wiki/build-system.md: workflow docs missing `nightly.yml`"])
+
+    def test_glossary_cli_flags_match_main_c(self):
+        self.assertEqual(self.clean_failures(drift.check_glossary_flags), [])
+        glossary = ROOT / "docs" / "wiki" / "glossary.md"
+        glossary_text = drift.read(glossary)
+        self.assertIn("`--smoke-test-frames`", glossary_text)
+        self.assertIn("`--replay-script`", glossary_text)
+
+        for old, new, expected in [
+            ("`--replay-script`", "`--replay`", "unknown CLI flag `--replay`"),
+            ("`--smoke-test-frames`", "`--smoke-test`", "unknown CLI flag `--smoke-test`"),
+        ]:
+            with self.subTest(old=old, new=new):
+                found = self.mutated_failures(drift.check_glossary_flags, glossary, old, new)
+                self.assertTrue(any(expected in item for item in found), found)
+
+        main_c = ROOT / "src" / "main.c"
+        found = self.mutated_failures(drift.check_glossary_flags, main_c, '"--replay-script"', '"--removed-flag"')
+        self.assertTrue(any("unknown CLI flag `--replay-script`" in item for item in found), found)
+
+    def test_testing_md_is_a_checked_learning_page(self):
+        self.assertIn("testing.md", drift.LEARNING_PAGES)
+        self.assertEqual(self.clean_failures(drift.check_learning_page_functions), [])
+        testing_md = ROOT / "docs" / "wiki" / "testing.md"
+        found = self.mutated_failures(
+            drift.check_learning_page_functions,
+            testing_md,
+            "## Coverage",
+            "## Coverage\n\nCall `palette_reset_for_test()` first.",
+        )
+        self.assertTrue(any("docs/wiki/testing.md:" in item and "`palette_reset_for_test()` is not defined" in item
+                            for item in found), found)
+
+    def test_duplicate_markdown_headings(self):
+        self.assertEqual(self.clean_failures(drift.check_duplicate_headings), [])
+        testing_md = ROOT / "docs" / "wiki" / "testing.md"
+
+        # Repeated ### subsection names under different ## parents and # comments inside fences are valid.
+        valid_extra = (
+            "\n## First Extra Section\n\n### Shared Subsection\n\n```sh\n# comment\n# comment\n```\n"
+            "\n## Second Extra Section\n\n### Shared Subsection\n"
+        )
+        found = self.mutated_failures(
+            drift.check_duplicate_headings,
+            testing_md,
+            "## Related Pages",
+            valid_extra + "\n## Related Pages",
+        )
+        self.assertEqual(found, [])
+
+        for old, new, expected in [
+            ("## Fuzzing", "## Fuzzing\n\n## Fuzzing", "duplicate heading `## Fuzzing`"),
+            ("## Related Pages", "## Fuzzing\n\n## Related Pages", "duplicate heading `## Fuzzing`"),
+            ("## Coverage", "## Coverage\n\n### Details\n\n### Details", "duplicate heading `### Details`"),
+            ("## Coverage", "## Coverage\n\n#### Note\n\n#### Note", "consecutive duplicate heading `#### Note`"),
+        ]:
+            with self.subTest(expected=expected):
+                found = self.mutated_failures(drift.check_duplicate_headings, testing_md, old, new)
+                self.assertTrue(any(expected in item for item in found), found)
+
+    def test_wasm_artifact_parity(self):
+        self.assertEqual(self.clean_failures(drift.check_wasm_artifact_parity), [])
+        checklist = ROOT / "docs" / "wiki" / "release-checklist.md"
+        build_doc = ROOT / "docs" / "wiki" / "build-system.md"
+        docs_readme = ROOT / "docs" / "README.md"
+
+        cases = [
+            (docs_readme, "super-mango.{html,js,wasm,data} out/super-mango-debug.html",
+             "super-mango{,-debug}.{html,js,wasm,data}", "stale `{,-debug}`"),
+            (docs_readme, "super-mango.{html,js,wasm,data} out/super-mango-debug.html",
+             "super-mango{,-debug}.{html,js,wasm,data}", "super-mango-debug.js"),
+            (docs_readme, " out/super-mango-debug.html", "", "Local Game Preview copies"),
+            (checklist, "the five output files", "the eight output files", "says eight files; WASM_FILES has 5"),
+            (checklist, "does not ship a separate `super-mango-debug.js`",
+             "ships a separate `super-mango-debug.js`", "stale `super-mango-debug.js`"),
+            (checklist, "`out/super-mango-debug.html`, ", "", "WebAssembly Gates missing `super-mango-debug.html`"),
+            (build_doc, "super-mango.{js,wasm,data}",
+             "super-mango{,-debug}.{html,js,wasm,data}", "stale `{,-debug}`"),
+            (build_doc, "### `make web`", "### `make web`\n\nBuilds 8 output files.", "says 8 files; WASM_FILES has 5"),
+        ]
+        for target, old, new, expected in cases:
+            with self.subTest(target=target.name, expected=expected):
+                found = self.mutated_failures(drift.check_wasm_artifact_parity, target, old, new)
+                self.assertTrue(any(expected in item for item in found), found)
+
+        with patch.object(drift, "REQUIRED_OUT", ["super-mango.html"]):
+            found = self.clean_failures(drift.check_wasm_artifact_parity)
+        self.assertTrue(any("REQUIRED_OUT differs from WASM_FILES" in item for item in found), found)
+
+    def test_optional_chunks_initializer_arity(self):
+        self.assertEqual(self.clean_failures(drift.check_optional_chunks_docs), [])
+        sounds_md = ROOT / "docs" / "wiki" / "sounds.md"
+        found = self.mutated_failures(
+            drift.check_optional_chunks_docs,
+            sounds_md,
+            '{ CHUNK_FIELD(<name>), "assets/sounds/<category>/<name>.qoa" },',
+            '{ CHUNK_FIELD(<name>), "assets/sounds/<category>/<name>.qoa", "<name>.qoa" },',
+        )
+        self.assertTrue(any("has 3 fields" in item and "has 2" in item for item in found), found)
+
+        resources_c = ROOT / "src" / "core" / "game_resources.c"
+        found = self.mutated_failures(
+            drift.check_optional_chunks_docs,
+            resources_c,
+            "    const char *path;\n} ChunkLoadSpec;",
+            "    const char *path;\n    const char *label;\n} ChunkLoadSpec;",
+        )
+        self.assertTrue(any("has 2 fields" in item and "has 3" in item for item in found), found)
+
+    def test_404_astro_references_world_hearts(self):
+        self.assertEqual(self.clean_failures(drift.check_404_astro_hearts), [])
+        astro_404 = ROOT / "docs" / "src" / "pages" / "404.astro"
+        for new, expected in [
+            ("gs-&gt;hearts", "stale `gs->hearts` reference"),
+            ("gs->hearts", "stale `gs->hearts` reference"),
+            ("hearts", "expected `gs->world.hearts` reference"),
+        ]:
+            with self.subTest(new=new):
+                found = self.mutated_failures(drift.check_404_astro_hearts, astro_404, "gs-&gt;world.hearts", new)
+                self.assertTrue(any(expected in item for item in found), found)
+
+        game_h = ROOT / "src" / "game.h"
+        found = self.mutated_failures(
+            drift.check_404_astro_hearts,
+            game_h,
+            "    int           hearts;",
+            "    int           hp;",
+        )
+        self.assertTrue(any("expected `int hearts;` inside `GameWorld`" in item for item in found), found)
+
+    def test_website_fonts_provenance(self):
+        self.assertEqual(self.clean_failures(drift.check_website_fonts_provenance), [])
+        notices = ROOT / "THIRD_PARTY_NOTICES.md"
+        provenance = ROOT / "docs" / "wiki" / "asset-provenance.md"
+
+        # Without ## Website fonts in THIRD_PARTY_NOTICES.md, the check degrades cleanly.
+        self.assertEqual(
+            self.mutated_failures(drift.check_website_fonts_provenance, notices, "## Website fonts", "## Other"),
+            [],
+        )
+
+        for old, new, expected in [
+            ("Website fonts", "Removed", "missing Website fonts row"),
+            ("@fontsource/dm-mono", "dm-mono", "missing `@fontsource/dm-mono`"),
+        ]:
+            with self.subTest(expected=expected):
+                found = self.mutated_failures(drift.check_website_fonts_provenance, provenance, old, new)
+                self.assertTrue(any(expected in item for item in found), found)
+
+    def test_build_and_renovate_parity(self):
+        self.assertEqual(self.clean_failures(drift.check_build_and_renovate_parity), [])
+        build_doc = ROOT / "docs" / "wiki" / "build-system.md"
+        testing_doc = ROOT / "docs" / "wiki" / "testing.md"
+        makefile = ROOT / "Makefile"
+        renovate = ROOT / "renovate.json"
+        docs_readme = ROOT / "docs" / "README.md"
+        docs_pkg = ROOT / "docs" / "package.json"
+
+        cases = [
+            (build_doc, "the six fuzz replay programs", "the five fuzz replay programs",
+             "says five fuzz replay programs; Makefile FUZZ_HARNESSES has 6"),
+            (makefile, "FUZZ_HARNESSES = level profile editor campaign replay bindings",
+             "FUZZ_HARNESSES = level profile editor campaign replay bindings extra",
+             "Makefile FUZZ_HARNESSES has 7"),
+            (build_doc, "Rebuilds and runs `make test-native`", "Rebuilds and runs `make test`",
+             "must cite `make test-native`"),
+            (testing_doc, "runs `make test-native` there", "runs `make test` there",
+             "must cite `make test-native`"),
+            (renovate, '"depNameTemplate": "bun"', '"depNameTemplate": "other"',
+             "missing `customManagers` entry for `bun`"),
+            (build_doc, "Bun **1.4.4**", "Bun 1.4.4", "matching renovate.json's `bun` customManager"),
+            (build_doc, "the Bun\nversion quoted", "the tool\nversion quoted",
+             "Renovate `customManagers` docs must cover Bun"),
+            (docs_readme, "Bun **1.4.4**", "Bun **1.0.0**", "packageManager is 1.4.4"),
+        ]
+        for target, old, new, expected in cases:
+            with self.subTest(target=target.name, expected=expected):
+                found = self.mutated_failures(drift.check_build_and_renovate_parity, target, old, new)
+                self.assertTrue(any(expected in item for item in found), found)
+
+        # Coordinated Bun bump across package.json, build-system.md, and docs/README.md passes cleanly.
+        real_read = drift.read
+
+        def bun_bump(path):
+            text = real_read(path)
+            if path == docs_pkg:
+                return text.replace('"packageManager": "bun@1.4.4"', '"packageManager": "bun@9.8.7"')
+            if path in (build_doc, docs_readme):
+                return text.replace("Bun **1.4.4**", "Bun **9.8.7**")
+            return text
+
+        with patch.object(drift, "read", bun_bump), patch.object(drift, "FAILURES", []):
+            drift.check_renovate_bun_parity()
+            self.assertEqual(drift.FAILURES, [])
+
+    def test_editor_globs_and_required_constants(self):
+        self.assertEqual(self.clean_failures(drift.check_editor_serializer_docs), [])
+        self.assertEqual(self.clean_failures(drift.check_constant_values), [])
+
+        level_editor = ROOT / "docs" / "wiki" / "level-editor.md"
+        found = self.mutated_failures(
+            drift.check_editor_serializer_docs,
+            level_editor,
+            "`serializer_load_header.c`",
+            "`serializer_load_*.c`",
+        )
+        self.assertTrue(any("stale serializer glob `serializer_load_*.c`" in item for item in found), found)
+        self.assertTrue(any("missing serializer module `serializer_load_header.c`" in item for item in found), found)
+
+        found = self.mutated_failures(
+            drift.check_editor_serializer_docs,
+            level_editor,
+            "`serializer_io.c`",
+            "`serializer_io.c`, `serializer_missing_*.c`",
+        )
+        self.assertTrue(any("stale serializer glob `serializer_missing_*.c`" in item for item in found), found)
+
+        constants = ROOT / "docs" / "wiki" / "constants-reference.md"
+        for name in (
+            "EFFECT_VOICES",
+            "COIN_STREAK_GAP_STEPS",
+            "COIN_STREAK_MAX_RISE",
+            "GHOST_MAX_STEPS",
+            "GHOST_WEB_BUDGET",
+            "GHOST_FORMAT_VERSION",
+            "GHOST_TEXT_MAX",
+            "GHOST_COORD_OFFSET",
+        ):
+            with self.subTest(constant=name):
+                found = self.mutated_failures(
+                    drift.check_constant_values,
+                    constants,
+                    f"| `{name}` |",
+                    f"| `REMOVED_{name}` |",
+                )
+                self.assertTrue(any(f"missing required constant row `{name}`" in item for item in found), found)
+
+        found = self.mutated_failures(
+            drift.check_constant_values,
+            ROOT / "src" / "shared" / "audio.c",
+            "#define EFFECT_VOICES 8",
+            "#define EFFECT_VOICES 16",
+        )
+        self.assertTrue(any("`EFFECT_VOICES` is documented as `8`" in item for item in found), found)
+
 if __name__ == "__main__":
     unittest.main()
