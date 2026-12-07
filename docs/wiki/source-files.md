@@ -105,7 +105,7 @@ src/
 │   └── widget_ids.h              Every fixed widget ID (Level Config fields, zoom, search) as one enum, with the ID ranges
 ├── shared/
 │   ├── graphics.h / .c          Window and icon, sprite pivots and logical presentation; declares the texture handles
-│   ├── texture.c                `texture_load`, `texture_own`, `texture_unload`: owned texture handles
+│   ├── texture.c                `texture_load`, `texture_own`, `texture_unload` (owned handles), alpha metrics (`image_file_metrics`), and texture-switch counting (`texture_note_use`, `texture_take_switches`)
 │   ├── asset_cache.h / .c       Session's reference-counted cache of level files, player sheet, HUD icon, font, menu logo and sound
 │   ├── geometry.h              Integer hitboxes and half-open intersection
 │   ├── raymath_inline.h        raylib's raymath as static inline (Clamp and friends, project flags)
@@ -259,14 +259,12 @@ Only files that read or write `GameState` fields: the gameplay `.c` files
 and the tests that build a `GameState`. A module header that merely passes
 `GameState *` around (`game_camera.h`, `level_loader.h`, `game_render.h`, ...)
 includes `game_fwd.h`, a forward declaration of the name, instead; its
-`.c` file includes `game.h` itself. `levels/level.h` includes the entity
-headers that define its `MAX_*` limits rather than `game.h`, so the
-serializer, the editor and `tools/level_check.c` never see `GameState`.
+`.c` file includes `game.h` itself. `levels/level.h` includes the small raylib-free `*_defs.h` headers (`collectibles/collectible_defs.h`, `entities/enemy_defs.h`, `hazards/hazard_defs.h`, `surfaces/surface_defs.h`, `effects/effect_defs.h`) rather than `game.h` or the runtime entity headers (`spider.h`, `rail.h`, ...), so `MAX_SPIDERS` lives in `entities/enemy_defs.h` and the serializer, the editor and `tools/level_check.c` never see `GameState` or runtime entity structs.
 `game_assets.h` holds the shared sprite and sound slots, which `AppSession`
-and `game_resources.c` need without the rest. Touching `game.h` now
-recompiles 65 of the 231 objects of the headless game, editor and tests.
-An entity header such as `spider.h` still reaches about 160, because
-`LevelDef` needs its `MAX_SPIDERS` and almost everything reads levels.
+and `game_resources.c` need without the rest. Across the Makefile's 256
+headless game, editor and test objects (`145` in `OBJS`/`EDITOR_OBJS` plus
+`111` `TEST_OBJDIR` objects), touching `game.h` recompiles `69/256`, `spider.h`
+reaches `71/256`, and `level.h` reaches `180/256`.
 
 ```c
 #define WINDOW_TITLE  "Super Mango"
@@ -634,7 +632,7 @@ up to the hand-over to the renderer, then `tex`, the texture switches per frame
 | Read | Learning purpose |
 |---|---|
 | `shared/graphics.h`, `shared/graphics.c` | Window setup (including its icon), sprite pivots/flips and logical-canvas presentation |
-| `shared/texture.c` | Texture ownership: a malloc'd handle, `NULL` on failure, one owner unloads it |
+| `shared/texture.c` | Texture ownership (`NULL` on failure, one owner unloads it), single-pass image alpha metrics (`image_file_metrics`), and per-frame texture-switch counting (`texture_note_use`, `texture_take_switches`) |
 | `shared/asset_cache.h`, `shared/asset_cache.c` | A reference count: holders per file, idle entries, and why freeing waits for `asset_cache_trim` |
 | `shared/geometry.h` | Integer, half-open hitboxes; overflow-safe edge arithmetic |
 | `shared/raymath_inline.h` | Why raymath is included static inline, and when using it would change replay numbers |

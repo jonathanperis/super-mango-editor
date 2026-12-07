@@ -163,7 +163,7 @@ patrol_x1  = 1400.0
 
 ## Hazards
 
-Enemy and active hazard hitboxes deal **1 heart of damage** on contact with knockback, subject to hurt immunity. A hit knocks a climbing player off the vine, ladder or rope, and for `PLAYER_KNOCKBACK_GRAB_LOCK` (0.25 s) they cannot grab one again, so holding Up does not cancel the push. `game_collide()` in `src/collision/game_collision.c` tests the kinds listed in its `s_damage_sources` table, in table order, and routes the first hit through `apply_damage()` in `src/collision/collision_damage.c`; waiting flames have no active damage hitbox. Collision uses each hazard's position after this step's update.
+Enemy and active hazard hitboxes deal **1 heart of damage** on contact with knockback, subject to hurt immunity. A hit knocks a climbing player off the vine, ladder or rope, and for `PLAYER_KNOCKBACK_GRAB_LOCK` (0.25 s) they cannot grab one again, so holding Up does not cancel the push. `game_collide()` in `src/collision/game_collision.c` tests the 13 kinds listed in its `s_damage_sources` table, in table order, and routes the first hit through `apply_damage()` in `src/collision/collision_damage.c`, which applies `SPIKE_PUSH_SPEED` and `SPIKE_PUSH_VY` uniformly across all 13 damage sources (pushing opposite the normalized velocity on both axes when moving above 1 px/s, or horizontally away when slow or still); waiting flames have no active damage hitbox. Collision uses each hazard's position after this step's update.
 
 When a level has no authored `[[checkpoints]]`, automatic screen-edge checkpoints avoid floor gaps and the static hazards on this page (spike rows, spike platforms, blue and fire flames). Moving hazards and enemies are not considered; see [Authored Checkpoints](../level-design/#authored-checkpoints).
 
@@ -194,7 +194,7 @@ count = 4       # number of tiles
 
 **File:** `src/hazards/spike_block.c` / `spike_block.h`  
 **Sprite:** `assets/sprites/hazards/spike_block.png`  
-**Behaviour:** A rotating hazard (24×24 px, 360°/s spin) that travels along a `Rail` path. References a rail by index and can be given an initial offset and speed; 1.5 (slow), 3.0 (normal) and 6.0 (fast) tiles/s cover the useful pacing, and any speed must be above 0 and at most `MAX_RAIL_SPEED` (30). On a closed loop it circulates; on an open rail it bounces at a capped end. On an open rail without an end cap it waits at the start until the player is close enough for the camera to show it (measured from the player's position, so the Reduced motion setting does not change when it starts), then flies off the far end and falls. The player is pushed on contact.
+**Behaviour:** A rotating hazard (24×24 px, 360°/s spin) that travels along a `Rail` path. References a rail by index and can be given an initial offset and speed; 1.5 (slow), 3.0 (normal) and 6.0 (fast) tiles/s cover the useful pacing, and any speed must be above 0 and at most `MAX_RAIL_SPEED` (30). On a closed loop it circulates; on an open rail it bounces at a capped end. On an open rail without an end cap it waits at the start until the player is close enough for the camera to show it (measured from the player's position, so the Reduced motion setting does not change when it starts), then flies off the far end and falls. The player is pushed on contact through `apply_damage()` using `SPIKE_PUSH_SPEED` and `SPIKE_PUSH_VY`.
 
 ```toml
 [[spike_blocks]]
@@ -224,15 +224,15 @@ tile_count = 3
 
 **File:** `src/hazards/circular_saw.c` / `circular_saw.h`  
 **Sprite:** `assets/sprites/hazards/circular_saw.png` — 32×32 px  
-**Behaviour:** Spins continuously and patrols a horizontal line. With `y = 0` it uses the default height, rolling on top of a 2-tile pillar (y 140); a non-zero `y` is its top edge. Does not ride a rail — it bounces between `patrol_x0` and `patrol_x1`. Faster than the player's walk speed. Pushes the player on contact.
+**Behaviour:** Spins continuously and patrols a horizontal line. With `y = 0` it uses the default height, rolling on top of a 2-tile pillar (y 140); a non-zero `y` is its top edge. Does not ride a rail — it bounces between `patrol_x0` and `patrol_x1`. Faster than the player's walk speed. Pushes the player on contact through `apply_damage()`, which uses `SPIKE_PUSH_SPEED` and `SPIKE_PUSH_VY` across all 13 damage sources.
 
 | Constant | Value | Description |
 |----------|-------|-------------|
 | `SAW_FRAME_W/H` | 32 | Sprite dimensions in px |
 | `SAW_SPIN_DEG_PER_SEC` | 720.0 | Rotation speed (2 full rotations/s) |
 | `SAW_PATROL_SPEED` | 180.0 | Horizontal patrol speed in px/s |
-| `SAW_PUSH_SPEED` | 220.0 | Push impulse magnitude on contact |
-| `SAW_PUSH_VY` | −150.0 | Upward component of push |
+| `SAW_PUSH_SPEED` | 220.0 | Unused nominal constant in `circular_saw.h` (`apply_damage()` uses `SPIKE_PUSH_SPEED`) |
+| `SAW_PUSH_VY` | −150.0 | Unused nominal constant in `circular_saw.h` (`apply_damage()` uses `SPIKE_PUSH_VY`) |
 
 ```toml
 [[circular_saws]]
@@ -281,7 +281,7 @@ mode     = "PENDULUM"   # or "SPIN"
 | Phase | Duration | Description |
 |-------|----------|-------------|
 | `WAITING` | 1.5 s | Hidden below the floor, counting down |
-| `RISING` | Until apex (y = 60) | Launches at −550 px/s, decelerates at 800 px/s² |
+| `RISING` | Until apex (`y = 60`, or `vy >= 0` fallback) | Launches at −627 px/s, decelerates at 800 px/s², transitions at `y <= BLUE_FLAME_APEX_Y` (clamping `y` cleanly at 60) or `vy >= 0` |
 | `FLIPPING` | 0.12 s | Rotates 180° at the apex |
 | `FALLING` | Until below floor | Descends upside-down, accelerating with gravity |
 
@@ -294,8 +294,8 @@ x = 192.0   # left edge of the sea gap
 
 | Constant | Value | Description |
 |----------|-------|-------------|
-| `BLUE_FLAME_LAUNCH_VY` | −550.0 | Initial upward impulse in px/s |
-| `BLUE_FLAME_APEX_Y` | 60.0 | Highest point in logical pixels |
+| `BLUE_FLAME_LAUNCH_VY` | −627.0 | Initial upward impulse in px/s |
+| `BLUE_FLAME_APEX_Y` | 60.0 | Highest point in logical pixels (apex clamp target) |
 | `BLUE_FLAME_FLIP_DURATION` | 0.12 s | Time to rotate 180° at apex |
 | `BLUE_FLAME_WAIT_DURATION` | 1.5 s | Idle time between eruptions |
 | `MAX_BLUE_FLAMES` | 16 | Maximum blue flame instances per level |

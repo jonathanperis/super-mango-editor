@@ -5,9 +5,11 @@ description: Measure a frame with make bench, then the optimizations we tried, w
 
 # Optimization Lessons
 
-This page is a record of one round of performance work on the game: how I
+This page records the first round of performance work on the game — how I
 measured a frame, what I changed, what it bought, and what I tried and threw
-away. The ones I threw away are as useful to read as the ones I kept.
+away — plus a [follow-up summary](#follow-up-optimizations) of the later
+shipped runtime and editor passes. The ones I threw away are as useful to read
+as the ones I kept.
 
 Two rules held for every change:
 
@@ -40,6 +42,7 @@ On this page:
 - [The web download](#the-web-download)
 - [Why there is no link-time optimization](#why-there-is-no-link-time-optimization)
 - [Proving the picture did not change](#proving-the-picture-did-not-change)
+- [Follow-up optimizations](#follow-up-optimizations)
 
 ## Running make bench
 
@@ -124,12 +127,14 @@ the full 400×300 canvas, and each is drawn with alpha blending: for every pixel
 the renderer reads the colour already there and mixes the new one over it.
 
 The sky is different: every pixel has alpha 255, so the mix always gives the new
-colour, and reading the old one is wasted work. `parallax_init_from_def` now
-checks each layer's PNG once, at load time (`image_file_is_opaque` in
-`src/shared/texture.c`), and `parallax_render` draws an opaque layer with
-blending turned off. Blending is a setting of a whole batch, not of one quad,
-so the opaque layer flushes what is queued, draws, flushes again and turns
-blending back on.
+colour, and reading the old one is wasted work. `parallax_init()` and
+`parallax_init_from_def()` check each layer's PNG once through
+`measure_layer()` (`src/effects/parallax.c`), which reads cached `ImageMetrics`
+via `asset_cache_texture_metrics()` (`src/shared/asset_cache.c`) — running
+single-pass `image_file_metrics()` (`src/shared/texture.c`) once per cached
+asset — and `parallax_render()` draws an opaque layer with blending turned off.
+Blending is a setting of a whole batch, not of one quad, so the opaque layer
+flushes what is queued, draws, flushes again and turns blending back on.
 
 | Level | Before | After | Change |
 |---|---:|---:|---:|
@@ -142,15 +147,24 @@ pixel at all (finding its texel, converting colours), not the blend. On a GPU,
 skipping the read of the old colour saves memory bandwidth, which matters more
 on phones; the change is small and safe either way, so it stayed.
 
-I also tried two related ideas and left them out:
+Two related ideas came up around opaque layers:
 
-- **Skipping layers hidden behind an opaque one.** The only opaque layer in
-  every level is the first one, so nothing is ever hidden: no measurable
-  effect, so no code.
-- **Not clearing the canvas when an opaque layer will cover it.** On the
-  software renderer this saved too little to measure. On the tile-based GPUs
-  of phones, clearing is what lets the GPU skip loading the old picture into
-  its tile memory, so skipping it can make a frame slower there.
+- **Trimming layers occluded by later opaque bands (`trim_occluded_layers()`).**
+  Because only the first layer (the sky) is opaque across its entire height, no
+  later layer hides an earlier one from row 0. However, lower parallax layers
+  often have contiguous full-width opaque bottom bands (`opaque_from_row` from
+  `image_file_metrics()` in `src/shared/texture.c` — for example `119/216` on
+  `volcanic_mountains.png`, `165/216` on `clouds_mg_3.png` and
+  `smoke_mg_3.png`, and `209/216` on `clouds_mg_1.png` and
+  `smoke_mg_1.png`). In commit `b1c02738`, `trim_occluded_layers()` in
+  `src/effects/parallax.c` implemented this: it trims each earlier layer's
+  `row_count` above the highest later opaque band (keeping 1 overlap row to
+  prevent subpixel seams) and skips any layer whose remaining `row_count <= 0`
+  or `col_count <= 0`.
+- **Not clearing the canvas when an opaque layer will cover it (left out).**
+  On the software renderer this saved too little to measure. On the tile-based
+  GPUs of phones, clearing is what lets the GPU skip loading the old picture
+  into its tile memory, so skipping it can make a frame slower there.
 
 ## Drawing only the rows that show
 
@@ -191,14 +205,21 @@ half).
 
 How it works:
 
-- At load time, `image_file_visible_rows` (`src/shared/texture.c`) reads the
-  image's alpha once and finds the first and last row with any pixel that is
-  not fully transparent. `parallax_init_from_def` and `fog_init` keep that
-  band per image.
-- Every frame, `sprite_draw_rows` (`src/shared/graphics.h`) draws just that
-  band. It works out where the band lands in the full stretch in floating
-  point (`first_row × 300 / 216`), so the clouds stay where they were; only
-  the rounding at texel borders differs.
+- At load time, `parallax_init()` and `parallax_init_from_def()` (via
+  `measure_layer()`) and `fog_init()` query `asset_cache_texture_metrics()`
+  (`src/shared/asset_cache.c`), which runs single-pass `image_file_metrics()`
+  (`src/shared/texture.c`) once per cached asset and reuses the cached
+  `ImageMetrics` across reloads. That scan records both the non-transparent row
+  band (`first_row`, `row_count`) and column band (`first_col`, `col_count`),
+  plus `opaque` and `opaque_from_row` (used by `trim_occluded_layers()`).
+- Every frame, `parallax_render()` culls off-screen horizontal tiles
+  (`draw_x + col_count <= 0 || draw_x >= GAME_W`) and calls
+  `sprite_draw_region()` (`src/shared/graphics.h`) to draw only the visible
+  column and row band placed where it lands in the full stretch
+  (`first_row × 300 / 216`), so the clouds stay where they were; only the
+  rounding at texel borders differs. `fog_render()` (`src/effects/fog.c`)
+  calls `sprite_draw_rows()`, which delegates to `sprite_draw_region()` across
+  the full texture width.
 
 Measured again on top of everything else (Linux arm64, clang `-O2`; the
 "before" column is the code with every unchanged-pixel optimization of this
@@ -213,8 +234,11 @@ page in, which is why it differs a little from the first table):
 Levels 01 and 02 have fog and level 00 has none, which is why those two now
 save more than in the first measurement, which covered the parallax alone. The render snapshot of a level frame
 (`tests/snapshots/level_hazards.png`, see [Testing](../testing/)) changed in
-772 of its 120,000 pixels (0.64%); 771 of them now show exactly the pixel one
-row above or below the old one. That is the whole visual difference.
+772 of its 120,000 pixels (0.64%, 771 adjacent-row shifts) in `c44693a1`, and
+shifted another 879 of 120,000 pixels (0.73%, 878 adjacent-row shifts) when
+`b1c02738` added occlusion trimming and horizontal column cropping — a
+cumulative change of 1,594 of 120,000 pixels (1.33%, 1,593 adjacent-row
+shifts) against the `548c92a3` baseline. That is the whole visual difference.
 
 ## The final copy to the window without blending
 
@@ -370,3 +394,32 @@ frame before it. The two changes above that made any hash differ are the two
 that waited for a decision; they went in later, on purpose, with the
 committed render snapshot updated (`make render-snapshots-update`) and the
 reason in the commit message.
+
+## Follow-up optimizations
+
+Later commits extended these ideas across runtime loading, per-step updates,
+and the level editor:
+
+- **Cached image metrics & parallax region culling (`b1c02738`):**
+  `asset_cache_texture_metrics()` (`src/shared/asset_cache.c`) caches the
+  single-pass `image_file_metrics()` (`src/shared/texture.c`) scan on
+  `CachedAsset` so level reloads reuse `ImageMetrics` without re-reading PNGs;
+  `parallax_init()` and `parallax_init_from_def()` prune rows occluded behind
+  later `opaque_from_row` bands via `trim_occluded_layers()`; and
+  `parallax_render()` culls off-screen sparse tiles and crops columns as well as
+  rows through `sprite_draw_region()` (`src/shared/graphics.h`).
+- **Deferred axe audio & full-health star skip (`3b1a5a5f`):**
+  `axe_play_whoosh()` (`src/hazards/axe_trap.c`) defers distance/pan audio math
+  until an axe actually triggers a swing or rotation whoosh rather than
+  computing it every step, and `game_collide()` / `collect_health_stars()`
+  (`src/collision/game_collision.c`) skip scanning the yellow, green, and red
+  star arrays whenever `gs->world.hearts >= MAX_HEARTS`.
+- **Editor entity-list filtering, hash reuse, and canvas culling (`e2716d63`):**
+  `editor_entity_list.c` parses the filter string once via `parse_filter()` and
+  pre-computes per-type counts in `count_listed_types()`; `editor_frame.c`
+  records `validated_document_hash` (`frame_document_hash_valid`) so
+  `canvas_check()` reuses the frame's already computed hash instead of
+  re-hashing `LevelDef`; and `src/editor/canvas.c` culls off-screen entities,
+  platforms, rails, floor-gap water strips, and checkpoints via `canvas_shows()`
+  while building `tmp_rails` lazily in `render_float_platforms()` only when a
+  `RAIL`-mode float platform is present.

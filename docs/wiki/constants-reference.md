@@ -8,7 +8,7 @@ On this page: [`game_constants.h`](#game_constantsh-constants) · [Player](#play
 [Jump and climb](#jump--climb-constants) · [Audio](#audio-units-and-voice-limit) ·
 [Derived values](#derived-values-quick-reference)
 
-Per header: [`axe_trap.h`](#axe_traph-constants) · [`bird.h`](#birdh-constants) · [`blue_flame.h`](#blue_flameh-constants) · [`bouncepad.h`](#bouncepadh-constants) · [`bridge.h`](#bridgeh-constants) · [`circular_saw.h`](#circular_sawh-constants) · [`coin.h`](#coinh-constants) · [`debug.h`](#debugh-constants) · [`faster_bird.h`](#faster_birdh-constants) · [`faster_fish.h`](#faster_fishh-constants) · [`fish.h`](#fishh-constants) · [`float_platform.h`](#float_platformh-constants) · [`fog.h`](#fogh-constants) · [`health_star.h`](#health_starh-constants) · [`hud.h`](#hudh-constants) · [`jumping_spider.h`](#jumping_spiderh-constants) · [`ladder.h`](#ladderh-constants) · [`last_star.h`](#last_starh-constants) · [`parallax.h`](#parallaxh-constants) · [`platform.h`](#platformh-constants) · [`rail.h`](#railh-constants) · [`rope.h`](#ropeh-constants) · [`spider.h`](#spiderh-constants) · [`spike.h`](#spikeh-constants) · [`spike_block.h`](#spike_blockh-constants) · [`spike_platform.h`](#spike_platformh-constants) · [`vine.h`](#vineh-constants) · [`water.h`](#waterh-constants) ·
+Per header: [`axe_trap.h`](#axe_traph-constants) · [`bird.h`](#birdh-constants) · [`blue_flame.h`](#blue_flameh-constants) · [`bouncepad.h`](#bouncepadh-constants) · [`bridge.h`](#bridgeh-constants) · [`circular_saw.h`](#circular_sawh-constants) · [`coin.h`](#coinh-constants) · [`debug.h`](#debugh-constants) · [`faster_bird.h`](#faster_birdh-constants) · [`faster_fish.h`](#faster_fishh-constants) · [`fish.h`](#fishh-constants) · [`float_platform.h`](#float_platformh-constants) · [`fog.h`](#fogh-constants) · [`game_ghost.h` / `game_ghost_file.c`](#time-trial-ghost-game_ghosth--game_ghost_filec) · [`health_star.h`](#health_starh-constants) · [`hud.h`](#hudh-constants) · [`jumping_spider.h`](#jumping_spiderh-constants) · [`ladder.h`](#ladderh-constants) · [`last_star.h`](#last_starh-constants) · [`parallax.h`](#parallaxh-constants) · [`platform.h`](#platformh-constants) · [`rail.h`](#railh-constants) · [`rope.h`](#ropeh-constants) · [`spider.h`](#spiderh-constants) · [`spike.h`](#spikeh-constants) · [`spike_block.h`](#spike_blockh-constants) · [`spike_platform.h`](#spike_platformh-constants) · [`vine.h`](#vineh-constants) · [`water.h`](#waterh-constants) ·
 [bouncepad variants](#bouncepad-array-limits)
 
 The tables are grouped by the module each constant belongs to. A module's
@@ -80,6 +80,16 @@ Debug experiment captures (`src/core/game_experiment.h`):
 |----------|-------|-------------|
 | `EXPERIMENT_FORMAT_VERSION` | `4` | One row per fixed step, `[input, physics...]`, no duration column; version 1 (variable timestep), version 2 (camera panned in at a level start and after a lost life) and version 3 (waiting spike blocks started from the camera, bouncepad launches answered to jump input) captures are rejected |
 | `EXPERIMENT_MAX_FRAMES` | `36000` | Steps one capture can hold (10 minutes at 60 steps/s) |
+
+### Time Trial Ghost (`game_ghost.h` / `game_ghost_file.c`)
+
+| Constant | Value | Description |
+|----------|-------|-------------|
+| `GHOST_MAX_STEPS` | `(5 * 60 * TARGET_FPS)` | Maximum recorded steps (`18000`, 5 minutes at 60 steps/s); longer runs do not become ghosts (`src/core/game_ghost.h`) |
+| `GHOST_WEB_BUDGET` | `(1024 * 1024)` | Browser `localStorage` character budget across all saved ghosts (`1 MiB`; `src/core/game_ghost_file.c`) |
+| `GHOST_FORMAT_VERSION` | `1` | Stored ghost TOML `format_version` (`src/core/game_ghost.h`) |
+| `GHOST_TEXT_MAX` | `(256 * 1024)` | Maximum ghost file size read or written in bytes (`256 KiB`; `src/core/game_ghost.h`) |
+| `GHOST_COORD_OFFSET` | `1024` | Offset added so signed coordinates encode as non-negative `uint16_t` samples (`src/core/game_ghost.h`) |
 
 ### Tiles and Floor
 
@@ -222,10 +232,10 @@ static const int ANIM_FIRST_FRAME[5] = { 0,   4,   8,   12,  16  };
 
 ## Audio Units and Voice Limit
 
-| Value | Location | Description |
-|-------|----------|-------------|
-| `EFFECT_VOICES = 8` | `src/shared/audio.c` | Global pool of simultaneous effect aliases; a new play is dropped when all are busy |
-| `0..128` | level/profile audio settings | Authored/saved volume units; normalized to raylib's `0..1` at the audio boundary |
+| Constant / Range | Value | Location | Description |
+|------------------|-------|----------|-------------|
+| `EFFECT_VOICES` | `8` | `src/shared/audio.c` | Global pool of simultaneous effect aliases; a new play is dropped when all are busy |
+| Volume units | `0..128` | level/profile audio settings | Authored/saved volume units; normalized to raylib's `0..1` at the audio boundary |
 
 raylib/miniaudio negotiates the device's format, channels and sample rate;
 `audio_open` (`src/shared/audio.c`) just calls `InitAudioDevice` and does not
@@ -315,6 +325,8 @@ mute overrides it. See [Sounds](../sounds/) for sample, alias and stream ownersh
 | `COIN_DISPLAY_H` | `16` | `int` | Render height in logical pixels |
 | `COIN_SCORE` | `100` | `int` | Score awarded per coin collected |
 | `SCORE_PER_LIFE` | `1000` | `int` | Score multiple that grants a bonus life |
+| `COIN_STREAK_GAP_STEPS` | `45` | `int` | Maximum fixed steps (0.75 s) between pickups to continue the pitch streak |
+| `COIN_STREAK_MAX_RISE` | `8` | `int` | Maximum semitones the pickup chime rises above base pitch |
 
 ---
 
@@ -369,15 +381,15 @@ mute overrides it. See [Sounds](../sounds/) for sample, alias and stream ownersh
 
 | Constant | Value | Type | Description |
 |----------|-------|------|-------------|
-| `BOUNCEPAD_W` | `48` | `int` | Display width of one bouncepad frame (px) |
-| `BOUNCEPAD_H` | `48` | `int` | Display height of one bouncepad frame (px) |
+| `BOUNCEPAD_W` | `48` | `int` | Display and placement width of one bouncepad frame (px) |
+| `BOUNCEPAD_H` | `48` | `int` | Uncropped sprite-sheet frame height (px) |
 | `BOUNCEPAD_VY_SMALL` | `-380.0f` | `float` | Small bouncepad launch impulse (px/s) |
 | `BOUNCEPAD_VY_MEDIUM` | `-536.25f` | `float` | Medium bouncepad launch impulse (px/s) |
 | `BOUNCEPAD_VY_HIGH` | `-700.0f` | `float` | High bouncepad launch impulse (px/s) |
 | `BOUNCEPAD_VY` | `-536.25f` | `float` | Default launch impulse (alias for `BOUNCEPAD_VY_MEDIUM`) |
 | `BOUNCEPAD_FRAME_MS` | `80` | `int` | Milliseconds per animation frame during release |
 | `BOUNCEPAD_SRC_Y` | `14` | `int` | First non-transparent row in the frame |
-| `BOUNCEPAD_SRC_H` | `18` | `int` | Height of the art region (rows 14-31) |
+| `BOUNCEPAD_SRC_H` | `18` | `int` | Height of the art region and display/placement height (`BOUNCEPAD_W × BOUNCEPAD_SRC_H` = 48×18 px; rows 14-31) |
 | `BOUNCEPAD_ART_X` | `16` | `int` | First non-transparent col in the frame |
 | `BOUNCEPAD_ART_W` | `16` | `int` | Width of the art region (cols 16-31) |
 
@@ -406,8 +418,8 @@ mute overrides it. See [Sounds](../sounds/) for sample, alias and stream ownersh
 | `SPIKE_DISPLAY_W` | `24` | `int` | On-screen width in logical pixels (16x16 scaled up) |
 | `SPIKE_DISPLAY_H` | `24` | `int` | On-screen height in logical pixels |
 | `SPIKE_SPIN_DEG_PER_SEC` | `360.0f` | `float` | Rotation speed -- one full turn per second |
-| `SPIKE_PUSH_SPEED` | `220.0f` | `float` | Horizontal push impulse magnitude (px/s) |
-| `SPIKE_PUSH_VY` | `-150.0f` | `float` | Upward push component on collision (px/s) |
+| `SPIKE_PUSH_SPEED` | `220.0f` | `float` | Knockback push speed (px/s); `apply_damage()` pushes opposite velocity on both axes when moving or horizontally away when slow/still across all 13 damage sources |
+| `SPIKE_PUSH_VY` | `-150.0f` | `float` | Upward knockback component added by `apply_damage()` across all 13 damage sources (px/s) |
 | `MAX_SPIKE_BLOCKS` | `16` | `int` | Maximum spike block instances per level |
 
 ---
@@ -554,8 +566,8 @@ the speed comes from each placement's `vx`.
 | `SAW_DISPLAY_H` | `32` | `int` | On-screen display height (logical px) |
 | `SAW_SPIN_DEG_PER_SEC` | `720.0f` | `float` | Rotation speed (degrees/s) |
 | `SAW_PATROL_SPEED` | `180.0f` | `float` | Horizontal patrol speed (px/s) |
-| `SAW_PUSH_SPEED` | `220.0f` | `float` | Push impulse magnitude (px/s) |
-| `SAW_PUSH_VY` | `-150.0f` | `float` | Upward bounce component on collision (px/s) |
+| `SAW_PUSH_SPEED` | `220.0f` | `float` | Unused nominal constant in `circular_saw.h` (`apply_damage()` uses `SPIKE_PUSH_SPEED`) |
+| `SAW_PUSH_VY` | `-150.0f` | `float` | Unused nominal constant in `circular_saw.h` (`apply_damage()` uses `SPIKE_PUSH_VY`) |
 | `MAX_CIRCULAR_SAWS` | `16` | `int` | Maximum circular saw instances per level |
 
 ---
@@ -570,9 +582,9 @@ the speed comes from each placement's `vx`.
 | `BLUE_FLAME_DISPLAY_H` | `48` | `int` | On-screen display height (logical px) |
 | `BLUE_FLAME_FRAME_COUNT` | `2` | `int` | Number of animation frames |
 | `BLUE_FLAME_ANIM_SPEED` | `0.1f` | `float` | Seconds between frame advances |
-| `BLUE_FLAME_LAUNCH_VY` | `-550.0f` | `float` | Initial upward impulse (px/s) |
+| `BLUE_FLAME_LAUNCH_VY` | `-627.0f` | `float` | Initial upward impulse (px/s) |
 | `BLUE_FLAME_RISE_DECEL` | `800.0f` | `float` | Deceleration during rise (px/s^2) |
-| `BLUE_FLAME_APEX_Y` | `60.0f` | `float` | World-space y coordinate at apex (px) |
+| `BLUE_FLAME_APEX_Y` | `60.0f` | `float` | World-space y coordinate at apex (px; active apex clamp target) |
 | `BLUE_FLAME_FLIP_DURATION` | `0.12f` | `float` | Time to rotate 180 degrees at apex (s) |
 | `BLUE_FLAME_WAIT_DURATION` | `1.5f` | `float` | Time hidden below floor before next eruption (s) |
 | `MAX_BLUE_FLAMES` | `16` | `int` | Maximum blue flame instances per level |
@@ -638,7 +650,7 @@ update code in `fish.c`; only this tuning differs (passed as a `FishSpec`).
 |----------|-------|------|-------------|
 | `MAX_ROPES` | `16` | `int` | Maximum rope instances per level |
 | `ROPE_W` | `16` | `int` | Display width (full sprite width, px) |
-| `ROPE_H` | `36` | `int` | Display height with padding (px) |
+| `ROPE_H` | `36` | `int` | Display height with padding cropped (px) |
 | `ROPE_SRC_X` | `0` | `int` | Source crop x offset (px) |
 | `ROPE_SRC_Y` | `6` | `int` | Source crop y offset (px) |
 | `ROPE_SRC_W` | `16` | `int` | Source crop width (full sprite width, px) |
