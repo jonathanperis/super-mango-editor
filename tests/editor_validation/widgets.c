@@ -45,6 +45,139 @@ static int display_paths_keep_the_file_name(void)
     editor_path_for_display("dir/\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9.toml", out, sizeof(out));
     if (expect_string("display path keeps whole UTF-8 characters", out,
                       "...\xc3\xa9.toml") != 0) return 1;
+
+    /* Campaign coverage (LIO-1, LIO-2, LIO-5):
+     * - LIO-1: malformed TOML in campaign manifests escapes control bytes on stderr.
+     * - LIO-2: >CAMPAIGN_MAX_LEVELS entries fail campaign_catalog_check() and temp save.
+     * - LIO-5: >63-byte multi-byte UTF-8 level filenames clamp on a codepoint boundary. */
+    ensure_out_dir();
+    {
+        CampaignCatalog *cat = calloc(1, sizeof(*cat));
+        const char *bad_manifest =
+            "format_version = 1\n"
+            "\"\\u001b[31mred\" = 1\n"
+            "\"\\u001b[31mred\".sub = 2\n";
+        char err[160] = "";
+        char temp_path[EDITOR_PATH_MAX] = "";
+        int rc;
+
+        if (!cat) return 1;
+#ifndef _WIN32
+        {
+            const char *stderr_path = TEST_OUT "lio_campaign_stderr.txt";
+            FILE *cap = fopen(stderr_path, "wb");
+            int saved_stderr = -1;
+            char logged[512] = "";
+            size_t n = 0;
+
+            if (!cap) { free(cat); return 1; }
+            fflush(stderr);
+            saved_stderr = dup(STDERR_FILENO);
+            if (saved_stderr >= 0) dup2(fileno(cap), STDERR_FILENO);
+            fclose(cap);
+            rc = campaign_catalog_load_text(bad_manifest, strlen(bad_manifest),
+                                            "bad.toml", cat);
+            if (saved_stderr >= 0) {
+                fflush(stderr);
+                dup2(saved_stderr, STDERR_FILENO);
+                close(saved_stderr);
+            }
+            cap = fopen(stderr_path, "rb");
+            if (cap) {
+                n = fread(logged, 1, sizeof(logged) - 1, cap);
+                logged[n] = '\0';
+                fclose(cap);
+            }
+            remove(stderr_path);
+            if (expect_int("campaign stderr has escaped esc",
+                           strstr(logged, "\\x1b[31mred") != NULL, 1) != 0 ||
+                expect_int("campaign stderr drops raw 0x1b",
+                           strchr(logged, '\x1b') == NULL, 1) != 0) {
+                campaign_catalog_cleanup(cat);
+                free(cat);
+                return 1;
+            }
+        }
+#else
+        rc = campaign_catalog_load_text(bad_manifest, strlen(bad_manifest),
+                                        "bad.toml", cat);
+#endif
+        campaign_catalog_cleanup(cat);
+        if (expect_int("malformed campaign fails load", rc, -1) != 0) {
+            free(cat);
+            return 1;
+        }
+
+        /* LIO-2: 129 levels exceeds CAMPAIGN_MAX_LEVELS in both check and save. */
+        memset(cat, 0, sizeof(*cat));
+        cat->count = CAMPAIGN_MAX_LEVELS + 1;
+        if (expect_int("129-level catalog check fails",
+                       campaign_catalog_check(cat, err, sizeof(err)), -1) != 0 ||
+            expect_string("129-level error text", err,
+                          "campaign lists 129 levels (at most 128)") != 0 ||
+            expect_int("129-level save refused",
+                       campaign_manifest_write_temp(TEST_OUT "lio_129_manifest.toml",
+                                                    cat, temp_path, sizeof(temp_path)), -1) != 0 ||
+            expect_int("129-level temp path untouched", temp_path[0] == '\0', 1) != 0) {
+            free(cat);
+            return 1;
+        }
+
+        /* LIO-5: 65-byte UTF-8 stem clamps at 62 bytes without splitting 3-byte char. */
+        {
+            const char *root = TEST_OUT "lio_utf8_campaign";
+            char cwd[4096];
+            char stem[72];
+            char level_rel[128];
+            char manifest_text[256];
+            char expected_display[72];
+            int changed_dir = 0;
+            int failed = 1;
+
+            memset(stem, 'a', 59);
+            memcpy(stem + 59, "\xc3\xa9x\xe2\x82\xac", 6);
+            stem[65] = '\0';
+            snprintf(level_rel, sizeof(level_rel), "levels/%s.toml", stem);
+            snprintf(manifest_text, sizeof(manifest_text),
+                     "format_version = 1\nlevels = [\"%s\"]\n", level_rel);
+            memcpy(expected_display, stem, 62);
+            expected_display[62] = '\0';
+
+            test_make_folder(root);
+            if (test_working_folder(cwd, sizeof(cwd)) == 0 &&
+                test_change_folder(root) == 0) {
+                changed_dir = 1;
+                test_make_folder("levels");
+                test_make_folder("levels/campaigns");
+                {
+                    FILE *lvl = serializer_fopen_utf8(level_rel, "wb");
+                    int wrote = lvl != NULL &&
+                        fputs("format_version = 1\nscreen_count = 4\n\n"
+                              "[last_star]\nx = 300.0\ny = 200.0\n", lvl) != EOF;
+                    if (lvl && fclose(lvl) != 0) wrote = 0;
+                    if (wrote && write_text_file("levels/campaigns/utf8.toml", manifest_text) == 0) {
+                        memset(cat, 0, sizeof(*cat));
+                        if (expect_int("utf8 campaign loads",
+                                       campaign_catalog_read("levels/campaigns/utf8.toml", cat), 0) == 0 &&
+                            expect_int("utf8 campaign count", (int)cat->count, 1) == 0 &&
+                            expect_string("utf8 display name keeps whole rune",
+                                          cat->levels[0].display_name, expected_display) == 0) {
+                            failed = 0;
+                        }
+                        campaign_catalog_cleanup(cat);
+                    }
+                }
+                (void)serializer_remove_utf8(level_rel);
+                remove("levels/campaigns/utf8.toml");
+                remove_directory("levels/campaigns");
+                remove_directory("levels");
+                (void)test_change_folder(cwd);
+            }
+            if (changed_dir) remove_directory(root);
+            free(cat);
+            if (failed) return 1;
+        }
+    }
     return 0;
 }
 
@@ -65,6 +198,7 @@ static int text_fields_drop_invalid_utf8(void)
         {"a\xf4\x90\x80\x80" "b", "ab"},                 /* above U+10FFFF        */
         {"a\xe2\x82" "b", "ab"},                         /* truncated euro sign   */
         {"a\x80" "b", "ab"},                             /* stray continuation    */
+        {"a\x7f" "b", "ab"},                             /* ASCII DEL (0x7F)      */
         {"\xc3\xa9\xe2\x82\xac\xf0\x9f\xa5\xad", "\xc3\xa9\xe2\x82\xac\xf0\x9f\xa5\xad"},
     };
 
@@ -832,6 +966,113 @@ static int dropdowns_accept_any_option_for_unknown_values(void)
     if (expect_string("custom music set to none", es.level.music_path, "") != 0 ||
         expect_int("none choice undoable", es.undo->top, 1) != 0 ||
         expect_int("none choice modified", es.modified, 1) != 0) goto done;
+
+    /* An empty dropdown (count == 0) must not open or let Enter pick index 0. */
+    {
+        int empty_sel = -1;
+
+        ui_begin_frame(&es.ui);
+        es.ui.focus_request_id = 7890;
+        (void)ui_dropdown_unlisted(&es.ui, 7890, 100, 200, 120,
+                                   NULL, 0, &empty_sel, "(none)");
+        if (expect_int("empty dropdown focus does not open",
+                       es.ui.dropdown_open_id, 0) != 0) goto done;
+
+        ui_begin_frame(&es.ui);
+        es.ui.mouse_clicked = 1;
+        es.ui.mouse_x = 120;
+        es.ui.mouse_y = 204;
+        if (expect_int("empty dropdown click changes nothing",
+                       ui_dropdown_unlisted(&es.ui, 7890, 100, 200, 120,
+                                            NULL, 0, &empty_sel, "(none)"), 0) != 0 ||
+            expect_int("empty dropdown click does not open",
+                       es.ui.dropdown_open_id, 0) != 0) goto done;
+
+        ui_begin_frame(&es.ui);
+        es.ui.dropdown_open_id = 7890;
+        es.ui.dropdown_highlight = 0;
+        es.ui.dropdown_key_pick = 1;
+        if (expect_int("empty dropdown Enter changes nothing",
+                       ui_dropdown_unlisted(&es.ui, 7890, 100, 200, 120,
+                                            NULL, 0, &empty_sel, "(none)"), 0) != 0 ||
+            expect_int("empty dropdown selected remains -1", empty_sel, -1) != 0 ||
+            expect_int("empty dropdown closes", es.ui.dropdown_open_id, 0) != 0)
+            goto done;
+    }
+
+    /* Tooltips wrap long, slash-delimited, unbroken, and UTF-8 text inside
+     * the available width without exceeding max_w or hanging on narrow views. */
+    {
+        int single_h = 0;
+        const char *utf8_long =
+            "label \xc3\xa9\xe2\x82\xac\xf0\x9f\xa5\xad "
+            "label \xc3\xa9\xe2\x82\xac\xf0\x9f\xa5\xad "
+            "label \xc3\xa9\xe2\x82\xac\xf0\x9f\xa5\xad "
+            "label \xc3\xa9\xe2\x82\xac\xf0\x9f\xa5\xad "
+            "label \xc3\xa9\xe2\x82\xac\xf0\x9f\xa5\xad "
+            "label \xc3\xa9\xe2\x82\xac\xf0\x9f\xa5\xad";
+        static const char *const tip_cases[] = {
+            "A long tooltip sentence with several words that easily crosses the maximum tooltip width limit and must wrap cleanly across multiple lines",
+            "levels/long_directory_segment/another_directory_segment/deeply_nested_level_name.toml",
+            "unbroken_single_token_much_wider_than_a_narrow_tooltip_box_for_forced_character_wrap",
+        };
+
+        es.ui.dropdown_open_id = 0;
+        es.ui.mouse_down = 0;
+        es.ui.mouse_clicked = 0;
+        es.ui.mouse_x = 120;
+        es.ui.mouse_y = 208;
+        es.ui.time_ms = 1000;
+        ui_begin_frame(&es.ui);
+        (void)ui_button(&es.ui, 100, 200, 80, 20, "Tip");
+        ui_tooltip(&es.ui, "short");
+        ui_draw_overlays(&es.ui);
+        es.ui.time_ms = 1000 + UI_TOOLTIP_DELAY_MS;
+        ui_begin_frame(&es.ui);
+        (void)ui_button(&es.ui, 100, 200, 80, 20, "Tip");
+        ui_tooltip(&es.ui, "short");
+        ui_draw_overlays(&es.ui);
+        single_h = es.ui.tip_box[3];
+        if (expect_int("short tooltip shown", es.ui.tooltip_shown, 1) != 0 ||
+            expect_int("short tooltip has height", single_h > 0, 1) != 0)
+            goto done;
+
+        es.ui.view_w = 180;
+        for (size_t i = 0; i < sizeof(tip_cases) / sizeof(tip_cases[0]); i++) {
+            ui_begin_frame(&es.ui);
+            (void)ui_button(&es.ui, 100, 200, 80, 20, "Tip");
+            ui_tooltip(&es.ui, tip_cases[i]);
+            ui_draw_overlays(&es.ui);
+            if (expect_int("wrapped tooltip shown", es.ui.tooltip_shown, 1) != 0 ||
+                expect_int("wrapped tooltip fits view width",
+                           es.ui.tip_box[2] <= es.ui.view_w - 8, 1) != 0 ||
+                expect_int("wrapped tooltip spans multiple lines",
+                           es.ui.tip_box[3] > single_h, 1) != 0)
+                goto done;
+        }
+
+        ui_begin_frame(&es.ui);
+        (void)ui_button(&es.ui, 100, 200, 80, 20, "Tip");
+        ui_tooltip(&es.ui, utf8_long);
+        ui_draw_overlays(&es.ui);
+        if (expect_int("utf8 tooltip shown", es.ui.tooltip_shown, 1) != 0 ||
+            expect_int("utf8 tooltip fits view width",
+                       es.ui.tip_box[2] <= es.ui.view_w - 8, 1) != 0 ||
+            expect_int("utf8 tooltip wraps", es.ui.tip_box[3] > single_h, 1) != 0)
+            goto done;
+
+        /* Even narrower than a single wide glyph: forces per-character wrap on UTF-8. */
+        es.ui.view_w = 24;
+        ui_begin_frame(&es.ui);
+        (void)ui_button(&es.ui, 100, 200, 80, 20, "Tip");
+        ui_tooltip(&es.ui, "W\xf0\x9f\xa5\xad\xc3\xa9W");
+        ui_draw_overlays(&es.ui);
+        if (expect_int("tiny-width utf8 tooltip shown", es.ui.tooltip_shown, 1) != 0 ||
+            expect_int("tiny-width utf8 tooltip wraps per glyph",
+                       es.ui.tip_box[3] > single_h, 1) != 0)
+            goto done;
+        es.ui.view_w = EDITOR_W;
+    }
     result = 0;
 
 done:

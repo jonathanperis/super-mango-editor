@@ -16,7 +16,7 @@
 #include "../shared/platform.h"           /* str_copy */
 #include "../shared/serializer.h"         /* level_load_toml, serializer_write_temp */
 #include "../shared/serializer_io.h"      /* serializer_file_exists_utf8 */
-#include "../shared/serializer_emit.h"    /* write_toml_string */
+#include "../shared/serializer_emit.h"    /* write_toml_string, serializer_message_text */
 #include "../../vendor/tomlc17/tomlc17.h"
 
 static int campaign_key_matches(const char *supplied, int supplied_len,
@@ -112,8 +112,14 @@ static void campaign_derive_display_name(CampaignLevel *entry)
         memcmp(filename + filename_len - (sizeof(".toml") - 1),
                ".toml", sizeof(".toml") - 1) == 0)
         filename_len -= sizeof(".toml") - 1;
-    if (filename_len >= sizeof(entry->display_name))
+    if (filename_len >= sizeof(entry->display_name)) {
         filename_len = sizeof(entry->display_name) - 1;
+        /* Clamp on a UTF-8 codepoint boundary so display names never end mid-rune. */
+        while (filename_len > 0 &&
+               (((unsigned char)filename[filename_len] & 0xC0) == 0x80)) {
+            filename_len--;
+        }
+    }
     memcpy(entry->display_name, filename, filename_len);
     entry->display_name[filename_len] = '\0';
 }
@@ -250,8 +256,10 @@ static int campaign_manifest_parse_text(const char *text, size_t size,
     if (!text || size >= CAMPAIGN_MANIFEST_TEXT_MAX) return -1;
     parsed = toml_parse(text, (int)size);
     if (!parsed.ok) {
+        char safe_errmsg[512];
         fprintf(stderr, "campaign: TOML parse error in '%s': %s\n",
-                label, parsed.errmsg);
+                label, serializer_message_text(safe_errmsg, sizeof(safe_errmsg),
+                                               parsed.errmsg, strlen(parsed.errmsg)));
         return -1;
     }
 
@@ -502,14 +510,20 @@ int campaign_entry_path_valid(const char *path)
 
 /*
  * campaign_paths_problem — The rules campaign_manifest_load_entries applies
- * to the levels array (5a): at least one entry, each a valid path, none
- * listed twice.  Returns 0, or -1 with why in err.
+ * to the levels array (5a): at least one entry, at most CAMPAIGN_MAX_LEVELS,
+ * each a valid path, none listed twice.  Returns 0, or -1 with why in err.
  */
 static int campaign_paths_problem(const CampaignCatalog *catalog,
                                   char *err, size_t err_size)
 {
     if (!catalog || catalog->count == 0) {
         if (err && err_size > 0) snprintf(err, err_size, "the campaign lists no levels");
+        return -1;
+    }
+    if (catalog->count > CAMPAIGN_MAX_LEVELS) {
+        if (err && err_size > 0)
+            snprintf(err, err_size, "campaign lists %zu levels (at most %d)",
+                     catalog->count, CAMPAIGN_MAX_LEVELS);
         return -1;
     }
     for (size_t i = 0; i < catalog->count; i++) {

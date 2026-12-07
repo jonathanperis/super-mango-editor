@@ -2420,6 +2420,58 @@ static int messages_escape_control_bytes(void)
         return fail("legacy warnings should escape keys and values");
     }
 
+    /* Malformed TOML with a quoted key containing \u001b[31m: tomlc17 embeds
+     * the unescaped key in r.errmsg, so both stderr and LoadProblems must escape it. */
+    {
+        const char *malformed =
+            "format_version = 1\n"
+            "\"\\u001b[31mred\" = 1\n"
+            "\"\\u001b[31mred\".sub = 2\n";
+        int loaded;
+#ifndef _WIN32
+        const char *stderr_path = TEST_OUT "lio_serializer_stderr.txt";
+        FILE *cap;
+        int saved_stderr = -1;
+        char stderr_buf[512] = "";
+        size_t stderr_n = 0;
+
+        if (ensure_out_dir() != 0) return 1;
+        cap = fopen(stderr_path, "wb");
+        if (!cap) return fail("could not open stderr capture file");
+        fflush(stderr);
+        saved_stderr = dup(STDERR_FILENO);
+        if (saved_stderr >= 0) dup2(fileno(cap), STDERR_FILENO);
+        fclose(cap);
+        loaded = load_text_logged(malformed, &def, &log);
+        if (saved_stderr >= 0) {
+            fflush(stderr);
+            dup2(saved_stderr, STDERR_FILENO);
+            close(saved_stderr);
+        }
+        cap = fopen(stderr_path, "rb");
+        if (cap) {
+            stderr_n = fread(stderr_buf, 1, sizeof(stderr_buf) - 1, cap);
+            stderr_buf[stderr_n] = '\0';
+            fclose(cap);
+        }
+        remove(stderr_path);
+        if (!strstr(stderr_buf, "\\x1b[31mred") || strchr(stderr_buf, '\x1b') != NULL) {
+            fprintf(stderr, "level_serializer_test: stderr was:\n%s", stderr_buf);
+            return fail("malformed TOML stderr output should escape control bytes");
+        }
+#else
+        loaded = load_text_logged(malformed, &def, &log);
+#endif
+        if (loaded == 0)
+            return fail("a malformed quoted key should not load");
+        if (!strstr(log.all, "TOML syntax:") ||
+            !strstr(log.all, "\\x1b[31mred") ||
+            log_has_control_bytes(&log)) {
+            fprintf(stderr, "level_serializer_test: messages were:\n%s", log.all);
+            return fail("malformed TOML parse errors should escape control bytes");
+        }
+    }
+
     /* The helper itself: a cut never leaves half an escape behind. */
     {
         char small[6];

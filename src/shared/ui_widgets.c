@@ -701,14 +701,16 @@ int ui_dropdown_unlisted(UIState *ui, int id, int x, int y, int w,
         ui->focus_request_id = 0;
         ui->focus_landed_id = id;
         ui->focus_landed_y = y;
-        ui->dropdown_open_id = id;
-        ui->dropdown_highlight = *selected >= 0 && *selected < count ? *selected : 0;
-        is_open = 1;
+        if (count > 0) {
+            ui->dropdown_open_id = id;
+            ui->dropdown_highlight = *selected >= 0 && *selected < count ? *selected : 0;
+            is_open = 1;
+        }
     }
 
     if (!is_open) {
         /* --- Open on header click --- */
-        if (ui->mouse_clicked && hovered_header) {
+        if (count > 0 && ui->mouse_clicked && hovered_header) {
             if (ui->active_id != 0 && ui->before_command &&
                 !ui->before_command(ui->before_command_context)) {
                 return 0;
@@ -721,10 +723,11 @@ int ui_dropdown_unlisted(UIState *ui, int id, int x, int y, int w,
         }
     } else if (ui->dropdown_key_pick || ui->dropdown_key_tab) {
         /* --- Enter picks the highlighted option; Tab moves on --- */
-        int pick = ui->dropdown_key_pick ? ui->dropdown_highlight + ui->dropdown_key_move : -1;
+        int pick = count > 0 && ui->dropdown_key_pick
+                 ? ui->dropdown_highlight + ui->dropdown_key_move : -1;
         if (pick >= count) pick = count - 1;
-        if (ui->dropdown_key_pick && pick < 0) pick = 0;
-        if (pick >= 0 && pick != *selected) {
+        if (count > 0 && ui->dropdown_key_pick && pick < 0) pick = 0;
+        if (count > 0 && pick >= 0 && pick < count && pick != *selected) {
             notify_before_change(ui, id);
             *selected = pick;
             changed = 1;
@@ -761,6 +764,11 @@ int ui_dropdown_unlisted(UIState *ui, int id, int x, int y, int w,
         ui->dropdown_open_id = 0;
         ui->dropdown_click = 0;
         ui->mouse_clicked = 0;
+        is_open = 0;
+    }
+
+    if (count <= 0 && is_open) {
+        ui->dropdown_open_id = 0;
         is_open = 0;
     }
 
@@ -817,6 +825,13 @@ void ui_tooltip(UIState *ui, const char *text)
  * run with neither (a long file name), at the last character that fits.
  */
 #define TOOLTIP_MAX_W 480
+/* Step back to the start of the UTF-8 codepoint at `at`, not past floor_index. */
+static size_t char_start_at(const char *text, size_t floor_index, size_t at)
+{
+    while (at > floor_index && is_continuation_byte(text[at])) at--;
+    return at;
+}
+
 static void wrap_tooltip(UIState *ui, const char *text, char *out, size_t out_size, int max_w)
 {
     size_t used = 0, len = strlen(text);
@@ -824,16 +839,31 @@ static void wrap_tooltip(UIState *ui, const char *text, char *out, size_t out_si
 
     if (out_size == 0) return;
     while (i < len && used + 2 < out_size) {
-        /* How far this line can go from text[i]. */
-        size_t end = i, last_break = 0;
-        while (end < len) {
-            size_t next = end + 1;
-            while (next < len && is_continuation_byte(text[next])) next++;
-            if (text_width_of(ui, text, i, next) > max_w) break;
-            if (text[end] == ' ' || text[end] == '/') last_break = next;
-            end = next;
+        /* Binary search [i, len] over UTF-8 codepoint boundaries for how far
+         * this line fits in max_w, then break at the last ' ' or '/'. */
+        size_t end;
+        if (text_width_of(ui, text, i, len) <= max_w) {
+            end = len;
+        } else {
+            size_t low = i, high = len > i ? len - 1 : i;
+            while (low < high) {
+                size_t mid = low + (high - low + 1) / 2;
+                if (text_width_of(ui, text, i, char_start_at(text, i, mid)) <= max_w) {
+                    low = mid;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            end = char_start_at(text, i, low);
         }
-        if (end < len && last_break > i) end = last_break;
+        if (end < len) {
+            for (size_t k = end; k > i; k--) {
+                if (text[k - 1] == ' ' || text[k - 1] == '/') {
+                    end = k;
+                    break;
+                }
+            }
+        }
         if (end == i) {                  /* one character wider than max_w */
             end = i + 1;
             while (end < len && is_continuation_byte(text[end])) end++;

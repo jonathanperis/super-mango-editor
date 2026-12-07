@@ -18,6 +18,7 @@
 #include <math.h>    /* isfinite, trunc, fabs */
 
 #include "serializer.h"
+#include "serializer_emit.h"    /* serializer_message_text */
 #include "serializer_load_header.h"
 #include "serializer_schema.h"  /* serializer_load_schema, the schema rows */
 #include "serializer_io.h"
@@ -72,13 +73,12 @@ static void report_parse_error(LoadProblems *problems, const char *errmsg)
         if (close) words = close + 1;
         while (*words == ' ') words++;
     }
-    /* "Error near line 3\n" ends in a newline; a status line cannot. */
+    /* "Error near line 3\n" ends in a newline; a status line cannot.
+     * Untrusted key bytes from tomlc17 must also be escaped before display. */
     n = strlen(words);
-    if (n >= sizeof(cleaned)) n = sizeof(cleaned) - 1;
-    memcpy(cleaned, words, n);
-    while (n > 0 && (cleaned[n - 1] == '\n' || cleaned[n - 1] == '\r')) n--;
-    cleaned[n] = '\0';
-    report_problem(problems, line, "TOML syntax: %s", cleaned);
+    while (n > 0 && (words[n - 1] == '\n' || words[n - 1] == '\r')) n--;
+    report_problem(problems, line, "TOML syntax: %s",
+                   serializer_message_text(cleaned, sizeof(cleaned), words, n));
 }
 
 /* level_validate_runtime_each hands each runtime error here; the message
@@ -246,8 +246,10 @@ int level_load_toml_text(const char *text, size_t size, const char *label,
      */
     toml_result_t r = toml_parse(text, (int)size);
     if (!r.ok) {
+        char safe_errmsg[512];
         fprintf(stderr, "serializer: TOML parse error in '%s': %s\n",
-                path, r.errmsg);
+                path, serializer_message_text(safe_errmsg, sizeof(safe_errmsg),
+                                              r.errmsg, strlen(r.errmsg)));
         report_parse_error(&problems, r.errmsg);
         return -1;
     }
