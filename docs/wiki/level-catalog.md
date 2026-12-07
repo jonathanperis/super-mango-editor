@@ -41,7 +41,7 @@ The original sandbox — four screens of everything the engine can throw at you.
 | Hazards | 10 | `spike_blocks`, `circular_saws`, `axe_traps`, `blue_flames` |
 | Collectibles | 18 | `coins`, `star_yellows`, `last_star` |
 | Surfaces | 24 | `platforms`, `float_platforms`, `bridges`, `bouncepads_small`, `bouncepads_medium`, `bouncepads_high`, `vines`, `ladders`, `ropes`, `rails` |
-| Visual layers | 9 | `background_layers`, `foreground_layers` |
+| Visual layers | 9 | `background_layers`, `foreground_layers`, `fog_layers` |
 
 ### Volcanic Depths 1
 

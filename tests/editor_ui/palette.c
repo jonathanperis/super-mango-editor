@@ -630,7 +630,8 @@ static int asset_dropdowns_offer_every_asset_file(void)
     const AssetChoices *music = editor_asset_choices(ASSET_CHOICES_MUSIC);
 
     CHECK(folder_files_offered("assets/sprites/backgrounds", ".png", bg, NULL) == bg->count);
-    CHECK(folder_files_offered("assets/sprites/foregrounds", ".png", fg, fog) > 0);
+    CHECK(fg->count == 4 && fog->count == 4);
+    CHECK(folder_files_offered("assets/sprites/foregrounds", ".png", fg, fog) == fg->count + fog->count);
     CHECK(folder_files_offered("assets/sprites/levels", "_tileset.png", floor, NULL) == floor->count);
     /* The platform and music lists also have an empty "(default)"/"(none)". */
     CHECK(folder_files_offered("assets/sprites/levels", "_platform.png", plat, NULL) == plat->count - 1);
@@ -897,6 +898,34 @@ static int canvas_draws_the_level_layers_and_its_edges(void)
     es.level.fog_layer_count = 0;
     editor_sync_config_resources(&es);
     CHECK(es.preview_layers[last] == NULL && es.preview_fog[0] == NULL);
+    /* Foreground strips preview in list order and fall back to #1A6BA0 when empty/missing. */
+    CHECK(es.level.foreground_layer_count >= 1 && es.textures.water != NULL && es.level.floor_gap_count > 0);
+    es.level.foreground_layer_count = 2;
+    snprintf(es.level.foreground_layers[1].path, sizeof(es.level.foreground_layers[1].path),
+             "assets/sprites/foregrounds/clouds.png");
+    editor_sync_config_resources(&es);
+    CHECK(es.preview_foregrounds[1] != NULL);
+    es.camera.zoom = 1.0f;
+    es.camera.x = (float)es.level.floor_gaps[0];
+    es.camera.y = 0.0f;
+    es.show_grid = 0;
+    (void)canvas_pixel(&es, 5, TOOLBAR_H + GAME_H - 10);
+    es.level.foreground_layer_count = 0;
+    editor_sync_config_resources(&es);
+    CHECK(es.textures.water == NULL && es.preview_foregrounds[1] == NULL);
+    {
+        Color water_fallback = canvas_pixel(&es, 5, TOOLBAR_H + GAME_H - 10);
+        CHECK(water_fallback.r == 0x1A && water_fallback.g == 0x6B && water_fallback.b == 0xA0);
+    }
+    /* Missing slot 0 with loaded slot 1 still draws the loaded foreground strip. */
+    es.level.foreground_layer_count = 2;
+    snprintf(es.level.foreground_layers[0].path, sizeof(es.level.foreground_layers[0].path),
+             "assets/sprites/foregrounds/no_such_strip.png");
+    snprintf(es.level.foreground_layers[1].path, sizeof(es.level.foreground_layers[1].path),
+             "assets/sprites/foregrounds/water.png");
+    editor_sync_config_resources(&es);
+    CHECK(es.textures.water == NULL && es.preview_foregrounds[1] != NULL);
+    (void)canvas_pixel(&es, 5, TOOLBAR_H + GAME_H - 10);
     close_editor(&es);
 
     /* A new level: flat sky above its floor line, darker below the level. */

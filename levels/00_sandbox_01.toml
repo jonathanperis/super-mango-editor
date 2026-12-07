@@ -380,10 +380,10 @@ path = "assets/sprites/backgrounds/clouds_mg_1.png"
 speed = 0.5
 
 [[foreground_layers]]
-path = "assets/sprites/foregrounds/fog_1.png"
-speed = 0.600000024
-
-[[foreground_layers]]
 path = "assets/sprites/foregrounds/water.png"
 speed = 0.0
+
+[[fog_layers]]
+path = "assets/sprites/foregrounds/fog_1.png"
+speed = 0.600000024
 

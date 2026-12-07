@@ -281,18 +281,34 @@ static int blue_flame_erupts_on_a_cycle_and_burns(void)
             last = flame->state;
         }
     }
-    /* Launch at 550 px/s against 800 px/s² of drag: 0.6875 s up. */
+    /* Launch at 627 px/s against 800 px/s² of drag: ~45 steps to reach
+     * BLUE_FLAME_APEX_Y (60 px). */
     CHECK(began[BLUE_FLAME_RISING][0] == 1);
-    CHECK(abs(began[BLUE_FLAME_FLIPPING][0] - began[BLUE_FLAME_RISING][0] - 41) <= 1);
+    CHECK(abs(began[BLUE_FLAME_FLIPPING][0] - began[BLUE_FLAME_RISING][0] - 45) <= 1);
     /* The 180-degree flip takes 0.12 s. */
     CHECK(abs(began[BLUE_FLAME_FALLING][0] - began[BLUE_FLAME_FLIPPING][0] - 7) <= 1);
     CHECK(apex_angle > 150.0f && apex_angle <= 180.0f);
-    /* It falls back as far as it rose, then hides for 1.5 s. */
-    CHECK(abs(began[BLUE_FLAME_WAITING][0] - began[BLUE_FLAME_FALLING][0] - 41) <= 2);
+    /* It falls from BLUE_FLAME_APEX_Y back to start_y, then hides for 1.5 s. */
+    CHECK(abs(began[BLUE_FLAME_WAITING][0] - began[BLUE_FLAME_FALLING][0] - 46) <= 1);
     CHECK(abs(began[BLUE_FLAME_RISING][1] - began[BLUE_FLAME_WAITING][0] - 90) <= 1);
-    /* v²/2a = 189 px of rise, well above the tallest pillar. */
-    CHECK(NEAR(start_y - apex_y, 550.0f * 550.0f / (2.0f * 800.0f), 6.0f));
-    CHECK(apex_y < BLUE_FLAME_APEX_Y + 60.0f);
+    /* Clamped cleanly at BLUE_FLAME_APEX_Y, well above the tallest pillar. */
+    CHECK(NEAR(apex_y, BLUE_FLAME_APEX_Y, 0.01f));
+
+    /* A slower rising flame stops via vy >= 0 before reaching BLUE_FLAME_APEX_Y. */
+    {
+        BlueFlame low = {
+            .start_y = start_y,
+            .y = start_y,
+            .vy = -100.0f,
+            .state = BLUE_FLAME_RISING,
+            .active = 1
+        };
+        for (int n = 0; low.state == BLUE_FLAME_RISING && n < STEPS_PER_SECOND; n++)
+            blue_flames_update(&low, 1, 1.0f / (float)STEPS_PER_SECOND);
+        CHECK(low.state == BLUE_FLAME_FLIPPING);
+        CHECK(low.y > BLUE_FLAME_APEX_Y && low.y < start_y);
+        CHECK(low.vy == 0.0f && low.timer == 0.0f);
+    }
 
     /* Burns at the apex... */
     for (int n = 0; flame->state != BLUE_FLAME_FLIPPING && n < 10 * STEPS_PER_SECOND; n++)
@@ -1742,6 +1758,7 @@ int main(int argc, char **argv)
         CASE(replay_scripts_reject_malformed_files),
         CASE(committed_replay_reaches_the_recorded_state),
         CASE(thin_modules_cover_their_branches),
+        CASE(water_layers_scroll_and_fallback),
         CASE(hud_frame_matches_its_snapshot),
         CASE(level_frame_matches_its_snapshot),
 #undef CASE

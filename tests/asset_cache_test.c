@@ -447,7 +447,7 @@ int asset_cache_contract_test(void)
 /* A whole session                                                     */
 /* ------------------------------------------------------------------ */
 
-#define MAX_LEVEL_FILES (MAX_BACKGROUND_LAYERS + MAX_FOG_TEXTURES + MAX_PLATFORMS + 8)
+#define MAX_LEVEL_FILES (MAX_BACKGROUND_LAYERS * 2 + MAX_FOG_TEXTURES + MAX_PLATFORMS + 8)
 
 typedef struct {
     char paths[MAX_LEVEL_FILES][ASSET_CACHE_PATH_SIZE];
@@ -481,8 +481,7 @@ static void level_textures(const LevelDef *def, FileSet *set)
     file_set_add(set, "assets/sprites/screens/hud_coins.png");
     for (int i = 0; i < def->background_layer_count; i++) file_set_add(set, def->background_layers[i].path);
     for (int i = 0; i < def->fog_layer_count; i++) file_set_add(set, def->fog_layers[i].path);
-    if (def->foreground_layer_count > 0)
-        file_set_add(set, def->foreground_layers[def->foreground_layer_count - 1].path);
+    for (int i = 0; i < def->foreground_layer_count; i++) file_set_add(set, def->foreground_layers[i].path);
     if (strcmp(def->floor_tile_path, DEFAULT_FLOOR_TILE_PATH) != 0) file_set_add(set, def->floor_tile_path);
     for (int i = 0; i < def->platform_count; i++) file_set_add(set, def->platforms[i].tile_path);
 }

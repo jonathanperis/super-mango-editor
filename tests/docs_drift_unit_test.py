@@ -349,7 +349,7 @@ class DocsDriftUnitTest(unittest.TestCase):
         self.assertEqual(drift.FAILURES, [])
         text = drift.read(drift.DOCS / "c-concepts.md")
         claims = [match.group(1) for match in drift.FUNCTION_LOCATION_RE.finditer(text)]
-        self.assertIn("`campaign_manifest_load_entries()`", claims)
+        self.assertIn("`campaign_manifest_parse_text()`", claims)
         self.assertIn("`texture_load()` and `texture_unload()`", claims)
 
     def test_function_definition_lookup(self):

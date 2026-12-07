@@ -21,32 +21,39 @@
 #define WATER_SCROLL_SPEED 40.0f /* rightward px/s                         */
 
 /*
- * Water — the strip drawn along the bottom, and the two images behind it.
+ * Water — the strip(s) drawn along the bottom.
  *
  * default_strip is water.png. It is held for the whole game even while a
- * level draws its own strip (lava, say): a game that let go of it would
- * make the next game load it again. level_strip is the level's own image,
- * or NULL when the level uses the default. Both are held from the asset
- * cache, one reference each. texture is only a second name for whichever
- * of the two is drawn; it is never released on its own.
+ * level draws its own strips (lava, clouds, etc.): a game that let go of it
+ * would make the next game load it again. layers[] holds the level's own
+ * foreground strips in back-to-front draw order; when layer_count == 0 or no
+ * layer texture loaded, default_strip is drawn at default_scroll_x.
  */
 typedef struct {
-    Texture2D *texture;       /* the strip drawn: level_strip or default_strip */
-    Texture2D *default_strip; /* water.png, held from the asset cache          */
-    Texture2D *level_strip;   /* the level's own strip, held; NULL = default   */
-    float        scroll_x;    /* rightward offset, wraps at WATER_PERIOD       */
+    Texture2D *default_strip;                   /* water.png, held from cache    */
+    Texture2D *layers[MAX_BACKGROUND_LAYERS];   /* level foreground strips, held */
+    float      speeds[MAX_BACKGROUND_LAYERS];   /* rightward px/s per layer      */
+    float      scroll_x[MAX_BACKGROUND_LAYERS]; /* rightward offset per layer    */
+    int        layer_count;                     /* active level layers (0..max)  */
+    float      default_scroll_x;                /* offset for default_strip      */
 } Water;
 
 /* Get the default strip from cache (NULL = load it for this Water alone).
  * Returns -1 when water.png cannot be loaded. */
 int water_init(Water *w, AssetCache *cache);
-/* Draw the strip at path from now on. When it cannot be loaded, say so and
- * keep drawing the current one. */
-void water_reload_texture(Water *w, AssetCache *cache, const char *path);
+
+/* Apply the level's foreground layers (paths and speed multipliers).
+ * Non-empty paths are acquired before old layer textures are released so
+ * shared strips remain cached. Speeds <= 0.0f (or NULL) use WATER_SCROLL_SPEED;
+ * positive speeds scale WATER_SCROLL_SPEED * speeds[i]. Pass count = 0 to clear
+ * level layers and restore default_strip. */
+void water_apply_layers(Water *w, AssetCache *cache,
+                        const char (*paths)[64], const float *speeds, int count);
+
 void water_update(Water *w, float dt);
 
-/* Draw the animated water strip across the bottom of the canvas. */
+/* Draw all loaded foreground strips in list order, or default_strip as fallback. */
 void water_render(const Water *w);
 
-/* Give both strips back to the cache water_init took them from. */
+/* Give all held layer strips and default_strip back to cache. */
 void water_cleanup(Water *w, AssetCache *cache);

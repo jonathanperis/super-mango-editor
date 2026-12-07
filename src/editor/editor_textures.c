@@ -147,6 +147,8 @@ void editor_textures_cleanup(EditorState *es)
     for (int i = 0; i < MAX_BACKGROUND_LAYERS; i++) {
         DESTROY_TEX(es->preview_layers[i]);
         es->preview_layer_paths[i][0] = '\0';
+        DESTROY_TEX(es->preview_foregrounds[i]);
+        es->preview_foreground_paths[i][0] = '\0';
     }
     for (int i = 0; i < MAX_FOG_TEXTURES; i++) {
         DESTROY_TEX(es->preview_fog[i]);

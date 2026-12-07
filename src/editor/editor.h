@@ -628,11 +628,14 @@ typedef struct {
     int            tile_cache_count;
     int            tile_cache_next;
     char           preview_water_path[64];
-    /* The other background layers (textures.sky is layer 0) and the fog
-     * layers, loaded the same way so the canvas can draw them as the game
-     * does; slot 0 of preview_layers is unused. */
+    /* The other background layers (textures.sky is layer 0), the other
+     * foreground strips (textures.water is layer 0), and the fog layers,
+     * loaded the same way so the canvas can draw them as the game does;
+     * slot 0 of preview_layers and preview_foregrounds is unused. */
     Texture2D     *preview_layers[MAX_BACKGROUND_LAYERS];
     char           preview_layer_paths[MAX_BACKGROUND_LAYERS][64];
+    Texture2D     *preview_foregrounds[MAX_BACKGROUND_LAYERS];
+    char           preview_foreground_paths[MAX_BACKGROUND_LAYERS][64];
     Texture2D     *preview_fog[MAX_FOG_TEXTURES];
     char           preview_fog_paths[MAX_FOG_TEXTURES][64];
 

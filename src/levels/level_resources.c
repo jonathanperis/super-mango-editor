@@ -29,12 +29,12 @@
 #include "../effects/water.h"
 
 /*
- * The most cache entries one game can hold: every background and fog layer,
- * a different tile image on every platform, a floor tileset, the default and
- * the level's water strip, the player sheet, the HUD coin icon, the music
- * and the font. The cache must have room for all of them at once.
+ * The most cache entries one game can hold: every background, foreground and
+ * fog layer, a different tile image on every platform, a floor tileset, the
+ * default water strip, the player sheet, the HUD coin icon, the music and
+ * the font. The cache must have room for all of them at once.
  */
-_Static_assert(ASSET_CACHE_MAX >= MAX_BACKGROUND_LAYERS + MAX_FOG_TEXTURES + MAX_PLATFORMS + 7,
+_Static_assert(ASSET_CACHE_MAX >= MAX_BACKGROUND_LAYERS * 2 + MAX_FOG_TEXTURES + MAX_PLATFORMS + 6,
                "the asset cache must hold everything one game can acquire");
 
 void level_resources_apply(GameState *gs, const LevelDef *def)
@@ -75,28 +75,35 @@ void level_resources_apply(GameState *gs, const LevelDef *def)
             fprintf(stderr, "Warning: failed to load floor tile %s\n", def->floor_tile_path);
     }
 
-    {
-        const char *strip = "assets/sprites/foregrounds/water.png";
-        int n = def->foreground_layer_count;
+    if (def->foreground_layer_count > 0) {
+        char  fg_paths[MAX_BACKGROUND_LAYERS][64] = {{0}};
+        float fg_speeds[MAX_BACKGROUND_LAYERS] = {0.0f};
+        int   n = def->foreground_layer_count;
+
         if (n > MAX_BACKGROUND_LAYERS) n = MAX_BACKGROUND_LAYERS;
-        if (n > 0) {
-            const char *level_strip =
-                def->foreground_layers[n - 1].path;
-            if (level_strip[0] != '\0') strip = level_strip;
+        for (int i = 0; i < n; i++) {
+            str_copy(fg_paths[i], def->foreground_layers[i].path, 64);
+            fg_speeds[i] = def->foreground_layers[i].speed;
         }
-        water_reload_texture(&gs->world.water, cache, strip);
+        water_apply_layers(&gs->world.water, cache,
+                           (const char (*)[64])fg_paths, fg_speeds, n);
+    } else {
+        water_apply_layers(&gs->world.water, cache, NULL, NULL, 0);
     }
 
     fog_cleanup(&gs->world.fog, cache);
     if (def->fog_layer_count > 0) {
-        char fog_paths[MAX_FOG_TEXTURES][64] = {{0}};
-        int  n = def->fog_layer_count;
+        char  fog_paths[MAX_FOG_TEXTURES][64] = {{0}};
+        float fog_speeds[MAX_FOG_TEXTURES] = {0.0f};
+        int   n = def->fog_layer_count;
 
         if (n > MAX_FOG_TEXTURES) n = MAX_FOG_TEXTURES;
         for (int i = 0; i < n; i++) {
             str_copy(fog_paths[i], def->fog_layers[i].path, 64);
+            fog_speeds[i] = def->fog_layers[i].speed;
         }
-        fog_init(&gs->world.fog, cache, (const char (*)[64])fog_paths, n);
+        fog_init(&gs->world.fog, cache,
+                 (const char (*)[64])fog_paths, fog_speeds, n);
     }
 
     /*
