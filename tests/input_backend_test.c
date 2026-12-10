@@ -254,8 +254,47 @@ int input_queue_capacity_test(void)
     }
     InputEvent empty = {0};
     if (input_poll(&empty)) failed = 1;
+
+    /* Motion-stall release preservation: 1000 pointer moves must coalesce at
+     * INPUT_NOISE_LIMIT, leaving headroom so INPUT_MOUSE_UP and INPUT_KEY_UP are
+     * never dropped. */
+    if (input_push(&(InputEvent){.type = INPUT_KEY_DOWN, .key = KEY_SPACE}) != 1) failed = 1;
+    if (input_push(&(InputEvent){.type = INPUT_MOUSE_DOWN, .button = MOUSE_BUTTON_LEFT}) != 1) failed = 1;
+    for (int i = 0; i < 1000; i++) {
+        (void)input_push(&(InputEvent){.type = INPUT_MOUSE_MOVE, .x = i, .y = 100});
+    }
+    if (input_push(&(InputEvent){.type = INPUT_MOUSE_UP, .button = MOUSE_BUTTON_LEFT}) != 1) failed = 1;
+    if (input_push(&(InputEvent){.type = INPUT_KEY_UP, .key = KEY_SPACE}) != 1) failed = 1;
+
+    InputEvent first = {0}, second = {0}, next = {0}, last_move = {0}, final_key = {0};
+    int move_count = 0;
+    if (!input_poll(&first) || first.type != INPUT_KEY_DOWN || first.key != KEY_SPACE) failed = 1;
+    if (!input_poll(&second) || second.type != INPUT_MOUSE_DOWN || second.button != MOUSE_BUTTON_LEFT) failed = 1;
+    while (input_poll(&next) && next.type == INPUT_MOUSE_MOVE) {
+        last_move = next;
+        move_count++;
+    }
+    if (move_count == 0 || last_move.x != 999 || last_move.y != 100) failed = 1;
+    if (next.type != INPUT_MOUSE_UP || next.button != MOUSE_BUTTON_LEFT) failed = 1;
+    if (!input_poll(&final_key) || final_key.type != INPUT_KEY_UP || final_key.key != KEY_SPACE) failed = 1;
+    if (input_poll(&empty)) failed = 1;
+
+    /* Key-repeat release preservation: repeated key-downs stop at
+     * INPUT_NOISE_LIMIT so INPUT_KEY_UP is accepted and delivered last. */
+    for (int i = 0; i < 300; i++) {
+        (void)input_push(&(InputEvent){.type = INPUT_KEY_DOWN, .key = KEY_SPACE, .repeat = 1});
+    }
+    if (input_push(&(InputEvent){.type = INPUT_KEY_UP, .key = KEY_SPACE}) != 1) failed = 1;
+    InputEvent last_ev = {0}, cur = {0};
+    int drained = 0;
+    while (input_poll(&cur)) {
+        last_ev = cur;
+        drained++;
+    }
+    if (drained <= 1 || drained > 256 || last_ev.type != INPUT_KEY_UP || last_ev.key != KEY_SPACE) failed = 1;
+
     input_close();
     window_ready = 0;
-    if (failed) fprintf(stderr, "input backend: 256-event capacity/FIFO overflow check failed\n");
+    if (failed) fprintf(stderr, "input backend: 256-event capacity/FIFO/headroom check failed\n");
     return failed;
 }
