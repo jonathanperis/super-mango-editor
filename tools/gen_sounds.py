@@ -18,8 +18,8 @@ qoa_matches).
 It is also a small lesson in sound synthesis. Read it top to bottom:
 
     1. A digital sound is a list of numbers ("samples") between -1.0 and +1.0
-       played back at a fixed rate. SAMPLE_RATE = 22050 samples per second is
-       plenty for retro effects and halves file size versus CD quality (44100).
+       played back at a fixed rate. SAMPLE_RATE = 16000 samples per second is
+       plenty for retro effects and fits a level's SFX + loop in 64 KiB BRR.
     2. Oscillators make periodic waves (sine, square, triangle, saw). A *phase
        accumulator* lets pitch change smoothly while the wave plays (sweeps).
     3. Noise is a random value per sample: the raw material of hiss, wind,
@@ -44,7 +44,7 @@ Usage:
     python3 tools/gen_sounds.py --check   # exit 1 if committed files drift
     make sounds                           # same as the first form
 
-Output (12 mono QOA files, 22050 Hz, decoding to 16-bit samples):
+Output (12 mono QOA files, 16000 Hz, decoding to 16-bit samples):
     player/       player_jump, player_hit
     collectibles/ coin
     entities/     bird (wing flap), spider (leap), fish (splash)
@@ -66,7 +66,7 @@ import qoa
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SOUND_DIR = REPO_ROOT / "assets" / "sounds"
 
-SAMPLE_RATE = 22050   # samples per second (Hz)
+SAMPLE_RATE = 16000   # samples per second (Hz)
 TWO_PI = 2.0 * math.pi
 
 
@@ -437,15 +437,15 @@ LOOP_FADE = 0.5   # seconds of tail crossfaded into the head of each loop
 def water_loop(rng):
     """water: lapping water — a low "wash" and a soft surf hiss, both
     filtered noise, swelling with two slow LFOs, plus occasional bubbles."""
-    loop_n, fade_n = samples(6.0), samples(LOOP_FADE)
+    loop_n, fade_n = samples(3.0), samples(LOOP_FADE)
     raw = white_noise(loop_n + fade_n, rng)
     wash = lowpass(raw, 250.0)
     surf = bandpass(raw, 300.0, 1400.0)
     bed = loop_crossfade([2.5 * w + 0.6 * s for w, s in zip(wash, surf)],
                          loop_n, fade_n)
-    slow, faster = lfo(loop_n, 2), lfo(loop_n, 5, phase=0.3)
+    slow, faster = lfo(loop_n, 1), lfo(loop_n, 3, phase=0.3)
     out = [v * (0.6 + 0.25 * a + 0.15 * b) for v, a, b in zip(bed, slow, faster)]
-    for _ in range(6):
+    for _ in range(3):
         bubble_sound = bubble(250.0 + rng.random() * 350.0, 0.05 + rng.random() * 0.05)
         mix_into(out, bubble_sound, int(rng.random() * loop_n), 0.12, wrap=True)
     return out
@@ -454,19 +454,19 @@ def water_loop(rng):
 def lava_loop(rng):
     """lava: a deep rumble (low-passed brown noise) with a faint sizzle on
     top, slow "blorp" bubbles and a few crackling pops."""
-    loop_n, fade_n = samples(6.0), samples(LOOP_FADE)
+    loop_n, fade_n = samples(3.0), samples(LOOP_FADE)
     rumble = highpass(lowpass(brown_noise(loop_n + fade_n, rng), 120.0), 25.0)
     sizzle = bandpass(white_noise(loop_n + fade_n, rng), 1500.0, 4000.0)
     bed = loop_crossfade([4.0 * r + 0.08 * s for r, s in zip(rumble, sizzle)],
                          loop_n, fade_n)
     swell = lfo(loop_n, 1)
     out = [v * (0.75 + 0.25 * s) for v, s in zip(bed, swell)]
-    for _ in range(7):                       # big, slow lava bubbles
+    for _ in range(4):                       # big, slow lava bubbles
         length = samples(0.12 + rng.random() * 0.13)
         blorp = oscillator("sine", sweep(70.0, 180.0 + rng.random() * 60.0, length), length)
         blorp = multiply(blorp, adsr(length, 0.02, 0.04, 0.6, 0.06))
         mix_into(out, blorp, int(rng.random() * loop_n), 0.35, wrap=True)
-    for _ in range(12):                      # tiny crackles
+    for _ in range(6):                       # tiny crackles
         pop_n = samples(0.003)
         pop = multiply(highpass(white_noise(pop_n, rng), 2000.0),
                        exp_decay(pop_n, 0.0008, attack=0.0003))
@@ -478,13 +478,13 @@ def winds_loop(rng):
     """winds: band-limited noise whose band drifts up and down while its
     volume swells in slow gusts. The filter LFO has a whole number of cycles
     per loop, so the tail and head are filtered alike before the crossfade."""
-    loop_n, fade_n = samples(8.0), samples(LOOP_FADE)
+    loop_n, fade_n = samples(3.0), samples(LOOP_FADE)
     total = loop_n + fade_n
-    drift = [math.sin(TWO_PI * 2.0 * i / loop_n) for i in range(total)]
+    drift = [math.sin(TWO_PI * 1.0 * i / loop_n) for i in range(total)]
     noise = highpass(white_noise(total, rng), lambda i: 350.0 + 150.0 * drift[i])
     noise = lowpass(noise, lambda i: 1100.0 + 600.0 * drift[i])
     bed = loop_crossfade(noise, loop_n, fade_n)
-    gusts, flutter = lfo(loop_n, 2, phase=0.75), lfo(loop_n, 7)
+    gusts, flutter = lfo(loop_n, 1, phase=0.75), lfo(loop_n, 3)
     return [v * (0.55 + 0.35 * g + 0.1 * f) for v, g, f in zip(bed, gusts, flutter)]
 
 
@@ -504,8 +504,8 @@ SOUNDS = [
     ("hazards/axe_trap.qoa",       axe_sound,       107, -3.0),
     ("surfaces/bouncepad.qoa",     bouncepad_sound, 108, -5.0),
     ("screens/confirm_ui.qoa",     confirm_sound,   109, -11.0),
-    ("levels/water.qoa",           water_loop,      201, -9.0),
-    ("levels/lava.qoa",            lava_loop,       202, -9.0),
+    ("levels/water.qoa",           water_loop,      218, -9.0),
+    ("levels/lava.qoa",            lava_loop,       213, -9.0),
     ("levels/winds.qoa",           winds_loop,      203, -9.0),
 ]
 

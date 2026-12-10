@@ -227,3 +227,35 @@ int input_gamepad_mapping_test(void)
     if (failed) fprintf(stderr, "input backend: unmapped joystick chosen, or controller misnamed\n");
     return failed;
 }
+
+/* The event ring holds INPUT_CAPACITY (256) events before dropping new input,
+ * keeping static .bss within the SNES-scale WRAM budget. */
+int input_queue_capacity_test(void)
+{
+    int failed = 0;
+    window_ready = 1;
+    input_open(400, 300);
+    for (int i = 0; i < 256; i++) {
+        InputEvent ev = {.type = INPUT_KEY_DOWN, .key = i + 1};
+        if (input_push(&ev) != 1) {
+            failed = 1;
+            break;
+        }
+    }
+    InputEvent overflow = {.type = INPUT_KEY_DOWN, .key = 999};
+    if (input_push(&overflow) != 0) failed = 1;
+
+    for (int i = 0; i < 256; i++) {
+        InputEvent actual = {0};
+        if (!input_poll(&actual) || actual.type != INPUT_KEY_DOWN || actual.key != i + 1) {
+            failed = 1;
+            break;
+        }
+    }
+    InputEvent empty = {0};
+    if (input_poll(&empty)) failed = 1;
+    input_close();
+    window_ready = 0;
+    if (failed) fprintf(stderr, "input backend: 256-event capacity/FIFO overflow check failed\n");
+    return failed;
+}

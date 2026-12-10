@@ -12,6 +12,7 @@
 static int restart_calls;
 static int load_next_phase_calls;
 int input_backend_contract_test(void);
+int input_queue_capacity_test(void);
 int display_viewport_test(void);
 int display_window_fit_test(void);
 int input_gamepad_mapping_test(void);
@@ -344,6 +345,7 @@ static int confirm_and_controller_helpers(void)
 int main(void)
 {
     if (input_backend_contract_test()) return 1;
+    if (input_queue_capacity_test()) return 1;
     if (display_viewport_test()) return 1;
     if (display_window_fit_test()) return 1;
     if (input_gamepad_mapping_test()) return 1;

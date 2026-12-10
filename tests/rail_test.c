@@ -129,6 +129,25 @@ static int handles_invalid_geometry_and_offsets(void)
     return expect_float("open end exact", x, 156.0f);
 }
 
+static int supports_high_screen_coordinates_and_rejects_uint16_overflow(void)
+{
+    Rail rail;
+    /* 99-screen levels place rails past INT16_MAX (32,767), which requires
+     * unsigned 16-bit coordinates while keeping RailTile compact. */
+    RailPlacement high = {RAIL_LAYOUT_HORIZ, 39000, 120, 4, 0, 1};
+    if (rail_build(&rail, &high) != 0) return 1;
+    if (expect_int("high-screen tile[0].x", rail.tiles[0].x, 39000) != 0) return 1;
+    if (expect_int("high-screen tile[3].x", rail.tiles[3].x, 39048) != 0) return 1;
+
+    RailPlacement overflow_x = {RAIL_LAYOUT_HORIZ, 65000, 120, 4, 0, 1};
+    if (rail_build(&rail, &overflow_x) == 0 || rail.count != 0) return 1;
+
+    RailPlacement overflow_y = {RAIL_LAYOUT_RECT, 100, 65000, 4, 3, 1};
+    if (rail_build(&rail, &overflow_y) == 0 || rail.count != 0) return 1;
+
+    return 0;
+}
+
 int main(void)
 {
     if (handles_invalid_geometry_and_offsets() != 0) return 1;
@@ -137,6 +156,7 @@ int main(void)
     if (interpolates_world_position() != 0) return 1;
     if (advances_closed_rail_with_wrap() != 0) return 1;
     if (advances_open_rail_without_wrap() != 0) return 1;
+    if (supports_high_screen_coordinates_and_rejects_uint16_overflow() != 0) return 1;
 
     puts("rail_test: ok");
     return 0;

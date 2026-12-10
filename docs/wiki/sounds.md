@@ -5,7 +5,7 @@
 ---
 
 All audio files live in `assets/sounds/`, organized into categorized subdirectories.
-They are mono 22050 Hz `.qoa` files synthesized by `tools/gen_sounds.py`
+They are mono 16000 Hz `.qoa` files synthesized by `tools/gen_sounds.py`
 (see [Generated Sounds](../assets/#generated-sounds)); run `make sounds` to
 regenerate them. QOA ("Quite OK Audio") is a lossy format raylib reads natively:
 it stores 16-bit samples in 3.2 bits each, a fifth of a WAV's size, and decodes
@@ -67,9 +67,9 @@ be available for level authors without being selected by a current campaign or l
 
 | File | Type | GameState Field | Description |
 |------|------|-----------------|-------------|
-| `water.qoa` | `MusicTrack` | `gs->world.music` | 6 s seamless loop: filtered-noise wash and surf with slow swells and bubbles; water-themed levels |
-| `lava.qoa` | `MusicTrack` | `gs->world.music` | 6 s seamless loop: low brown-noise rumble, sizzle, slow bubbles and crackles; lava-themed levels |
-| `winds.qoa` | `MusicTrack` | `gs->world.music` | 8 s seamless loop: band-limited noise with drifting band and gusts; available, no current level selects it |
+| `water.qoa` | `MusicTrack` | `gs->world.music` | 3 s seamless loop: filtered-noise wash and surf with slow swells and bubbles; water-themed levels |
+| `lava.qoa` | `MusicTrack` | `gs->world.music` | 3 s seamless loop: low brown-noise rumble, sizzle, slow bubbles and crackles; lava-themed levels |
+| `winds.qoa` | `MusicTrack` | `gs->world.music` | 3 s seamless loop: band-limited noise with drifting band and gusts; available, no current level selects it |
 
 ---
 
@@ -153,8 +153,8 @@ sound_play(gs->assets.audio.<name>, 128);
 `sound_play` accepts an empty optional slot. Volume remains in the existing
 0–128 authored units and is normalized at the raylib boundary. Voices have
 independent playback/volume; aliases are stopped and unloaded before their sample.
-If all eight voices are busy, a new effect is dropped rather than interrupting
-one already playing. `sound_set_volume` updates a sample's multiplier and its
+If all seven effect voices are busy, a new effect is dropped rather than interrupting
+one already playing (leaving the eighth voice for streamed music, matching the SNES S-DSP 8-voice limit). `sound_set_volume` updates a sample's multiplier and its
 live aliases; the per-play multiplier remains independent.
 
 A sound with a source somewhere in the level plays with `sound_play_at(sound,

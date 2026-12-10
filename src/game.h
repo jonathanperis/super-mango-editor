@@ -466,6 +466,10 @@ typedef struct GameState {
     AssetCache *cache;       /* borrowed from AppSession; NULL = load directly */
 } GameState;
 
+#define GAME_STATE_SIZE_BUDGET (44 * 1024)
+_Static_assert(sizeof(GameState) <= GAME_STATE_SIZE_BUDGET,
+               "GameState outgrew its size budget; keep live world state compact");
+
 /* ------------------------------------------------------------------ */
 /* Function declarations                                               */
 /* These tell the compiler "these functions exist". Any file that       */
