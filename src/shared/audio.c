@@ -8,9 +8,10 @@
 #include "audio.h"
 #include <stdlib.h>
 
-/* The original mixer used its default eight effect channels. Each alias owns
- * independent playback state while sharing its owner's decoded sample. */
-#define EFFECT_VOICES 8
+/* Seven effect aliases plus one streamed music track equals eight total voices,
+ * matching the SNES S-DSP voice limit. Each alias owns independent playback
+ * state while sharing its owner's decoded sample. */
+#define EFFECT_VOICES 7
 typedef struct {
     Sound alias;
     SoundEffect *owner;

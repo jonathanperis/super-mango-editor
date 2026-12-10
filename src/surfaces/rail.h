@@ -13,6 +13,7 @@
  */
 #pragma once
 
+#include <stdint.h>
 #include "../shared/graphics.h"
 #include "surface_defs.h"  /* RAIL_TILE_W/H, MAX_RAIL_TILES, MAX_RAILS, MAX_RAIL_SPEED */
 #include "../levels/level.h" /* RailPlacement, the input of the rail builders */
@@ -39,10 +40,11 @@
  *              connects to its neighbours.  Used to pick the correct sprite.
  */
 typedef struct {
-    int x;
-    int y;
-    int connections;
+    uint16_t x;
+    uint16_t y;
+    uint8_t  connections;
 } RailTile;
+_Static_assert(sizeof(RailTile) <= 6, "RailTile outgrew compact 6-byte layout");
 
 /*
  * Rail — a closed (or open) sequence of RailTile entries that form a track.

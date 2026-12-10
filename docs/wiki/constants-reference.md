@@ -224,7 +224,7 @@ static const int ANIM_FIRST_FRAME[5] = { 0,   4,   8,   12,  16  };
 
 | Value | Location | Description |
 |-------|----------|-------------|
-| `EFFECT_VOICES = 8` | `src/shared/audio.c` | Global pool of simultaneous effect aliases; a new play is dropped when all are busy |
+| `EFFECT_VOICES = 7` | `src/shared/audio.c` | Global pool of simultaneous effect aliases (7 SFX + 1 music stream = 8 total); a new play is dropped when all are busy |
 | `0..128` | level/profile audio settings | Authored/saved volume units; normalized to raylib's `0..1` at the audio boundary |
 
 raylib/miniaudio negotiates the device's format, channels and sample rate;

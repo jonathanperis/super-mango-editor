@@ -186,8 +186,10 @@ and forth recompiles each time, so give long-lived flag combinations their own
 `OUTDIR`.
 
 `make content-inventory` regenerates public counts and the raw asset inventory;
-`make asset-budget` checks freshness and the 320 KiB raw playable-asset budget
-(240 KiB of it for generated sounds). `make sounds` regenerates the QOA files
+`make asset-budget` checks freshness and the 220 KiB raw playable-asset budget
+(120 KiB of it for generated sounds). `make snes-budget` audits every level,
+tile/palette asset, WRAM ceiling, and BRR audio footprint against 1990 SNES
+hardware limits (`SNES_CHECK=1` enforces those limits). `make sounds` regenerates the QOA files
 from `tools/gen_sounds.py`; `make docs-drift` runs its `--check` mode.
 `make timing-lab` prints a small integration experiment for 30/60/144 Hz that
 shows why the game simulates fixed 1/60 s steps instead of a variable frame dt.
@@ -391,7 +393,7 @@ Current test binaries (18):
 - `out/gameplay-mechanics-test`
 - `out/editor-ui-test`
 
-`make test` also runs the Python tests in the Makefile's `PYTHON_TESTS` list: `tests/validate_levels_test.py`, `tests/gen_sounds_test.py`, `tests/fuzz_dict_test.py`, `tests/coverage_baseline_test.py`, `tests/clang_tidy_report_test.py`, `tests/doctor_test.py`, `tests/build_raylib_test.py`, `tests/gen_compile_commands_test.py`, `tests/roadmap_quality_test.py`, `tests/import_raygui_icons_test.py` and `tests/bench_test.py`.
+`make test` also runs the Python tests in the Makefile's `PYTHON_TESTS` list: `tests/validate_levels_test.py`, `tests/gen_sounds_test.py`, `tests/fuzz_dict_test.py`, `tests/coverage_baseline_test.py`, `tests/clang_tidy_report_test.py`, `tests/doctor_test.py`, `tests/build_raylib_test.py`, `tests/gen_compile_commands_test.py`, `tests/roadmap_quality_test.py`, `tests/import_raygui_icons_test.py`, `tests/bench_test.py` and `tests/snes_budget_test.py`.
 Its `web-host-contract` prerequisite runs `tools/check_web_boot_contract.py`, the
 six Node tests in `NODE_TESTS` (`tests/boot_test.cjs`, `tests/web_host_test.cjs`,
 `tests/profile_storage_test.cjs`, `tests/touch_controls_test.cjs`,

@@ -7,7 +7,7 @@
 #include "../shared/raymath_inline.h" /* Clamp */
 #include <stdio.h>
 #include <math.h>
-#include <limits.h>
+#include <stdint.h>
 
 #include "rail.h"
 #include "../levels/level.h"  /* RailPlacement — for rail_init_from_placements */
@@ -88,17 +88,17 @@ static void build_rect_rail(Rail *r, int x0, int y0, int w_tiles, int h_tiles)
         if      (i == 0)           conn = RAIL_E | RAIL_S;  /* top-left corner  */
         else if (i == w_tiles - 1) conn = RAIL_W | RAIL_S;  /* top-right corner */
         else                       conn = RAIL_E | RAIL_W;  /* H-straight       */
-        r->tiles[idx].x           = x0 + i * S;
-        r->tiles[idx].y           = y0;
-        r->tiles[idx].connections = conn;
+        r->tiles[idx].x           = (uint16_t)(x0 + i * S);
+        r->tiles[idx].y           = (uint16_t)y0;
+        r->tiles[idx].connections = (uint8_t)conn;
         idx++;
     }
 
     /* ── Right edge: top → bottom (inner tiles only) ─────────────── */
     for (int j = 1; j < h_tiles - 1; j++) {
-        r->tiles[idx].x           = x0 + (w_tiles - 1) * S;
-        r->tiles[idx].y           = y0 + j * S;
-        r->tiles[idx].connections = RAIL_N | RAIL_S;
+        r->tiles[idx].x           = (uint16_t)(x0 + (w_tiles - 1) * S);
+        r->tiles[idx].y           = (uint16_t)(y0 + j * S);
+        r->tiles[idx].connections = (uint8_t)(RAIL_N | RAIL_S);
         idx++;
     }
 
@@ -108,17 +108,17 @@ static void build_rect_rail(Rail *r, int x0, int y0, int w_tiles, int h_tiles)
         if      (i == w_tiles - 1) conn = RAIL_W | RAIL_N;  /* bot-right corner */
         else if (i == 0)           conn = RAIL_E | RAIL_N;  /* bot-left corner  */
         else                       conn = RAIL_E | RAIL_W;  /* H-straight       */
-        r->tiles[idx].x           = x0 + i * S;
-        r->tiles[idx].y           = y0 + (h_tiles - 1) * S;
-        r->tiles[idx].connections = conn;
+        r->tiles[idx].x           = (uint16_t)(x0 + i * S);
+        r->tiles[idx].y           = (uint16_t)(y0 + (h_tiles - 1) * S);
+        r->tiles[idx].connections = (uint8_t)conn;
         idx++;
     }
 
     /* ── Left edge: bottom → top (inner tiles only) ──────────────── */
     for (int j = h_tiles - 2; j >= 1; j--) {
-        r->tiles[idx].x           = x0;
-        r->tiles[idx].y           = y0 + j * S;
-        r->tiles[idx].connections = RAIL_N | RAIL_S;
+        r->tiles[idx].x           = (uint16_t)x0;
+        r->tiles[idx].y           = (uint16_t)(y0 + j * S);
+        r->tiles[idx].connections = (uint8_t)(RAIL_N | RAIL_S);
         idx++;
     }
 
@@ -149,15 +149,15 @@ static void build_rect_rail(Rail *r, int x0, int y0, int w_tiles, int h_tiles)
 static void build_horiz_rail(Rail *r, int x0, int y0, int w_tiles, int end_cap)
 {
     /* First tile: left end-cap, opens rightward only */
-    r->tiles[0].x           = x0;
-    r->tiles[0].y           = y0;
-    r->tiles[0].connections = RAIL_E;
+    r->tiles[0].x           = (uint16_t)x0;
+    r->tiles[0].y           = (uint16_t)y0;
+    r->tiles[0].connections = (uint8_t)RAIL_E;
 
     /* Middle tiles: horizontal straight, opens both ways */
     for (int i = 1; i < w_tiles - 1; i++) {
-        r->tiles[i].x           = x0 + i * RAIL_TILE_W;
-        r->tiles[i].y           = y0;
-        r->tiles[i].connections = RAIL_E | RAIL_W;
+        r->tiles[i].x           = (uint16_t)(x0 + i * RAIL_TILE_W);
+        r->tiles[i].y           = (uint16_t)y0;
+        r->tiles[i].connections = (uint8_t)(RAIL_E | RAIL_W);
     }
 
     /*
@@ -166,9 +166,9 @@ static void build_horiz_rail(Rail *r, int x0, int y0, int w_tiles, int end_cap)
      * and falls off the far end of the track).
      */
     int last = w_tiles - 1;
-    r->tiles[last].x           = x0 + last * RAIL_TILE_W;
-    r->tiles[last].y           = y0;
-    r->tiles[last].connections = end_cap ? RAIL_W : (RAIL_E | RAIL_W);
+    r->tiles[last].x           = (uint16_t)(x0 + last * RAIL_TILE_W);
+    r->tiles[last].y           = (uint16_t)y0;
+    r->tiles[last].connections = (uint8_t)(end_cap ? RAIL_W : (RAIL_E | RAIL_W));
 
     r->count   = w_tiles;
     r->closed  = 0;
@@ -201,8 +201,8 @@ int rail_build(Rail *rail, const RailPlacement *p)
 {
     *rail = (Rail){0};
     if (!p || p->w < 2 || p->w > MAX_RAIL_TILES ||
-        p->x < 0 || p->x > INT_MAX - MAX_RAIL_TILES * RAIL_TILE_W ||
-        p->y < 0 || p->y > INT_MAX - MAX_RAIL_TILES * RAIL_TILE_H)
+        p->x < 0 || p->x > UINT16_MAX - MAX_RAIL_TILES * RAIL_TILE_W ||
+        p->y < 0 || p->y > UINT16_MAX - MAX_RAIL_TILES * RAIL_TILE_H)
         return -1;
     if (p->layout == RAIL_LAYOUT_RECT) {
         if (p->h < 2 || p->h > MAX_RAIL_TILES ||
@@ -238,7 +238,7 @@ void rails_render(const Rail *rails, int count,
              * Subtract cam_x so the rail scrolls with the camera.
              * Tile positions are already in logical pixels; no scaling needed.
              */
-            IntRect dst = { t->x - cam_x, t->y, RAIL_TILE_W, RAIL_TILE_H };
+            IntRect dst = { (int)t->x - cam_x, (int)t->y, RAIL_TILE_W, RAIL_TILE_H };
             if (!on_screen_x(dst.x, dst.w)) continue;
 
             /*

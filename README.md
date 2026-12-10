@@ -40,7 +40,10 @@ A side-scrolling platformer with multi-screen TOML worlds, enemies, hazards,
 climbable surfaces and authored checkpoints; menus and settings that work with
 a keyboard, a gamepad or touch; a debug inspector that freezes, steps and
 replays the simulation; and a standalone level editor that saves the same
-files the game loads. The [manual's overview](https://jonathanperis.dev/super-mango-editor/docs/)
+files the game loads. Runtime state, audio voices/loops, and tile/palette
+assets are also budgeted against 1990 SNES hardware ceilings (`make snes-budget`;
+see [Optimization Lessons](https://jonathanperis.dev/super-mango-editor/docs/optimization-lessons/#snes-hardware-budgets)).
+The [manual's overview](https://jonathanperis.dev/super-mango-editor/docs/)
 has the full feature list, and each feature has its own page there.
 
 ## Getting Started
@@ -93,6 +96,7 @@ make run-level-debug LEVEL=levels/labs/01_collision.toml  # a lab, with the insp
 make debug                            # -g -O0 game and editor in out/debug/ for lldb/gdb
 make test                             # 18 native regression tests (binaries) plus Python/JavaScript host checks
 make sanitize                         # the tests again under AddressSanitizer/UBSan
+make snes-budget SNES_CHECK=1         # audit WRAM, VRAM, CGRAM, OAM, ROM and BRR audio against SNES ceilings
 make docs-drift                       # check the manual against the code
 make help                             # list every target with a one-line description
 ```

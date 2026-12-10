@@ -3,15 +3,15 @@
 #include <stdlib.h>
 
 static int observing, alias_count, alias_frees, bad_order;
-static Sound aliases[2];
-static float volumes[2];
-static float pans[2] = {99.0f, 99.0f};
-static float pitches[2] = {99.0f, 99.0f};
+static Sound aliases[8];
+static float volumes[8];
+static float pans[8] = {99.0f, 99.0f};
+static float pitches[8] = {99.0f, 99.0f};
 
 Sound test_LoadSoundAlias(Sound source)
 {
     Sound alias = LoadSoundAlias(source);
-    if (observing && alias_count < 2) aliases[alias_count++] = alias;
+    if (observing && alias_count < 8) aliases[alias_count++] = alias;
     return alias;
 }
 
@@ -50,18 +50,25 @@ void test_UnloadSound(Sound sound)
     UnloadSound(sound);
 }
 
+static SoundEffect *make_silent_effect(void)
+{
+    Wave wave = {.frameCount=48000*5,.sampleRate=48000,.sampleSize=32,.channels=1};
+    wave.data = calloc(wave.frameCount, sizeof(float));
+    SoundEffect *effect = calloc(1, sizeof(*effect));
+    if (!wave.data || !effect) { free(wave.data); free(effect); return NULL; }
+    effect->sample = LoadSoundFromWave(wave);
+    effect->volume = 1;
+    UnloadWave(wave);
+    if (!IsSoundValid(effect->sample)) { free(effect); return NULL; }
+    return effect;
+}
+
 int audio_contract_test(void)
 {
     /* A long silent sample keeps the overlap check independent of scheduling,
      * speakers and real content. Calls still go through raylib/miniaudio. */
-    Wave wave = {.frameCount=48000*5,.sampleRate=48000,.sampleSize=32,.channels=1};
-    wave.data = calloc(wave.frameCount, sizeof(float));
-    SoundEffect *effect = calloc(1, sizeof(*effect));
-    if (!wave.data || !effect) { free(wave.data); free(effect); return 1; }
-    effect->sample = LoadSoundFromWave(wave);
-    effect->volume = 1;
-    UnloadWave(wave);
-    if (!IsSoundValid(effect->sample)) { free(effect); return 1; }
+    SoundEffect *effect = make_silent_effect();
+    if (!effect) return 1;
     observing = 1;
     alias_count = alias_frees = bad_order = 0;
     sound_set_volume(effect, 64);
@@ -82,8 +89,21 @@ int audio_contract_test(void)
     }
     sound_unload(effect);
     failed |= alias_frees != 2 || bad_order;
+
+    /* EFFECT_VOICES = 7 (leaving the 8th S-DSP channel for streamed music):
+     * seven concurrent plays succeed and an 8th drops without stealing. */
+    SoundEffect *cap = make_silent_effect();
+    if (!cap) { observing = 0; return 1; }
+    alias_count = alias_frees = bad_order = 0;
+    for (int i = 0; i < 8; i++) sound_play(cap, 128);
+    failed |= alias_count != 7;
+    for (int i = 0; i < 7; i++) {
+        if (!IsSoundPlaying(aliases[i])) failed = 1;
+    }
+    sound_unload(cap);
+    failed |= alias_frees != 7 || bad_order;
     observing = 0;
-    if (failed) fprintf(stderr, "audio: overlap, per-voice volume, pan, pitch or sample ownership failed\n");
+    if (failed) fprintf(stderr, "audio: overlap, voice limit, pan, pitch or sample ownership failed\n");
     return failed;
 }
 

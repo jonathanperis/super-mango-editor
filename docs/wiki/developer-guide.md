@@ -190,7 +190,7 @@ one-way surfaces and the sprite's inset foot position in `player_surfaces.c`.
 
 ## Adding a New Sound Effect
 
-All sound files are `.qoa` format, named with the convention `component_descriptor.qoa`. They are synthesized by `tools/gen_sounds.py` (12 mono 22050 Hz files that raylib decodes to 16-bit samples); `make docs-drift` runs `gen_sounds.py --check` to catch committed files that drift from the generator. [Sounds](../sounds/) lists every file and where the game plays it.
+All sound files are `.qoa` format, named with the convention `component_descriptor.qoa`. They are synthesized by `tools/gen_sounds.py` (12 mono 16000 Hz files that raylib decodes to 16-bit samples); `make docs-drift` runs `gen_sounds.py --check` to catch committed files that drift from the generator. [Sounds](../sounds/) lists every file and where the game plays it.
 
 Steps to add a new sound:
 

@@ -38,6 +38,7 @@ On this page:
 - [Precompute once: the floor and the HUD](#precompute-once-the-floor-and-the-hud)
 - [Draw calls and a texture atlas](#draw-calls-and-a-texture-atlas)
 - [The web download](#the-web-download)
+- [SNES hardware budgets](#snes-hardware-budgets)
 - [Why there is no link-time optimization](#why-there-is-no-link-time-optimization)
 - [Proving the picture did not change](#proving-the-picture-did-not-change)
 
@@ -348,6 +349,57 @@ The wasm grew by 2 KB: the CPU timing code and the opacity check above.
 `tools/check_wasm_artifacts.py` now also has a gzip budget for each of the
 three files (the size when it was set plus about 10%), and `make asset-budget`
 allows 320 KiB of raw assets instead of 4 MiB; the assets are 284 KiB.
+
+## SNES hardware budgets
+
+Because Super Mango uses crisp pixel art and fixed 60 Hz steps, I also measured
+and bounded what it asks of real 1990 SNES hardware (`make snes-budget`, backed
+by `tools/snes_budget.py`):
+
+| Subsystem | Before | After | SNES Ceiling |
+|---|---:|---:|---:|
+| `s_events` input queue (`INPUT_CAPACITY` in `src/input/input_backend.c`) | 229,376 B (`4096`) | 14,336 B (`256`) | — |
+| `GameState` (`src/game.h`) | 53,816 B | 41,528 B | — |
+| `RailTile` (`src/surfaces/rail.h`) | 12 B | 6 B (`uint16_t` coords) | — |
+| Combined WRAM ceilings (`GameState` + `LevelDef` + `s_events`) | ~296 KiB | 80.0 KiB (`44 + 20 + 16`) | 128 KiB |
+| Total game `.bss` across 107 `.o` files | 229.2 KiB | 19.1 KiB | — |
+| Mixer voices (`EFFECT_VOICES` in `src/shared/audio.c` + 1 music stream) | 8 + 1 (9) | 7 + 1 (8) | 8 S-DSP |
+| 12 generated QOA sounds (`tools/gen_sounds.py`) | 210,832 B (205.9 KiB) | 81,816 B (79.9 KiB) | — |
+| Active playable assets (`make asset-budget`) | 290,619 B (283.8 KiB) | 161,603 B (157.8 KiB) | 512 KiB ROM |
+| Worst-case level audio in SNES BRR (+ 6 KiB driver/echo) | >105 KiB | 62.1 KiB (35.7 KiB in labs) | 64 KiB ARAM |
+
+Three small C and synthesis changes brought memory and audio inside those limits
+with zero visual regression:
+
+- **Compact WRAM structs.** Lowering `INPUT_CAPACITY` from `4096` to `256` cut
+  `input_backend.o` `.bss` from `230,032 B` to `14,944 B` while still holding
+  ~250 ms of 1000 Hz mouse input. Changing `RailTile` in `src/surfaces/rail.h`
+  from three 32-bit `int`s to `uint16_t x, y` and `uint8_t connections` halved
+  `Rail` from `1,548 B` to `780 B` and dropped `GameState` by `12,288 B`
+  (`GAME_STATE_SIZE_BUDGET` in `src/game.h` pins it at `44 KiB`). Using
+  `uint16_t` instead of `int16_t` keeps 99-screen worlds (`39,600 px > 32,767`)
+  valid.
+- **S-DSP voice count (`7 + 1 = 8`).** Setting `EFFECT_VOICES` to `7` in
+  `src/shared/audio.c` leaves the eighth voice for the streamed level loop.
+- **16 kHz / 3 s ambient loops.** Moving `tools/gen_sounds.py` from `22050 Hz`
+  (with 6 s / 8 s loops) to `16000 Hz` (still above the highest 7,000 Hz filter
+  cutoff) and 3.0 s seamless loops fits 8 gameplay SFX (`29.7 KiB` BRR) plus one
+  level loop (`26.4 KiB` BRR) and a `6 KiB` driver/echo reserve inside `64 KiB`
+  SPC700 ARAM. `make asset-budget` was tightened accordingly from `320 KiB`
+  (`240 KiB` sounds) to `220 KiB` (`120 KiB` sounds).
+
+On the PPU side, `make snes-budget SNES_CHECK=1` verifies every campaign and lab
+level directly from the shipped PNGs and TOMLs: 0 semi-transparent pixels,
+`17–54 / 256` RGB555 colors packed into `1+1` to `3+4` subpalettes (`<= 8+8`),
+`14.0–42.9 / 64 KiB` 4bpp VRAM (including a `12 KiB` Mode 1 tilemap allowance
+and `1,597` deduplicated 4bpp ROM tiles = `49.9 KiB`), and `5–34 / 128` OAM
+sprites (`5–16 / 32` per scanline, `64–192 / 272` sprite pixels at 256 px width,
+treating static terrain and intact bridges as BG1 tiles). Four engine choices
+intentionally remain outside 1990 SNES hardware: the `400×300` logical canvas
+(vs. `256×224`), seven parallax layers plus two variable-alpha fog waves (vs.
+Mode 1's three BG planes and one color-math subscreen), smooth runtime quad
+rotation on hazards, and C11 `float` physics kept so learners can read the
+equations directly.
 
 ## Why there is no link-time optimization
 

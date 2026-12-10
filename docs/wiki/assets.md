@@ -335,7 +335,7 @@ make sounds                          # rewrite sounds that no longer match
 python3 tools/gen_sounds.py --check  # exit 1 if a committed sound drifts
 ```
 
-Output is mono 22050 Hz and byte-identical on every run on the same platform,
+Output is mono 16000 Hz and byte-identical on every run on the same platform,
 because each recipe draws noise from its own fixed `random.Random` seed.
 `math.sin`/`math.exp` come from the platform C library, though, and may round a
 sample differently on macOS and Linux; one such sample can change how QOA

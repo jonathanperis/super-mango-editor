@@ -118,6 +118,10 @@ encoder, so `make docs-drift` can check the sounds without a C build.
 a file that is byte-identical or decodes within 2 % RMS of a fresh encoding.
 WAV still loads, so a level may name a `.wav` of its own.
 
+A later pass aligned the generated audio with SNES SPC700 ceilings (`16000 Hz`,
+3 s ambient loops), reducing the 12 QOA files further to 81,816 bytes so 8 SFX
+plus one ambient loop fit inside 64 KiB of BRR ARAM.
+
 Sources: [Sounds](../sounds/), [Assets](../assets/#generated-sounds).
 
 ## `ScriptProcessorNode` for browser audio

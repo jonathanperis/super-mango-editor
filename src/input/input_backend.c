@@ -28,13 +28,16 @@ EM_JS(void, input_web_scope_close, (void), {
 });
 #endif
 
-/* Events wait here only until the next frame drains them. 4096 holds
- * several seconds of a 1000 Hz mouse, should a frame stall that long; a
- * full queue drops new events (input_push returns 0). Each event is about
- * 56 bytes, so this is about 230 KB. */
-#define INPUT_CAPACITY 4096
+/* Events wait here only until the next frame drains them. 256 holds about
+ * 250 ms of a 1000 Hz mouse, should a frame stall that long; a full queue
+ * drops new events (input_push returns 0). Each event is about 56 bytes,
+ * so this is about 14 KiB. */
+#define INPUT_CAPACITY 256
+#define INPUT_QUEUE_SIZE_BUDGET (16 * 1024)
 /* The queue is a ring: s_count events start at s_events[s_first]. */
 static InputEvent s_events[INPUT_CAPACITY];
+_Static_assert(sizeof(s_events) <= INPUT_QUEUE_SIZE_BUDGET,
+               "input event ring outgrew its 16 KiB size budget");
 static unsigned int s_first, s_count;
 
 /* Key codes run below 512 (GLFW_KEY_LAST is 348); one flag per key code. */

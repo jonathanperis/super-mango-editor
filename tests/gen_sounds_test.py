@@ -102,7 +102,7 @@ def main():
         decoded = decode(data)
         assert len(decoded) == len(samples), path
         if path in LOOPS:
-            assert 4.0 <= duration <= 8.0, (path, duration)
+            assert 2.5 <= duration <= 4.0, (path, duration)
             # Wrapping from the last sample to the first must be no bigger
             # than a typical step inside the loop, i.e. no click.
             steps = [abs(decoded[i + 1] - decoded[i]) for i in range(len(decoded) - 1)]
