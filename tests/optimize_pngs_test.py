@@ -109,6 +109,44 @@ def test_refuses_semi_alpha_and_checks_repo_drift() -> None:
         after = optimize_pngs.optimize_repository(fake, write=False)
         expect(not after["violations"], f"unexpected violation after optimize: {after['violations']}")
 
+    # Missing or empty assets/ must fail --check instead of silently passing.
+    with tempfile.TemporaryDirectory() as empty_tmp:
+        empty_root = Path(empty_tmp)
+        missing_check = optimize_pngs.optimize_repository(empty_root, write=False)
+        expect(any("no active PNGs" in v for v in missing_check["violations"]),
+               f"missing assets/ should fail check: {missing_check['violations']}")
+        (empty_root / "assets/sprites").mkdir(parents=True)
+        empty_check = optimize_pngs.optimize_repository(empty_root, write=False)
+        expect(any("no active PNGs" in v for v in empty_check["violations"]),
+               f"empty assets/ should fail check: {empty_check['violations']}")
+
+    # Non-indexed RGBA PNG whose indexed encoding would grow must be skipped by optimize
+    # AND accepted by --check so --check never reports an unfixable error.
+    with tempfile.TemporaryDirectory() as grow_tmp:
+        grow_root = Path(grow_tmp)
+        (grow_root / "assets/sprites").mkdir(parents=True)
+        # Sub-filtered 200-step RGBA gradient deflates to ~80 B, far smaller than a 200-entry PLTE.
+        grad_px = [(i, i, i, 255) for i in range(200)]
+        sub_row = bytes([1, 0, 0, 0, 255] + [1, 1, 1, 0] * 199)
+        raw_rgba = (
+            b"\x89PNG\r\n\x1a\n"
+            + optimize_pngs._png_chunk(b"IHDR", struct.pack(">IIBBBBB", 200, 1, 8, 6, 0, 0, 0))
+            + optimize_pngs._png_chunk(b"IDAT", zlib.compress(sub_row, 9))
+            + optimize_pngs._png_chunk(b"IEND", b"")
+        )
+        enc_idx = optimize_pngs.encode_indexed_png(200, 1, grad_px)
+        expect(enc_idx is not None and len(enc_idx) > len(raw_rgba),
+               f"fixture expected indexed > rgba, got {len(enc_idx or b'')} vs {len(raw_rgba)}")
+        grow_path = grow_root / "assets/sprites/grad.png"
+        grow_path.write_bytes(raw_rgba)
+
+        kept = optimize_pngs.optimize_repository(grow_root, write=True)
+        expect(kept["updated"] == 0 and grow_path.read_bytes() == raw_rgba,
+               f"optimize should keep smaller RGBA PNG untouched: {kept}")
+        kept_check = optimize_pngs.optimize_repository(grow_root, write=False)
+        expect(not kept_check["violations"],
+               f"--check must agree when indexed would grow: {kept_check['violations']}")
+
 
 def test_real_repository_passes() -> None:
     summary = optimize_pngs.optimize_repository(ROOT, write=False)

@@ -222,11 +222,11 @@ def optimize_repository(root: Path = ROOT, write: bool = True) -> dict:
     """Optimize or audit all active sprite PNGs under root."""
     results = [optimize_png_file(p, write=write, root=root) for p in active_png_paths(root)]
     violations: list[str] = []
+    if not results:
+        violations.append("no active PNGs found under assets/")
     for item in results:
         if not item["eligible"]:
             violations.append(f"{item['path']}: cannot be encoded cleanly as indexed <=256-color PNG")
-        elif not item["is_indexed"] and not write:
-            violations.append(f"{item['path']}: not indexed PLTE PNG (run make optimize-pngs)")
         elif item.get("needs_update"):
             violations.append(
                 f"{item['path']}: {item['orig_bytes']} B -> {item['new_bytes']} B (run make optimize-pngs)"
@@ -254,6 +254,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"optimize-pngs: ok ({summary['count']} PNGs, {summary['orig_bytes']} bytes)")
         return 0
+
+    if summary["count"] == 0:
+        print("optimize-pngs: FAIL: no active PNGs found under assets/", file=sys.stderr)
+        return 1
 
     saved = summary["orig_bytes"] - summary["new_bytes"]
     pct = (saved / summary["orig_bytes"] * 100.0) if summary["orig_bytes"] else 0.0
