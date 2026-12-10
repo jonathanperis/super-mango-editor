@@ -255,8 +255,8 @@ int input_queue_capacity_test(void)
     InputEvent empty = {0};
     if (input_poll(&empty)) failed = 1;
 
-    /* Motion-stall release preservation: 1000 pointer moves must coalesce at
-     * INPUT_NOISE_LIMIT, leaving headroom so INPUT_MOUSE_UP and INPUT_KEY_UP are
+    /* Motion-stall release preservation: 1000 pointer moves must coalesce when
+     * the ring fills, leaving headroom so INPUT_MOUSE_UP and INPUT_KEY_UP are
      * never dropped. */
     if (input_push(&(InputEvent){.type = INPUT_KEY_DOWN, .key = KEY_SPACE}) != 1) failed = 1;
     if (input_push(&(InputEvent){.type = INPUT_MOUSE_DOWN, .button = MOUSE_BUTTON_LEFT}) != 1) failed = 1;
@@ -279,8 +279,9 @@ int input_queue_capacity_test(void)
     if (!input_poll(&final_key) || final_key.type != INPUT_KEY_UP || final_key.key != KEY_SPACE) failed = 1;
     if (input_poll(&empty)) failed = 1;
 
-    /* Key-repeat release preservation: repeated key-downs stop at
-     * INPUT_NOISE_LIMIT so INPUT_KEY_UP is accepted and delivered last. */
+    /* Key-repeat release preservation: repeated key-downs stop once full
+     * (without evicting prior events), and INPUT_KEY_UP evicts one repeat so it
+     * is accepted and delivered last. */
     for (int i = 0; i < 300; i++) {
         (void)input_push(&(InputEvent){.type = INPUT_KEY_DOWN, .key = KEY_SPACE, .repeat = 1});
     }
@@ -292,6 +293,43 @@ int input_queue_capacity_test(void)
         drained++;
     }
     if (drained <= 1 || drained > 256 || last_ev.type != INPUT_KEY_UP || last_ev.key != KEY_SPACE) failed = 1;
+
+    /* Post-press moves on a full ring with wrap-around: advance s_first, fill
+     * the ring with moves, push INPUT_MOUSE_DOWN, then push moves + MOUSE_UP.
+     * Oldest moves evict in FIFO order so post-press pointer moves stay fresh. */
+    for (int i = 0; i < 5; i++) {
+        InputEvent tmp = {0};
+        if (input_push(&(InputEvent){.type = INPUT_KEY_DOWN, .key = KEY_A}) != 1) failed = 1;
+        if (!input_poll(&tmp)) failed = 1;
+    }
+    for (int i = 0; i < 300; i++) {
+        if (input_push(&(InputEvent){.type = INPUT_MOUSE_MOVE, .x = i, .y = 10}) != 1) {
+            failed = 1;
+            break;
+        }
+    }
+    if (input_push(&(InputEvent){.type = INPUT_MOUSE_DOWN, .button = MOUSE_BUTTON_LEFT}) != 1) failed = 1;
+    for (int i = 0; i < 100; i++) {
+        if (input_push(&(InputEvent){.type = INPUT_MOUSE_MOVE, .x = 500 + i, .y = 200}) != 1) {
+            failed = 1;
+            break;
+        }
+    }
+    if (input_push(&(InputEvent){.type = INPUT_MOUSE_UP, .button = MOUSE_BUTTON_LEFT}) != 1) failed = 1;
+
+    int saw_down = 0, post_moves = 0;
+    InputEvent post_last_move = {0}, wrap_ev = {0}, wrap_last = {0};
+    while (input_poll(&wrap_ev)) {
+        if (wrap_ev.type == INPUT_MOUSE_DOWN && wrap_ev.button == MOUSE_BUTTON_LEFT) {
+            saw_down = 1;
+        } else if (saw_down && wrap_ev.type == INPUT_MOUSE_MOVE) {
+            post_last_move = wrap_ev;
+            post_moves++;
+        }
+        wrap_last = wrap_ev;
+    }
+    if (!saw_down || post_moves == 0 || post_last_move.x != 599 || post_last_move.y != 200) failed = 1;
+    if (wrap_last.type != INPUT_MOUSE_UP || wrap_last.button != MOUSE_BUTTON_LEFT) failed = 1;
 
     input_close();
     window_ready = 0;
