@@ -29,7 +29,7 @@ assets/
     └── unused/             ← Reserve assets for future use
 ```
 
-> **Coordinate note:** All game objects use **logical space (400x300)**. The raylib render target scales to the 800×600 OS window at 2×. A 48×48 sprite appears as 96×96 physical pixels on screen.
+> **Coordinate & encoding note:** All game objects use **logical space (400x300)**. The raylib render target scales to the 800×600 OS window at 2×. A 48×48 sprite appears as 96×96 physical pixels on screen. Active PNGs are stored as lossless 1/2/4-bit indexed palette (`PLTE`) images checked by `make optimize-pngs OPTIMIZE_PNGS_CHECK=1`.
 
 ---
 

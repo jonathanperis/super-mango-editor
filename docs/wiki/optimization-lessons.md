@@ -365,15 +365,16 @@ by `tools/snes_budget.py`):
 | Total game `.bss` across 107 `.o` files | 229.2 KiB | 19.1 KiB | — |
 | Mixer voices (`EFFECT_VOICES` in `src/shared/audio.c` + 1 music stream) | 8 + 1 (9) | 7 + 1 (8) | 8 S-DSP |
 | 12 generated QOA sounds (`tools/gen_sounds.py`) | 210,832 B (205.9 KiB) | 81,816 B (79.9 KiB) | — |
-| Active playable assets (`make asset-budget`) | 290,619 B (283.8 KiB) | 161,603 B (157.8 KiB) | 512 KiB ROM |
+| 72 sprite PNGs (`tools/optimize_pngs.py`) | 79,787 B (77.9 KiB) | 36,758 B (35.9 KiB) | — |
+| Active playable assets (`make asset-budget`) | 290,619 B (283.8 KiB) | 118,574 B (115.8 KiB) | 512 KiB ROM |
 | Worst-case level audio in SNES BRR (+ 6 KiB driver/echo) | >105 KiB | 62.1 KiB (35.7 KiB in labs) | 64 KiB ARAM |
 
-Three small C and synthesis changes brought memory and audio inside those limits
+Four small C, synthesis, and asset changes brought memory and assets inside those limits
 with zero visual regression:
 
 - **Compact WRAM structs.** Lowering `INPUT_CAPACITY` from `4096` to `256` cut
   `input_backend.o` `.bss` from `230,032 B` to `14,944 B` while still holding
-  ~250 ms of 1000 Hz mouse input. Changing `RailTile` in `src/surfaces/rail.h`
+  ~250 ms of 1000 Hz mouse input (and evicting oldest redundant motion/repeat noise on a full ring so discrete releases are never dropped). Changing `RailTile` in `src/surfaces/rail.h`
   from three 32-bit `int`s to `uint16_t x, y` and `uint8_t connections` halved
   `Rail` from `1,548 B` to `780 B` and dropped `GameState` by `12,288 B`
   (`GAME_STATE_SIZE_BUDGET` in `src/game.h` pins it at `44 KiB`). Using
@@ -385,8 +386,15 @@ with zero visual regression:
   (with 6 s / 8 s loops) to `16000 Hz` (still above the highest 7,000 Hz filter
   cutoff) and 3.0 s seamless loops fits 8 gameplay SFX (`29.7 KiB` BRR) plus one
   level loop (`26.4 KiB` BRR) and a `6 KiB` driver/echo reserve inside `64 KiB`
-  SPC700 ARAM. `make asset-budget` was tightened accordingly from `320 KiB`
-  (`240 KiB` sounds) to `220 KiB` (`120 KiB` sounds).
+  SPC700 ARAM.
+- **Lossless indexed sprite PNGs.** Since every active sprite sheet has ≤ 15
+  opaque colors per frame and zero semi-transparent pixels, `tools/optimize_pngs.py`
+  (`make optimize-pngs`) re-encodes all 72 shipped PNGs from 32-bit RGBA to
+  lossless 1/2/4-bit `PLTE` indexed PNGs with exact pixel round-trip checks
+  (−53.9%, saving `43,029 B`). That brought active playable assets to
+  `118,574 B` (`115.8 KiB`), tightening `make asset-budget` from `320 KiB` to
+  `160 KiB` (`120 KiB` sounds) and `GZIP_BUDGETS["super-mango.data"]` in
+  `tools/check_wasm_artifacts.py` from `225 KB` to `100 KB`.
 
 On the PPU side, `make snes-budget SNES_CHECK=1` verifies every campaign and lab
 level directly from the shipped PNGs and TOMLs: 0 semi-transparent pixels,

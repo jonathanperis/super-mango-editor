@@ -2,9 +2,9 @@
   "levels": 3,
   "screens": 23,
   "labs": 6,
-  "assetBytes": 161603,
-  "assetMiB": 0.2,
-  "assetBudgetBytes": 225280,
+  "assetBytes": 118574,
+  "assetMiB": 0.1,
+  "assetBudgetBytes": 163840,
   "enemies": 38,
   "hazards": 56,
   "collectibles": 71

@@ -59,7 +59,7 @@ def fail(message: str) -> int:
 GZIP_BUDGETS = {
     "super-mango.wasm": 185_000,  # 168.6 KB when set
     "super-mango.js": 35_000,     # 31.1 KB (47.0 KB before Closure, see the Makefile)
-    "super-mango.data": 225_000,  # 204.7 KB (unplayed music left out)
+    "super-mango.data": 100_000,  # ~85 KB gzip (16 kHz QOA + lossless indexed PNGs; unplayed music left out)
 }
 
 

@@ -420,7 +420,8 @@ PYTHON_TESTS = tests/validate_levels_test.py tests/gen_sounds_test.py \
                tests/clang_tidy_report_test.py tests/doctor_test.py \
                tests/build_raylib_test.py tests/gen_compile_commands_test.py \
                tests/roadmap_quality_test.py tests/import_raygui_icons_test.py \
-               tests/bench_test.py tests/snes_budget_test.py
+               tests/bench_test.py tests/snes_budget_test.py \
+               tests/optimize_pngs_test.py
 
 .PHONY: test-native
 test-native: $(OUTDIR) $(TEST_TARGETS) parser-allocation-probe
@@ -590,7 +591,7 @@ docs-drift: ## Check: Generated docs, sounds and manual facts match the code
 roadmap-quality: ## Check: Roadmap entries are complete
 	python3 tools/check_roadmap_quality.py
 
-.PHONY: content-inventory asset-budget snes-budget
+.PHONY: content-inventory asset-budget snes-budget optimize-pngs
 content-inventory: ## Generate: Asset inventory page and docs project facts
 	python3 tools/content_inventory.py
 asset-budget: ## Check: Shipped assets stay within the size budget
@@ -598,6 +599,9 @@ asset-budget: ## Check: Shipped assets stay within the size budget
 SNES_CHECK ?=
 snes-budget: ## Check: Audit levels, WRAM, VRAM, OAM, and audio against SNES ceilings (SNES_CHECK=1 enforces limits)
 	python3 tools/snes_budget.py $(if $(SNES_CHECK),--check,)
+OPTIMIZE_PNGS_CHECK ?=
+optimize-pngs: ## Generate: Re-encode active sprite PNGs as lossless indexed palettes (OPTIMIZE_PNGS_CHECK=1 checks)
+	python3 tools/optimize_pngs.py $(if $(OPTIMIZE_PNGS_CHECK),--check,)
 
 .PHONY: timing-lab
 timing-lab: ## Run: Print the fixed-step vs variable-step physics study
