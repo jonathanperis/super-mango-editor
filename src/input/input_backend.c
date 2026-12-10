@@ -29,16 +29,13 @@ EM_JS(void, input_web_scope_close, (void), {
 #endif
 
 /* Events wait here only until the next frame drains them. 256 holds about
- * 250 ms of a 1000 Hz mouse, should a frame stall that long; once the ring
- * reaches INPUT_NOISE_LIMIT, trailing pointer motion coalesces and extra
- * moves or key repeats stop so the last 32 slots stay reserved for discrete
- * press/release/text events. Each event is about 56 bytes (~14 KiB total). */
+ * 250 ms of a 1000 Hz mouse, should a frame stall that long; once the 256-slot
+ * ring fills, trailing pointer motion coalesces in place and new discrete
+ * events or post-press pointer moves evict the oldest redundant motion or key
+ * auto-repeat entry instead of dropping releases or leaving pointer state
+ * stale. Each event is about 56 bytes (~14 KiB total). */
 #define INPUT_CAPACITY 256
 #define INPUT_QUEUE_SIZE_BUDGET (16 * 1024)
-/* Reserve the last 32 slots for discrete press/release/text events so
- * high-rate pointer motion or key auto-repeat during a frame stall cannot
- * crowd out INPUT_MOUSE_UP or INPUT_KEY_UP. */
-#define INPUT_NOISE_LIMIT (INPUT_CAPACITY - 32)
 /* The queue is a ring: s_count events start at s_events[s_first]. */
 static InputEvent s_events[INPUT_CAPACITY];
 _Static_assert(sizeof(s_events) <= INPUT_QUEUE_SIZE_BUDGET,
@@ -294,31 +291,63 @@ void input_close(void)
     s_ready = 0;
     s_gamepad = 0;
 }
+static int evict_one_noise(void)
+{
+    /* Prefer dropping a key auto-repeat or an intermediate pointer move (one
+     * followed immediately by another move) so every drag keeps its final
+     * position; fall back to the oldest move when no redundant move remains. */
+    unsigned int drop = INPUT_CAPACITY;
+    for (unsigned int i = 0; i < s_count; i++) {
+        unsigned int idx = (s_first + i) % INPUT_CAPACITY;
+        if (s_events[idx].type == INPUT_KEY_DOWN && s_events[idx].repeat) {
+            drop = i;
+            break;
+        }
+        if (s_events[idx].type == INPUT_MOUSE_MOVE) {
+            if (i + 1 < s_count &&
+                s_events[(s_first + i + 1) % INPUT_CAPACITY].type == INPUT_MOUSE_MOVE) {
+                drop = i;
+                break;
+            }
+            if (drop == INPUT_CAPACITY) drop = i;
+        }
+    }
+    if (drop == INPUT_CAPACITY) return 0;
+    if (drop == 0) {
+        s_first = (s_first + 1) % INPUT_CAPACITY;
+    } else {
+        for (unsigned int j = drop; j + 1 < s_count; j++) {
+            s_events[(s_first + j) % INPUT_CAPACITY] =
+                s_events[(s_first + j + 1) % INPUT_CAPACITY];
+        }
+    }
+    s_count--;
+    return 1;
+}
+
 int input_push(const InputEvent *event)
 {
     /* Copy the event by value: callers can safely pass a stack-local event.
      * Modulo wraps around the fixed ring; no allocation occurs per command.
-     * Identical consecutive moves coalesce immediately; once the ring reaches
-     * INPUT_NOISE_LIMIT, pointer moves coalesce into a trailing move (keeping
-     * the latest cursor position) and extra moves or key repeats stop before
-     * filling the last slots reserved for discrete press/release events. */
+     * Identical consecutive moves coalesce immediately. Once the ring is full,
+     * a trailing move coalesces in place; otherwise the oldest pointer move or
+     * key auto-repeat is evicted in FIFO order so discrete press/release events
+     * and the latest pointer position after them are never lost during a stall. */
     if (!s_ready || !event) return 0;
     if (event->type == INPUT_MOUSE_MOVE && s_count > 0) {
         unsigned int last = (s_first + s_count - 1) % INPUT_CAPACITY;
         if (s_events[last].type == INPUT_MOUSE_MOVE &&
             ((s_events[last].x == event->x && s_events[last].y == event->y &&
               s_events[last].mods == event->mods) ||
-             s_count >= INPUT_NOISE_LIMIT)) {
+             s_count == INPUT_CAPACITY)) {
             s_events[last] = *event;
             return 1;
         }
     }
-    if ((event->type == INPUT_MOUSE_MOVE ||
-         (event->type == INPUT_KEY_DOWN && event->repeat)) &&
-        s_count >= INPUT_NOISE_LIMIT) {
-        return 0;
+    if (s_count == INPUT_CAPACITY) {
+        int is_repeat = (event->type == INPUT_KEY_DOWN && event->repeat);
+        if (is_repeat || !evict_one_noise()) return 0;
     }
-    if (s_count == INPUT_CAPACITY) return 0;
     s_events[(s_first + s_count++) % INPUT_CAPACITY] = *event;
     return 1;
 }
