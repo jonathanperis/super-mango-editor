@@ -674,7 +674,7 @@ static int config_foreground_layers(EditorState *es, int x, int y)
                                 has_room ? level->foreground_layers[next].path : NULL,
                                 sizeof(level->foreground_layers[0].path),
                                 has_room ? &level->foreground_layers[next].speed : NULL,
-                                "assets/sprites/foregrounds/fog_1.png", 0.5f);
+                                "assets/sprites/foregrounds/water.png", 0.0f);
 }
 
 /* Fog overlays that drift across the screen. */

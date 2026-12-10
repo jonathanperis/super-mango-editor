@@ -29,8 +29,8 @@
  *
  * The tools and the on/off buttons are ui_toggle: the current tool, a
  * shown grid, an open Campaign view and so on draw in the selected colour.
- * Every button but the zoom list has a raygui icon before its label
- * (vendor/raygui/raygui_icons.h).
+ * Every button except the Entities toggle and the zoom dropdown has a raygui
+ * icon before its label (vendor/raygui/raygui_icons.h).
  *
  * Each control has a tooltip naming its shortcut, when it has one, built
  * from the shortcut table the F1 list shows too (editor_shortcuts.c).

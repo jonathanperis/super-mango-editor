@@ -165,11 +165,7 @@ control bytes in a writable path, `preference_path()` with no `HOME` (and, on
 Linux, an empty or overlong `XDG_DATA_HOME`), a plain file where a preference
 folder must go, executable paths in Windows spelling, and the asset root found
 (or, from a build three folders deep, not found) from the test program's own
-folder. `editor-undo-recovery-test` reads twenty damaged recovery `.meta` files
-(cut short, a second line, unknown versions, ids and timestamps that are zero,
-not numbers or past 64 bits, a source path that is not hex or holds a NUL) and
-offers only the three well-formed ones, and refuses to recover a snapshot that no
-longer loads, leaving the open document as it was.
+folder. `editor-undo-recovery-test` exercises 24 recovery `.meta` files (17 damaged entries in `cases[]` — cut short, a second line, unknown versions, ids and timestamps that are zero, not numbers or past 64 bits, a source path that is not hex or holds a NUL — plus 4 extra invalid files: an overlong line, an id-0 name, a non-hex name, and a missing snapshot), rejecting 21 and offering only the 3 well-formed ones, and refuses to recover a snapshot that no longer loads, leaving the open document as it was.
 
 The session harness compiles the production display boundary's Web path against
 test-owned platform calls. It verifies that visible and hidden Web windows leave
@@ -211,10 +207,11 @@ The cases of one program share one process: one window, the input queues,
 file-scope statics, the random streams. A case that leaves any of that
 changed can make a later case pass or fail only because of the table's order.
 Shuffling exposes that, and two leaks turned up when it was added: the
-editor's palette remembers its open categories in file-scope state, so
+editor's palette and Level Config foldouts used to stay in file-scope state, so
 `palette_shows_what_place_will_add` failed whenever a case that opened the
-Hazards category ran first (`editor-ui-test` now resets the palette and the
-Level Config foldouts after every case, with `palette_reset_for_test()`); and
+Hazards category ran first (`palette_view` and `config_foldout` now live inside
+each case's `EditorState`, and `editor_ui_after_each()` calls `input_clear()`
+after every case so process-wide input state does not leak); and
 the gameplay random streams are seeded only in `main()`, so a replay's exact
 state depended on which cases ran before it (`mechanics_open_level()` now seeds
 them as a fresh run would). The fix for a leak is a reset in the runner's
@@ -226,7 +223,7 @@ each) pass.
 
 `make coverage CC=clang` rebuilds the native suite in `out/coverage/` with
 clang source-based coverage (`-fprofile-instr-generate -fcoverage-mapping`),
-runs `make test` there, merges the profiles with `llvm-profdata` and prints an
+runs `make test-native` there (the 18 `TEST_TARGETS` plus `parser-allocation-probe`, excluding Python/Node checks), merges the profiles with `llvm-profdata` and prints an
 `llvm-cov report` per source file. `vendor/`, `tests/` and `out/` are excluded. macOS
 uses `xcrun llvm-profdata`/`xcrun llvm-cov`; Linux uses `llvm-profdata`/`llvm-cov`
 from `PATH`. Override them with `LLVM_PROFDATA=` / `LLVM_COV=`. For a
@@ -371,8 +368,6 @@ cannot replay a script.
 
 ## Fuzzing
 
-## Fuzzing
-
 Six harnesses feed untrusted text to the parsers the game and editor use
 (POSIX only):
 
@@ -450,7 +445,7 @@ the file:
 | boundary | `<` ↔ `<=`, `>` ↔ `>=` |
 | equality | `==` ↔ `!=` |
 | logic | `&&` ↔ `\|\|` |
-| arithmetic | binary `+` ↔ `-` |
+| arithmetic | binary `+` ↔ `-`, `+=` ↔ `-=` |
 | constant | an integer `N` becomes `N + 1` |
 
 Comments, strings and preprocessor lines are left alone. A mutant is
@@ -634,7 +629,7 @@ interactive browser testing.
 
 ## WebAssembly and Pages
 
-`make web` produces `out/super-mango.html`, `out/super-mango.js`, `out/super-mango.wasm`, and `out/super-mango.data`, plus the debug variants. Local Emscripten preflights are useful; GitHub Actions remain the authoritative WebAssembly gate. Use real Node.js for artifact syntax/module checks, including `NODE=/path/to/node` when another runtime shadows `node` on PATH.
+`make web` produces `out/super-mango.html`, `out/super-mango.js`, `out/super-mango.wasm`, and `out/super-mango.data`, plus `out/super-mango-debug.html` (which shares the same `.js`, `.wasm`, and `.data` payload). Local Emscripten preflights are useful; GitHub Actions remain the authoritative WebAssembly gate. Use real Node.js for artifact syntax/module checks, including `NODE=/path/to/node` when another runtime shadows `node` on PATH.
 
 After every Pages deploy, Build & Release's `Live site check` job loads the
 published game in headless Chromium with `tools/live-check/check_live_site.mjs`.

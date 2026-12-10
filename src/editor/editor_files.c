@@ -478,8 +478,10 @@ void editor_sync_config_resources(EditorState *es)
 {
     if (!es) return;
     int layers = es->level.background_layer_count;
+    int fg_layers = es->level.foreground_layer_count;
     int fogs = es->level.fog_layer_count;
     if (layers < 0 || layers > MAX_BACKGROUND_LAYERS) layers = 0;
+    if (fg_layers < 0 || fg_layers > MAX_BACKGROUND_LAYERS) fg_layers = 0;
     if (fogs < 0 || fogs > MAX_FOG_TEXTURES) fogs = 0;
     editor_replace_texture(&es->textures.sky, es->preview_sky_path,
                            sizeof(es->preview_sky_path),
@@ -497,11 +499,11 @@ void editor_sync_config_resources(EditorState *es)
                            es->level.floor_tile_path);
     editor_replace_texture(&es->textures.water, es->preview_water_path,
                            sizeof(es->preview_water_path),
-                           es->level.foreground_layer_count > 0 &&
-                           es->level.foreground_layer_count <= MAX_BACKGROUND_LAYERS
-                           ? es->level.foreground_layers[
-                                 es->level.foreground_layer_count - 1].path
-                           : NULL);
+                           fg_layers > 0 ? es->level.foreground_layers[0].path : NULL);
+    for (int i = 1; i < MAX_BACKGROUND_LAYERS; i++)
+        editor_replace_texture(&es->preview_foregrounds[i], es->preview_foreground_paths[i],
+                               sizeof(es->preview_foreground_paths[i]),
+                               i < fg_layers ? es->level.foreground_layers[i].path : NULL);
 }
 
 void editor_open_level_file(EditorState *es)

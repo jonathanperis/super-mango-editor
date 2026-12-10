@@ -70,7 +70,7 @@ Source-backed facts for design and copy:
 - Hazard set: spike rows, spike blocks, spike platforms, circular saws, axe traps, blue flames, fire flames.
 - Visual systems: parallax backgrounds, 33 render layers, scrolling camera, fog overlays, HUD, debug overlay.
 - Level editor: standalone raylib editor with canvas, checkpoint-aware palette and markers, select/place/delete tools, properties inspector, level config, undo/redo, recent files, autosave, validation, TOML save/load, and play-test integration.
-- Controls: the site's control strip shows WASD or arrows to move and Space to jump (W/S climb); on-screen touch buttons sit below the browser canvas. Docs also describe gamepad hot-plug support and F1 remapping.
+- Controls: the site's control strip shows `← →` or `A D` to move, `Space` to jump, `Shift` to run, `Esc` to pause, `F1` for settings, `Tab` to leave the game, and notes gamepad support and touch buttons below the browser canvas. Docs also describe gamepad hot-plug support and `F1` opening Settings (with `Configure controls...` for key and button remapping).
 - Authors: Jonathan Peris and Fernando Santos.
 - Art credit: Super Mango 2D Pixel Art Platformer Asset Pack by Juho.
 

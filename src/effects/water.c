@@ -5,71 +5,29 @@
  */
 #include "water.h"
 #include "game_constants.h" /* GAME_W, GAME_H */
+#include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #define WATER_DEFAULT_PATH "assets/sprites/foregrounds/water.png"
 
-/* ─── public API ──────────────────────────────────────────────────── */
-
-int water_init(Water *w, AssetCache *cache)
-{
-    w->level_strip = NULL;
-    w->default_strip = asset_cache_texture_acquire(cache, WATER_DEFAULT_PATH);
-    w->texture = w->default_strip;
-    if (!w->default_strip) {
-        fprintf(stderr, "water_init: cannot load " WATER_DEFAULT_PATH "\n");
-        return -1;
-    }
-    w->scroll_x = 0.0f;
-    return 0;
-}
+/* ─── internal helpers ────────────────────────────────────────────── */
 
 /*
- * water_reload_texture — Draw a different strip from now on.
- * Used when the level's foreground layers specify lava or another strip
- * instead of the default water.  Keeps scroll state intact.
+ * Each frame in Water.png has its 16-px art at x=16..31 inside a 48-px
+ * slot — 16 px transparent on each side.  Rendering the full 48-px slot
+ * leaves 32 px of empty space between wave crests.
  *
- * The new strip is acquired before the old one is released, and only a
- * successful acquire replaces anything: a strip that fails to load leaves
- * the current one on screen.
+ * Crop source to the exact 16-px art band and tile every 16 px, cycling
+ * through frames 0-7.  Pattern repeats every 128 px.  As scroll_x
+ * advances rightward the entire pattern shifts, wrapping seamlessly so
+ * the canvas is always gapless.
  */
-void water_reload_texture(Water *w, AssetCache *cache, const char *path)
+static void draw_strip(Texture2D *tex, float scroll_x)
 {
-    if (!path || path[0] == '\0') return;
-
-    Texture2D *new_tex = asset_cache_texture_acquire(cache, path);
-    if (new_tex) {
-        asset_cache_texture_release(cache, w->level_strip);
-        w->level_strip = new_tex;
-        w->texture = new_tex;
-    } else {
-        fprintf(stderr, "water_reload_texture: cannot load %s\n", path);
-    }
-}
-
-void water_update(Water *w, float dt)
-{
-    /* Advance rightward; wrap at the 128-px pattern period. */
-    w->scroll_x += WATER_SCROLL_SPEED * dt;
-    if (w->scroll_x >= (float)WATER_PERIOD)
-        w->scroll_x -= (float)WATER_PERIOD;
-}
-
-void water_render(const Water *w)
-{
-    /*
-     * Each frame in Water.png has its 16-px art at x=16..31 inside a 48-px
-     * slot — 16 px transparent on each side.  Rendering the full 48-px slot
-     * leaves 32 px of empty space between wave crests.
-     *
-     * Fix: crop source to the exact 16-px art band and tile every 16 px,
-     * cycling through frames 0-7.  Pattern repeats every 128 px.  As
-     * scroll_x advances rightward the entire pattern shifts, wrapping
-     * seamlessly so the canvas is always gapless.
-     */
     int dest_y    = GAME_H - WATER_ART_H;
     int period    = WATER_PERIOD;                      /* 128 px          */
-    int pattern_x = (int)w->scroll_x % period - period; /* start off left */
+    int pattern_x = (int)scroll_x % period - period;   /* start off left  */
 
     while (pattern_x < GAME_W) {
         for (int f = 0; f < WATER_FRAMES; f++) {
@@ -84,18 +42,98 @@ void water_render(const Water *w)
                 WATER_ART_H
             };
             IntRect dst = { dest_x, dest_y, WATER_ART_W, WATER_ART_H };
-            sprite_draw(w->texture, &src, &dst, 0, SPRITE_NORMAL, WHITE);
+            sprite_draw(tex, &src, &dst, 0, SPRITE_NORMAL, WHITE);
         }
         pattern_x += period;
     }
 }
 
+/* ─── public API ──────────────────────────────────────────────────── */
+
+int water_init(Water *w, AssetCache *cache)
+{
+    memset(w, 0, sizeof(*w));
+    w->default_strip = asset_cache_texture_acquire(cache, WATER_DEFAULT_PATH);
+    if (!w->default_strip) {
+        fprintf(stderr, "water_init: cannot load " WATER_DEFAULT_PATH "\n");
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ * water_apply_layers — Swap in a level's foreground strips and speeds.
+ *
+ * Every non-empty path is acquired before old layers are released so a
+ * shared texture stays in the cache without unloading/reloading.
+ */
+void water_apply_layers(Water *w, AssetCache *cache,
+                        const char (*paths)[64], const float *speeds, int count)
+{
+    if (!paths || count <= 0) count = 0;
+    if (count > MAX_BACKGROUND_LAYERS) count = MAX_BACKGROUND_LAYERS;
+
+    Texture2D *next[MAX_BACKGROUND_LAYERS] = {0};
+    for (int i = 0; i < count; i++) {
+        if (paths[i][0] == '\0') continue;
+        next[i] = asset_cache_texture_acquire(cache, paths[i]);
+        if (!next[i]) {
+            fprintf(stderr, "water_apply_layers: cannot load %s\n", paths[i]);
+        }
+    }
+
+    for (int i = 0; i < w->layer_count; i++) {
+        asset_cache_texture_release(cache, w->layers[i]);
+        w->layers[i] = NULL;
+    }
+
+    for (int i = 0; i < count; i++) {
+        w->layers[i] = next[i];
+        w->speeds[i] = (speeds && speeds[i] > 0.0f)
+                     ? WATER_SCROLL_SPEED * speeds[i]
+                     : WATER_SCROLL_SPEED;
+        w->scroll_x[i] = 0.0f;
+    }
+    for (int i = count; i < MAX_BACKGROUND_LAYERS; i++) {
+        w->speeds[i] = 0.0f;
+        w->scroll_x[i] = 0.0f;
+    }
+    w->layer_count = count;
+}
+
+void water_update(Water *w, float dt)
+{
+    w->default_scroll_x = fmodf(w->default_scroll_x + WATER_SCROLL_SPEED * dt,
+                                (float)WATER_PERIOD);
+    for (int i = 0; i < w->layer_count; i++) {
+        w->scroll_x[i] = fmodf(w->scroll_x[i] + w->speeds[i] * dt,
+                               (float)WATER_PERIOD);
+    }
+}
+
+void water_render(const Water *w)
+{
+    int drew_layer = 0;
+    for (int i = 0; i < w->layer_count; i++) {
+        if (!w->layers[i]) continue;
+        draw_strip(w->layers[i], w->scroll_x[i]);
+        drew_layer = 1;
+    }
+    if (!drew_layer && w->default_strip) {
+        draw_strip(w->default_strip, w->default_scroll_x);
+    }
+}
+
 void water_cleanup(Water *w, AssetCache *cache)
 {
-    /* One release per held strip. texture only named one of them. */
-    asset_cache_texture_release(cache, w->level_strip);
+    for (int i = 0; i < w->layer_count; i++) {
+        asset_cache_texture_release(cache, w->layers[i]);
+        w->layers[i] = NULL;
+        w->speeds[i] = 0.0f;
+        w->scroll_x[i] = 0.0f;
+    }
+    w->layer_count = 0;
     asset_cache_texture_release(cache, w->default_strip);
-    w->level_strip = NULL;
     w->default_strip = NULL;
-    w->texture = NULL;
+    w->default_scroll_x = 0.0f;
 }

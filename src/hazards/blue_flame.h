@@ -35,11 +35,11 @@
 /*
  * BLUE_FLAME_LAUNCH_VY — initial upward impulse in logical px/s.
  *
- * -550 px/s gives a fast eruption from the hole.  The blue flame decelerates
- * naturally as BLUE_FLAME_RISE_DECEL slows it each frame, so it eases into
- * the apex smoothly.
+ * -627 px/s gives a fast eruption from the hole that reaches
+ * BLUE_FLAME_APEX_Y (60 px) as BLUE_FLAME_RISE_DECEL slows it each frame,
+ * easing into the apex smoothly.
  */
-#define BLUE_FLAME_LAUNCH_VY    (-550.0f)
+#define BLUE_FLAME_LAUNCH_VY    (-627.0f)
 
 /*
  * BLUE_FLAME_RISE_DECEL — deceleration applied each frame during the rise (px/s²).

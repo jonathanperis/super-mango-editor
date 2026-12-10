@@ -698,29 +698,49 @@ static void render_floor(EditorState *es)
 /* ---- Water ------------------------------------------------------- */
 
 /*
- * render_water — Draw a solid blue rect in each sea gap to represent water.
+ * render_water — Draw the level's foreground strips inside each visible sea gap.
  *
  * The game's water strip sits at y = GAME_H - WATER_ART_H with a height of
- * WATER_ART_H (31 px).  We use a flat colour (#1A6BA0) here because the
- * canvas does not need animated water frames — just a clear visual indicator
- * that water exists in this gap.
+ * WATER_ART_H (31 px).  When foreground_layers are configured and at least one
+ * strip texture is loaded, draw each loaded strip in list order tiled across
+ * the gap using frame 0; otherwise fall back to a solid blue rect (#1A6BA0).
  */
 static void render_water(EditorState *es)
 {
+    int layers = es->level.foreground_layer_count;
+    if (layers > MAX_BACKGROUND_LAYERS) layers = MAX_BACKGROUND_LAYERS;
 
+    int has_strip = 0;
+    for (int i = 0; i < layers; i++) {
+        if (i == 0 ? es->textures.water : es->preview_foregrounds[i]) {
+            has_strip = 1;
+            break;
+        }
+    }
+
+    IntRect src = { WATER_ART_DX, WATER_ART_Y, WATER_ART_W, WATER_ART_H };
     for (int g = 0; g < es->level.floor_gap_count; g++) {
         float gx = (float)es->level.floor_gaps[g];
         float wy = (float)(GAME_H - WATER_ART_H);
         EditorRect bounds = { gx, wy, (float)FLOOR_GAP_W, (float)WATER_ART_H };
         if (!canvas_shows(es, &bounds)) continue;
 
-        IntRect dst = {
-            w2s_x(es, gx),
-            w2s_y(es, wy),
-            w2s_w(es, FLOOR_GAP_W),
-            w2s_h(es, WATER_ART_H)
-        };
-        DrawRectangle(dst.x,dst.y,dst.w,dst.h,(Color){0x1A,0x6B,0xA0,255});
+        if (has_strip) {
+            for (int i = 0; i < layers; i++) {
+                Texture2D *tex = (i == 0) ? es->textures.water : es->preview_foregrounds[i];
+                if (!tex) continue;
+                for (int tx = 0; tx < FLOOR_GAP_W; tx += WATER_ART_W)
+                    draw_tex(es, tex, &src, gx + (float)tx, wy, WATER_ART_W, WATER_ART_H);
+            }
+        } else {
+            IntRect dst = {
+                w2s_x(es, gx),
+                w2s_y(es, wy),
+                w2s_w(es, FLOOR_GAP_W),
+                w2s_h(es, WATER_ART_H)
+            };
+            DrawRectangle(dst.x, dst.y, dst.w, dst.h, (Color){0x1A, 0x6B, 0xA0, 255});
+        }
     }
 }
 

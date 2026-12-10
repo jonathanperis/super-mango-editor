@@ -32,17 +32,17 @@ static const char *bg_paths[] = {
 };
 
 static const char *fg_names[] = {
-    "fog_1.png", "fog_2.png", "water.png", "clouds.png", "lava.png",
+    "water.png", "lava.png", "clouds.png", "smoke.png",
 };
 static const char *fg_paths[] = {
-    FG "fog_1.png", FG "fog_2.png", FG "water.png", FG "clouds.png", FG "lava.png",
+    FG "water.png", FG "lava.png", FG "clouds.png", FG "smoke.png",
 };
 
 static const char *fog_names[] = {
-    "fog_1.png", "fog_2.png", "fog_fire_1.png", "fog_fire_2.png", "smoke.png",
+    "fog_1.png", "fog_2.png", "fog_fire_1.png", "fog_fire_2.png",
 };
 static const char *fog_paths[] = {
-    FG "fog_1.png", FG "fog_2.png", FG "fog_fire_1.png", FG "fog_fire_2.png", FG "smoke.png",
+    FG "fog_1.png", FG "fog_2.png", FG "fog_fire_1.png", FG "fog_fire_2.png",
 };
 
 static const char *floor_names[] = {

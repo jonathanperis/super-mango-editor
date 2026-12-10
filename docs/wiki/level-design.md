@@ -33,7 +33,7 @@ make run-editor
 
 ## Top-Level Scalars
 
-New checked-in levels must declare `format_version = 1`. Other root fields have loader defaults, but should be authored explicitly when they matter to the level. Files without a version use the legacy reader; new examples use strict v1. The legacy reader skips a key it does not know and a value of the wrong type, which is what lets old files load; so that a misspelt key (`[[plataforms]]`) is not lost in silence, it reports each one as a warning with its line (on stderr, and in the editor's status bar after Open), because the editor's next save writes `format_version = 1` and would make the loss permanent. The warnings also come when the load fails, after the errors, since a skipped key is often the reason (a misspelt `[[checkpoints]]` key, say). An enum value the loader does not know (`pad_type = "WOD"`) is a warning too, and the row's default is used instead; an item in a table array that is not a table (`coins = [1, 2]`) is skipped and not counted. What the legacy reader cannot skip is an error that names the value by its full TOML path, with its line (`root.platforms[1].tile_height`): a number that does not fit its field, an array with more items than the level can hold, a `floor_gaps` entry that is not a number, and a `[[checkpoints]]` entry that is not a table or lacks a numeric `x` and `y`. A key or value quoted in any of these messages has its control bytes written as `\xHH`.
+New checked-in levels must declare `format_version = 1`. Other root fields have loader defaults, but should be authored explicitly when they matter to the level. Files without a version use the legacy reader; new examples use strict v1. The legacy reader skips a key it does not know and a value of the wrong type, which is what lets old files load; so that a misspelt key (`[[plataforms]]`) is not lost in silence, it reports each one as a warning with its line on stderr, while the editor's status bar after Open reports the warning count and the first warning (`Loaded with N ignored values: <first warning>`), because the editor's next save writes `format_version = 1` and would make the loss permanent. The warnings also come when the load fails, after the errors, since a skipped key is often the reason (a misspelt `[[checkpoints]]` key, say). An enum value the loader does not know (`pad_type = "WOD"`) is a warning too in legacy mode (quoting the unknown value and saying the row's default is used instead), whereas strict v1 enum validation (`validate_scalar()` in `src/shared/serializer_validate.c`) rejects unknown enum values without quoting them; an item in a table array that is not a table (`coins = [1, 2]`) is skipped and not counted. What the legacy reader cannot skip is an error that names the value by its full TOML path, with its line (`root.platforms[1].tile_height`): a number that does not fit its field, an array with more items than the level can hold, a `floor_gaps` entry that is not a number, and a `[[checkpoints]]` entry that is not a table or lacks a numeric `x` and `y`. A key or value quoted in any of these messages (`serializer_message_text()`) escapes `\` as `\\` and writes control, DEL or non-ASCII bytes (`< 0x20` or `>= 0x7f`) as `\xHH`.
 
 ```toml
 format_version = 1                       # required level-schema version
@@ -445,7 +445,7 @@ x = 192.0   # left edge of the sea gap (same value as its floor_gaps entry)
 x = 560.0   # same mechanics, fire-colored sprite (also a floor_gaps entry)
 ```
 
-Eruption cycle: **waiting** (1.5 s) → **rising** (−550 px/s launch) → **flipping** (180° over 0.12 s at apex) → **falling** → repeat.
+Eruption cycle: **waiting** (1.5 s) → **rising** (−627 px/s launch) → **flipping** (180° over 0.12 s at apex) → **falling** → repeat.
 
 ---
 
@@ -556,13 +556,15 @@ path  = "assets/sprites/foregrounds/water.png"
 speed = 0.0
 
 [[fog_layers]]
-path = "assets/sprites/foregrounds/fog_1.png"
+path  = "assets/sprites/foregrounds/fog_1.png"
+speed = 0.6
 
 [[fog_layers]]
-path = "assets/sprites/foregrounds/fog_2.png"
+path  = "assets/sprites/foregrounds/fog_2.png"
+speed = 1.0
 ```
 
-Background layers are drawn in array order (first = furthest back). Up to 8 background layers, 8 foreground layers and 4 fog layers are supported; every path must match `assets/sprites/*.png` and fit in 63 bytes, and every folder and file name in an asset path (music, floor tile, platform tile and layer paths alike) follows the same portable-name rule as a [level reference](#level-references): no Windows-reserved character and no Windows device name such as `con.png`, so a level that loads on one system loads on all of them. Speed `0.0` tiles the image but does not scroll; speed `1.0` would scroll at the same rate as the camera (appears fixed in world space). Most parallax layers use `0.1`–`0.5`. `foreground_layers` select the water/lava foreground strip texture, while `fog_layers` configure semi-transparent atmospheric overlays loaded by the fog system.
+Background layers are drawn in array order (first = furthest back). Up to 8 background layers, 8 foreground layers and 4 fog layers are supported; every path must match `assets/sprites/*.png` and fit in 63 bytes, and every folder and file name in an asset path (music, floor tile, platform tile and layer paths alike) follows the same portable-name rule as a [level reference](#level-references): no Windows-reserved character and no Windows device name such as `con.png`, so a level that loads on one system loads on all of them. For `[[background_layers]]`, speed `0.0` tiles the image without parallax scrolling, speed `1.0` scrolls at the same rate as the camera (appears fixed in world space), and most parallax layers use `0.1`–`0.5`. All `[[foreground_layers]]` render in list order (first = furthest back, falling back to `water.png` if the list is empty or no configured strip loads), with `speed` scaling `WATER_SCROLL_SPEED` (`0.0` or omitted uses the default `40 px/s`; `> 0` scales `40 px/s × speed`). `[[fog_layers]]` configures semi-transparent atmospheric overlays loaded by the fog system and accepts, validates (within `−MAX_LEVEL_MOTION`..`MAX_LEVEL_MOTION`) and saves `speed` to scale the fog drift rate (`0.0` or omitted = default `1.0×` 6–10 s pan; `> 0` scales the drift speed, with wave pan duration clamped to `2`–`30` s).
 
 Common background images in `assets/sprites/backgrounds/` (the folder also has `smoke_*` layers and `*_lightened` variants):
 

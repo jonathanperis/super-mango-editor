@@ -30,7 +30,7 @@ typedef struct {
     int   active;        /* 1 = currently animating, 0 = free slot         */
     int   tex_index;     /* which texture to draw: 0, 1, or 2              */
     float x;            /* current horizontal offset in logical pixels     */
-    float duration;     /* total travel time in seconds (2.0 – 3.0)       */
+    float duration;     /* total travel time in seconds (2.0 – 30.0)      */
     float elapsed;      /* seconds elapsed since this instance was spawned */
     int   dir;          /* +1 = left→right, -1 = right→left               */
     int   spawned_next; /* 1 once we have already triggered the next wave  */
@@ -45,9 +45,10 @@ typedef struct {
  */
 typedef struct {
     Texture2D *textures[MAX_FOG_TEXTURES]; /* held from the asset cache    */
+    float        speeds[MAX_FOG_TEXTURES];   /* drift speed multiplier (>= 1x)  */
     int          tex_count;                  /* number of textures loaded       */
     /* Each image's band of rows with a visible pixel, read once at load
-     * time (image_file_visible_rows); only that band is drawn. */
+     * time (asset_cache_texture_metrics); only that band is drawn. */
     int          first_row[MAX_FOG_TEXTURES];
     int          row_count[MAX_FOG_TEXTURES];
     FogInstance  instances[FOG_MAX];         /* pool of simultaneous fog layers */
@@ -59,6 +60,7 @@ typedef struct {
  * fog_init — Load fog textures from level-defined paths and spawn the first wave.
  *
  * paths  : array of PNG file paths (up to MAX_FOG_TEXTURES entries).
+ * speeds : optional drift speed multipliers per layer (NULL or <= 0.0f defaults to 1.0f).
  * count  : number of paths provided; clamped to MAX_FOG_TEXTURES internally.
  *
  * If count is 0, no textures are loaded and no fog waves will spawn.
@@ -68,7 +70,7 @@ typedef struct {
  * The images come from cache (NULL = load them for this FogSystem alone).
  */
 void fog_init(FogSystem *fog, AssetCache *cache,
-              const char (*paths)[64], int count);
+              const char (*paths)[64], const float *speeds, int count);
 
 /* Advance every active instance; spawn the next wave when it is time. */
 void fog_update(FogSystem *fog, float dt);

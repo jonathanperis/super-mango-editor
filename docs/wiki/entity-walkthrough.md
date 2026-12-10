@@ -65,7 +65,7 @@ Open `levels/labs/01_collision.toml`. Its `[[coins]]` record contains x/y values
    (`MAX_COINS`). Unknown fields are rejected. The row also says where the
    values live: the `coins` array and `coin_count` in `LevelDef`, and, in
    `XY_FIELDS`, which struct member each key is (`FLOAT_AT("x", CoinPlacement, x)`).
-2. `serializer_load_schema()` (same file) walks every row of the table and
+2. `serializer_load_schema()` (`src/shared/serializer_load.c`) walks every row of the table and
    copies the values into `LevelDef.coins`. There is no coin-specific loading
    code: one loop serves every `[[array]]` of tables, and the same loop reads
    the level-wide keys (`ROOT_INT("music_volume", music_volume, 0)`),
@@ -123,13 +123,15 @@ never free it.
 #define MAX_TOKENS 32
 #define TOKEN_SCORE 250
 typedef struct { float x, y; int active; } Token;
+IntRect token_get_hitbox(const Token *token);
 void tokens_render(const Token *items, int count, Texture2D *texture, int camera_x);
 ```
 
-Implement `tokens_render()` by following `coins_render()` in
-`src/collectibles/coin.c`: skip inactive entries, build a 16×16 destination,
-subtract `camera_x` and draw the borrowed texture. The Makefile discovers a
-new `.c` in `src/collectibles/` automatically.
+Implement `token_get_hitbox` (`COIN_DISPLAY_W` × `COIN_DISPLAY_H` at
+`(int)token->x, (int)token->y`) and `tokens_render()` by following
+`coins_render()` in `src/collectibles/coin.c`: skip inactive entries, build a
+16×16 destination, subtract `camera_x` and draw the borrowed texture. The
+Makefile discovers a new `.c` in `src/collectibles/` automatically.
 
 ## 3. Add data and round-trip support
 
@@ -190,14 +192,13 @@ stale hitbox cannot collect an item at the previous location.
 The simulation advances in fixed 1/60 s steps, so `game_collide()` runs once
 per step, not once per rendered frame. Keep pickup logic free of frame timing.
 
-Add Token hitboxes to `draw_collision_boxes()` in `src/core/debug.c`. Prefer
-the entity's `_get_hitbox` helper when it has one, so the box you see is the
-box collision uses:
+Add Token hitboxes to `draw_collision_boxes()` in `src/core/debug.c`. Use
+`token_get_hitbox` so the box you see is the box collision uses:
 
 ```c
 for (int i = 0; i < gs->world.token_count; i++)
     if (gs->world.tokens[i].active)
-        outline((IntRect){(int)gs->world.tokens[i].x, (int)gs->world.tokens[i].y, 16, 16},
+        outline(token_get_hitbox(&gs->world.tokens[i]),
                 cam, (Color){255, 255, 0, 255});
 ```
 
@@ -251,10 +252,12 @@ placement struct. Follow the existing `ENT_COIN` code in each place:
 |------|-------------|
 | `entity_meta.c` | Besides the row above, put `ENT_TOKEN` in `s_palette_order`, the order the palette lists types in |
 | `undo.h` | Add `TokenPlacement token;` to the `PlacementData` union |
-| `properties_entities.c` | Write `draw_token_properties()` with x/y fields that call `editor_commit_change()`, and point `[ENT_TOKEN]` at it in `s_property_panels` (`properties.c`) |
+| `snapshot_equal.c` | Add an `ENT_TOKEN` case to `placement_same()` (`switch (type)` has no `default:`) so undo/redo compare Token snapshots |
+| `properties_entities.c` | Follow `ENT_COIN`: register `[ENT_TOKEN] = ROWS_FOR(s_xy_rows, tokens)` in `s_row_tables` (and extend its `_Static_assert` on `TokenPlacement` layout) and point `[ENT_TOKEN]` at `draw_table_properties()` in `s_property_panels` (`properties.c`) so single and multi-selection editing work automatically |
 | `hit_test.c` | Add a bounds case to `editor_entity_bounds()` and put `ENT_TOKEN` into `s_hit_order`, which is the exact reverse of the canvas draw order |
-| `canvas.c` | Put `ENT_TOKEN` into `s_pickup_sprites` just after `ENT_COIN`: `render_sprites()` draws each token in the box from `editor_entity_bounds()`, with the sprite from its `s_entity_meta` row |
+| `canvas.c` | Put `ENT_TOKEN` into `s_pickup_sprites` just after `ENT_COIN` (enemies and hazards go in `s_hazard_and_enemy_sprites`): `render_sprites()` draws each token in the box from `editor_entity_bounds()`, with the sprite from its `s_entity_meta` row |
 | `tools_bounds.c`, `tools_place.c` | Clamp case in `editor_clamp_placement()` and move case in `editor_move_placement()` (drag, nudge and paste all move through it); defaults in `default_placement()` |
+| `editor_handles.c` | Patrol ranges and tile resize handles (no case needed for a fixed-size Token, whose switches have `default:`, but patrolling or tile-counted enemies/hazards belong here) |
 | `editor_session.c` | Add `EDITOR_HASH_ARRAY` for tokens to the document hash so the dirty marker sees Token edits |
 
 You do not have to remember the switches: they have no `default:` case, so
@@ -378,6 +381,6 @@ find for you unless it says so.
 - [ ] **Smooth drawing:** `MOVER_<ENTITIES>` in `GameMoverKind` (`src/core/game_movers.h`), its `s_movers` row and `PREV_HOLDS` line (`src/core/game_movers.c`), and its array in `GameMoverPrev` (`src/game.h`)
 - [ ] **Drawing:** `render_<entities>()`, drawing what `game_movers_shown()` returns, and its `s_render_layers` row in `src/render/game_render.c`, with the rows after it renumbered and the manual's [render order](../architecture/#render-order-back-to-front) table to match
 - [ ] **Sprite:** a `Texture2D *` slot in `TextureResources` (`src/game_assets.h`) and a row in `s_required_textures` or `s_optional_textures` (`src/core/game_resources.c`); an optional one also needs its `REQUIRE(...)` row in `game_resources_missing_level_texture()`, so a level that uses it does not start without the sprite
-- [ ] **Editor** (section 5): the `ENT_*` value and texture field (`src/editor/editor.h`), the `s_entity_meta` row and palette slot (`entity_meta.c`), `LOAD_TEX` / `DESTROY_TEX` (`editor_textures.c`), undo union, property panel, hit test, canvas, tools (whose move case also moves pasted copies) and document hash
+- [ ] **Editor** (section 5): the `ENT_*` value and texture field (`src/editor/editor.h`), the `s_entity_meta` row and palette slot (`entity_meta.c`), `LOAD_TEX` / `DESTROY_TEX` (`editor_textures.c`), undo union, `placement_same()` (`snapshot_equal.c`), property panel (`s_row_tables` / `s_property_panels`), hit test, canvas (`s_hazard_and_enemy_sprites` in `canvas.c`), `editor_handles.c` (for patrolling/tile-sized types), tools (whose move case also moves pasted copies) and document hash
 - [ ] **Tests and the manual** (section 6): a fixture in `tests/fixtures/runtime/` that the gameplay tests step through, and the pages that list every enemy; then `make builder test CC=clang`, `make validate-levels`, `make docs-drift`
 - [ ] Add `debug_log()` calls for significant events, then play it with `make run-level-debug LEVEL=...` and check the hitboxes match the sprite

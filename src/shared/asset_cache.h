@@ -51,13 +51,13 @@
 #define ASSET_CACHE_PATH_SIZE 64
 
 /*
- * How many entries the cache can hold. One game holds at most 51 (8
- * background layers, 4 fog layers, 32 platform tiles, a floor tileset, two
- * water strips, the player sheet, the HUD icon, the music and the font;
- * level_resources.c checks this at compile time), and the start menu's logo
- * and confirm sound make 53. The rest is room for the previous level's idle
- * entries. When the table is full, acquire unloads the idle entries to make
- * room.
+ * How many entries the cache can hold. One game holds at most 58 (8
+ * background layers, 8 foreground layers, 4 fog layers, 32 platform tiles,
+ * a floor tileset, the default water strip, the player sheet, the HUD icon,
+ * the music and the font; level_resources.c checks this at compile time), and
+ * the start menu's logo and confirm sound make 60. The rest is room for the
+ * previous level's idle entries. When the table is full, acquire unloads the
+ * idle entries to make room.
  */
 #define ASSET_CACHE_MAX 64
 

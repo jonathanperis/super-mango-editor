@@ -65,8 +65,10 @@ void blue_flames_update(BlueFlame *blue_flames, int count, float dt)
             f->vy += BLUE_FLAME_RISE_DECEL * dt;
             f->y  += f->vy * dt;
 
-            /* Transition to flipping when velocity reaches zero (apex) */
-            if (f->vy >= 0.0f) {
+            /* Transition to flipping at BLUE_FLAME_APEX_Y, or when upward
+             * velocity runs out before reaching it. */
+            if (f->y <= BLUE_FLAME_APEX_Y || f->vy >= 0.0f) {
+                if (f->y < BLUE_FLAME_APEX_Y) f->y = BLUE_FLAME_APEX_Y;
                 f->vy    = 0.0f;
                 f->state = BLUE_FLAME_FLIPPING;
                 f->timer = 0.0f;

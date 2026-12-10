@@ -3,7 +3,8 @@
  *
  * Fog textures are loaded from level-defined paths (fog_layers in LevelDef),
  * chosen at random, and panned slowly across the logical canvas. Each wave
- * lasts 6–10 s. The image is rendered at 2× the canvas width so its edges
+ * lasts 6–10 s at default speed 1.0, scaled by the layer's speed (clamped
+ * to 2–30 s). The image is rendered at 2× the canvas width so its edges
  * are always outside the viewport — you only ever see a cropped interior
  * portion drifting past. The next wave always starts 1 s before the current
  * one ends.
@@ -19,9 +20,11 @@
 /* Tuning constants                                                    */
 /* ------------------------------------------------------------------ */
 
-/* Total pan duration range for one fog wave, in seconds */
-#define FOG_DURATION_MIN  6.0f
-#define FOG_DURATION_MAX  10.0f
+/* Total pan duration range for one fog wave, in seconds, and safety clamps */
+#define FOG_DURATION_MIN        6.0f
+#define FOG_DURATION_MAX       10.0f
+#define FOG_DURATION_CLAMP_MIN  2.0f
+#define FOG_DURATION_CLAMP_MAX 30.0f
 
 /*
  * Maximum alpha applied to the fog overlay (0 = invisible, 255 = opaque).
@@ -79,11 +82,16 @@ static void fog_spawn(FogSystem *fog)
         inst->dir = (game_random_cosmetic() % 2) ? +1 : -1;
 
         /*
-         * Random duration between FOG_DURATION_MIN and FOG_DURATION_MAX.
-         * Scale the reproducible unit interval to the desired duration range.
+         * Random duration between FOG_DURATION_MIN and FOG_DURATION_MAX,
+         * scaled by the chosen texture's drift speed and clamped so overlap
+         * waves never exhaust FOG_MAX.
          */
-        float t      = game_random_cosmetic_unit();
-        inst->duration = FOG_DURATION_MIN + t * (FOG_DURATION_MAX - FOG_DURATION_MIN);
+        float t    = game_random_cosmetic_unit();
+        float base = FOG_DURATION_MIN + t * (FOG_DURATION_MAX - FOG_DURATION_MIN);
+        float dur  = base / fog->speeds[inst->tex_index];
+        if (dur < FOG_DURATION_CLAMP_MIN) dur = FOG_DURATION_CLAMP_MIN;
+        if (dur > FOG_DURATION_CLAMP_MAX) dur = FOG_DURATION_CLAMP_MAX;
+        inst->duration = dur;
 
         /*
          * Starting x position for the pan.
@@ -109,6 +117,7 @@ static void fog_spawn(FogSystem *fog)
  * first fog wave.
  *
  * paths  : array of PNG file paths provided by the level definition.
+ * speeds : optional drift speed multipliers per layer (NULL or <= 0.0f = 1.0f).
  * count  : number of entries in paths; clamped to MAX_FOG_TEXTURES.
  *
  * Texture loading is non-fatal: a missing asset prints a warning and
@@ -119,7 +128,7 @@ static void fog_spawn(FogSystem *fog)
  * fog_update and fog_render become safe no-ops.
  */
 void fog_init(FogSystem *fog, AssetCache *cache,
-              const char (*paths)[64], int count)
+              const char (*paths)[64], const float *speeds, int count)
 {
     /*
      * No seeding here: main.c seeds the random generator at start-up (from
@@ -136,6 +145,7 @@ void fog_init(FogSystem *fog, AssetCache *cache,
     /* Zero-init all texture slots (NULL = no texture loaded) */
     for (int i = 0; i < MAX_FOG_TEXTURES; i++) {
         fog->textures[i]  = NULL;
+        fog->speeds[i]    = 1.0f;
         fog->first_row[i] = 0;
         fog->row_count[i] = 0;
     }
@@ -145,6 +155,7 @@ void fog_init(FogSystem *fog, AssetCache *cache,
     fog->tex_count = count;
 
     for (int i = 0; i < count; i++) {
+        fog->speeds[i] = (speeds && speeds[i] > 0.0f) ? speeds[i] : 1.0f;
         /*
          * Get the image from the asset cache, which decodes the PNG and
          * uploads it to GPU memory only the first time it is asked for.
@@ -311,6 +322,7 @@ void fog_cleanup(FogSystem *fog, AssetCache *cache)
     for (int i = 0; i < fog->tex_count; i++) {
         asset_cache_texture_release(cache, fog->textures[i]);
         fog->textures[i]  = NULL;
+        fog->speeds[i]    = 1.0f;
         fog->first_row[i] = 0;
         fog->row_count[i] = 0;
     }

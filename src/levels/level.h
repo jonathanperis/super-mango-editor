@@ -559,12 +559,13 @@ typedef struct {
     LevelLayer background_layers[MAX_BACKGROUND_LAYERS];
     int        background_layer_count;
 
-    /* Foreground layers (water/lava strip — rendered on top of floor/entities) */
+    /* Foreground layers (bottom sea-gap strips drawn in list order; speed
+     * scales WATER_SCROLL_SPEED, with 0.0 = default 1x; falls back to water.png) */
     LevelLayer foreground_layers[MAX_BACKGROUND_LAYERS];
     int        foreground_layer_count;
 
     /* Fog layers (atmospheric overlay textures that pan across the screen;
-     * their speed is reserved for future use, e.g. variable drift speed) */
+     * speed scales the drift rate, with 0.0 = default 1x over 6–10 s, clamped 2–30 s) */
     LevelLayer fog_layers[MAX_FOG_TEXTURES];
     int        fog_layer_count;
 

@@ -70,15 +70,18 @@ account shares (the personal site and each project at
 these keys, so the game treats stored values as untrusted input:
 
 - Keys are prefixed: `super-mango-profile-v2` (with read-only fallback to
-  `super-mango-profile-v1`) and one `super-mango-ghost-v1:<level path>` entry
-  per level with a time-trial ghost, all in `localStorage`. A ghost holds only
-  positions and sprite frames; the browser bridge rejects text with NUL or over
-  256 KB, `game_ghost_decode()` rejects any malformed field or sample count, and a
-  ghost whose level hash does not match the loaded level is ignored. A full or
-  denied storage only means the ghost is not saved. The game no longer uses
-  `sessionStorage`: Replay restarts the level inside the running page, so the
-  host pages read no boot intent (`tools/check_web_boot_contract.py` fails if
-  one reappears).
+  `super-mango-profile-v1`), one `super-mango-ghost-v1:<level path>` entry
+  per level with a time-trial ghost, and `super-mango-ghost-order-v1` (a JSON
+  array of those ghost keys in least-to-most-recent write order, used to evict
+  older ghosts first within the 1 MiB total ghost budget or when storage is
+  full; malformed values fall back to an empty list), all in `localStorage`. A
+  ghost holds only positions and sprite frames; the browser bridge rejects text
+  with NUL or over 256 KB, `game_ghost_decode()` rejects any malformed field or
+  sample count, and a ghost whose level hash does not match the loaded level
+  is ignored. A full or denied storage only means the ghost is not saved. The
+  game no longer uses `sessionStorage`: Replay restarts the level inside the
+  running page, so the host pages read no boot intent
+  (`tools/check_web_boot_contract.py` fails if one reappears).
 - Profiles hold only settings, key bindings and level progress; no credentials
   or personal data. The browser bridge rejects text containing NUL or larger
   than the fixed profile buffer, then `game_profile_decode()` parses it with

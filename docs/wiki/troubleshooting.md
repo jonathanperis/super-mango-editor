@@ -100,17 +100,21 @@ WebAssembly build stays the one that counts for a release
 
 ## `node` is really Bun
 
-**Symptom.** The JavaScript host tests in `make test`, or the syntax and
-WebAssembly checks in `make web`, fail or behave oddly although `node` is on
-`PATH`.
+**Symptom.** The JavaScript host tests in `make test`, or the JavaScript syntax
+and `WebAssembly.compile` checks in `tools/check_wasm_artifacts.py` (which run
+after `make web`, not inside `make web` itself), fail or behave oddly although
+`node` is on `PATH`.
 
 **Cause.** Some setups put a `node` wrapper on `PATH` that launches Bun. These
 checks need real Node.js.
 
-**Fix.** Point the Makefile at the real executable:
+**Fix.** Point `make test` at the real executable (Make exports the command-line
+override to child Python/Node processes), or pass `NODE` in the environment when
+running `tools/check_wasm_artifacts.py` standalone:
 
 ```sh
 make test NODE=/path/to/real/node
+NODE=/path/to/real/node python3 tools/check_wasm_artifacts.py
 ```
 
 ## Builds keep recompiling

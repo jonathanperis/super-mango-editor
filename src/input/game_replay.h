@@ -1,12 +1,12 @@
 /*
- * game_replay.h — Scripted key presses for smoke tests (--replay).
+ * game_replay.h — Scripted key presses for smoke tests (--replay-script).
  *
  * A replay script is a text file of lines "<frame> <action> <key>", for
  * example "120 tap jump": on simulation step 120, press and release Space.
  * game_replay_load reads the whole script once, when the game starts, and
  * game_replay_inject_events feeds each step its events, so a run is the
  * same every time.  Scripts live in replays/ (or --replay-dir) and are
- * named by --replay; see game_replay.c for the names it accepts.
+ * named by --replay-script; see game_replay.c for the names it accepts.
  */
 #pragma once
 
@@ -28,7 +28,7 @@ typedef struct GameReplayEvent {
 } GameReplayEvent;
 
 /*
- * game_replay_load — Parse the script --replay named, once at startup.
+ * game_replay_load — Parse the script --replay-script named, once at startup.
  *
  * Does nothing (returns 0) when no replay was asked for.  Otherwise it
  * allocates gs->screen.replay_events with calloc; the GameState owns that

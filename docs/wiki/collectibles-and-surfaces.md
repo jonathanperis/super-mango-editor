@@ -197,17 +197,18 @@ brick_count = 8   # number of 16×16 brick tiles (1–16)
 **File:** `src/surfaces/bouncepad.c` / `bouncepad.h`  
 **Sprites:** `bouncepad_small.png`, `bouncepad_medium.png` (wood), `bouncepad_high.png`  
 **Sheet:** 144×48 px, 3 columns × 1 row — Frame 0: extended, Frame 1: mid-compress, Frame 2: compressed (default idle state)  
-**Behaviour:** Spring pad that launches the player upward on landing. Plays a 3-frame squash/release animation (2→1→0, 80 ms/frame) then resets to idle. A pad is a part of the floor that bounces, not a box: a player launches when their feet reach the floor and their physics box overlaps the art columns (`BOUNCEPAD_ART_X` to `+ BOUNCEPAD_ART_W`; `bouncepad_launches()`), and the `--debug` overlay outlines that strip on the floor's top pixel row (`bouncepad_trigger_rect()`). The small, medium and high pads stay in their three `GameState` arrays; `player_update` receives them as `BouncepadList` views (pointer + count) and reports the landed pad as a flat index across the lists, so nothing is copied per frame.
+**Behaviour:** Spring pad that launches the player upward on landing. Plays a 3-frame squash/release animation (2→1→0, 80 ms/frame) then resets to idle. A pad is a part of the floor that bounces, not a box: a player launches when their feet reach the floor and their physics box overlaps the art columns (`BOUNCEPAD_ART_X` to `+ BOUNCEPAD_ART_W`; `bouncepad_launches()`), and the `--debug` overlay outlines that strip on the floor's top pixel row (`bouncepad_trigger_rect()`). The small, medium and high pads stay in their three `GameState` arrays; `player_update` receives them as `BouncepadList` views (pointer + count) and reports the landed pad via `PlayerLanding.bouncepad_list` and `bouncepad_index`, so nothing is copied per frame.
 
 | Constant | Value | Description |
 |----------|-------|-------------|
-| `BOUNCEPAD_W/H` | 48 | Display size in logical px |
+| `BOUNCEPAD_W` | 48 | Display and placement width in logical px |
+| `BOUNCEPAD_H` | 48 | Uncropped sprite-sheet frame height in px |
 | `BOUNCEPAD_VY_SMALL` | −380.0 | Usual launch impulse for green pad (the loader uses each pad's authored `launch_vy` as written; it must be `JUMP_VY` (−325) or stronger) |
 | `BOUNCEPAD_VY_MEDIUM` | −536.25 | Launch impulse for wood pad |
 | `BOUNCEPAD_VY_HIGH` | −700.0 | Launch impulse for red pad |
 | `BOUNCEPAD_FRAME_MS` | 80 | ms per animation frame during release |
 | `BOUNCEPAD_SRC_Y` | 14 | Art starts at row 14 (transparent above) |
-| `BOUNCEPAD_SRC_H` | 18 | Art height = rows 14–31 |
+| `BOUNCEPAD_SRC_H` | 18 | Cropped art height and display/placement height (`BOUNCEPAD_W × BOUNCEPAD_SRC_H` = 48×18 px; rows 14–31) |
 | `BOUNCEPAD_ART_X` | 16 | Art starts at col 16 (transparent outside) |
 | `BOUNCEPAD_ART_W` | 16 | Hitbox width = cols 16–31 |
 | `MAX_BOUNCEPADS_SMALL` | 16 | Small bouncepad slots |
@@ -237,7 +238,7 @@ pad_type  = "RED"
 
 **File:** `src/surfaces/rail.c` / `rail.h`  
 **Sprite:** `assets/sprites/surfaces/rail.png` — 64×64 px, 4×4 grid of 16×16 bitmask tiles  
-**Behaviour:** A path of interconnected tiles that spike blocks and float platforms ride along. Each tile has a bitmask of connection directions (N/E/S/W) that drives the correct sprite selection. Objects riding a rail store a float `t ∈ [0, tile_count)` and call `rail_get_world_pos()` each step. `w` and `h` are 2–128 tiles and a `RECT` loop has at most 128 tiles. At an open (`HORIZ`) end without a cap, a spike block detaches and falls; float platforms always bounce. A rider's `speed` must be above 0 and at most `MAX_RAIL_SPEED` (30 tiles/s).
+**Behaviour:** A path of interconnected tiles that spike blocks and float platforms ride along. Each tile has a bitmask of connection directions (N/E/S/W) that drives the correct sprite selection. Objects riding a rail store a float `t ∈ [0, tile_count)` and call `rail_get_world_pos()` each step. `w` is 2–128 tiles; for `RECT` rails, `h` is also 2–128 tiles and a `RECT` loop has at most 128 tiles (`HORIZ` ignores `h`). At an open (`HORIZ`) end without a cap, a spike block detaches and falls; float platforms always bounce. A rider's `speed` must be above 0 and at most `MAX_RAIL_SPEED` (30 tiles/s).
 
 | Constant | Value | Description |
 |----------|-------|-------------|
@@ -263,7 +264,7 @@ end_cap = 0        # HORIZ only: 0 = open end (spike block detaches), 1 = bounci
 
 **File:** `src/surfaces/vine.c` / `vine.h`  
 **Sprites:** `assets/sprites/surfaces/vine_green.png`, `assets/sprites/surfaces/vine_brown.png` — 16×48 px per tile  
-**Behaviour:** Press Up while overlapping to grab (without holding Jump), then Up/Down to climb and Left/Right to drift. Jump dismounts; leaving the grab area also detaches.
+**Behaviour:** Press Up while overlapping to grab (without holding Jump), then Up/Down to climb and Left/Right to drift. Reaching the top clamps vertically rather than detaching; Jump dismounts, moving horizontally out of the grab box detaches, and falling past the bottom detaches only when `vy >= 0` (so climbing upward from the bottom never releases).
 
 | Constant | Value | Description |
 |----------|-------|-------------|

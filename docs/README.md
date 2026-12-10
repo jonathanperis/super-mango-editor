@@ -25,9 +25,9 @@ run frozen install, `bun audit`, lint, build and `check-site`.
 | `bun run dev` | Start development server at `/` |
 | `bun run lint` | Run `astro check` |
 | `bun run drift` | Run `make docs-drift`, including generated freshness and roadmap checks |
-| `bun run build` | Build the production site to `docs/out/` at the domain root |
+| `bun run build` | Build the production site to `docs/out/` with base `/super-mango-editor/` |
 | `bun run check-site` | Run `tools/check_docs_site.py` (built routes, Markdown content, links, anchors, metadata, sitemap and the landing-page CSP) and `tests/docs_checks_test.py` |
-| `bun run preview` | Serve the production build; open `/` |
+| `bun run preview` | Serve the production build; open `/super-mango-editor/` |
 
 For a documentation change, from the repository root:
 
@@ -101,9 +101,9 @@ make web
 cd docs
 bun run build
 cd ..
-cp out/super-mango{,-debug}.{html,js,wasm,data} docs/out/
+cp out/super-mango.{html,js,wasm,data} out/super-mango-debug.html docs/out/
 cd docs
-bun run preview
+bun run preview   # open /super-mango-editor/
 ```
 
 Reassemble after rebuilding Astro, which replaces its output. Touch-control code

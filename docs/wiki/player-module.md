@@ -82,12 +82,19 @@ again from the list and the index alone. `dt` is always `GAME_FIXED_STEP`, so
 jump arcs come out the same at any display rate.
 
 Inside `player_update` the order is: climbing (returns early while on a
-climbable), gravity, horizontal motion, position integration, platform and
-float-platform landing, bridge, spike-platform top and ceiling, floor and
-bouncepad collision, world bounds, jump buffer/coyote timers, then animation.
-The floor check holds a player whose feet were already below the floor top
-inside a floor gap between that gap's edges, so they keep falling instead of
-being lifted back onto the grass.
+climbable; bottom-detach is guarded by `vy >= 0` so climbing upward does not
+release), gravity, horizontal motion, position integration, platform and
+float-platform landing (when `vy >= 0`, pre-scanning `prev_fp_landed_idx`
+stay-on before lower crossing surfaces so a descending rail platform keeps its
+rider), bridge, spike-platform top and ceiling, floor and bouncepad collision
+(snapping to ground only when `vy >= 0`), world bounds, jump buffer/coyote
+timers, support cleanup (clearing `float_platform` / `bridge` landing indices
+whenever `!on_ground`, `vy != 0`, or feet left the surface after a nearer landing
+or buffered jump), then animation. The floor check holds a player whose feet
+were already below the floor top inside a floor gap between that gap's edges,
+so they keep falling instead of being lifted back onto the grass. While
+climbing, `player_handle_input` also refreshes `is_running` / `air_is_running`
+each step and restores `move_dir` on jump-off.
 
 ---
 
