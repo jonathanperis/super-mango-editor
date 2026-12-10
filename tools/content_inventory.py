@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 KIB = 1024
 # Raw playable assets (not compressed transfer size), and the generated QOA
 # sounds among them (tools/gen_sounds.py). Each is the total when it was set
-# (158 KiB and 80 KiB) plus some room, so a forgotten large file fails
+# (116 KiB and 80 KiB) plus some room, so a forgotten large file fails
 # `make asset-budget` instead of quietly growing every download. Raise them
 # deliberately, with the reason in the commit message.
-ASSET_BUDGET = 220 * KIB
+ASSET_BUDGET = 160 * KIB
 SOUND_BUDGET = 120 * KIB
 
 

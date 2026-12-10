@@ -67,7 +67,8 @@ It also runs the Python tests of the build and docs tools:
 `tests/gen_compile_commands_test.py` (the compile database),
 `tests/roadmap_quality_test.py`, `tests/import_raygui_icons_test.py`,
 `tests/bench_test.py` (the `make bench` budget check),
-`tests/snes_budget_test.py` (the `make snes-budget` audit check), and the
+`tests/snes_budget_test.py` (the `make snes-budget` audit check),
+`tests/optimize_pngs_test.py` (lossless indexed PNG encoding and `--check`), and the
 parser encoding probe `tests/parser_validator_test.py`. (`make validate-levels`
 runs one more, `tests/schema_parity_test.py`, which compares the level schema in
 `tools/validate_levels.py` with the C table that `level-check --dump-schema` prints.) The
