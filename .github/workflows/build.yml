@@ -761,8 +761,8 @@ jobs:
         shell: pwsh
         env:
           # renovate-attachment: datasource=github-release-attachments depName=pal1000/mesa-dist-win
-          MESA_VERSION: 26.0.8
-          MESA_SHA256: a438c26c2752726916e455f9ad121f8a7e3cfecf8626251abf8e5b3e129d8497
+          MESA_VERSION: 26.3.1
+          MESA_SHA256: 64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'mesa.7z'
           $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_VERSION/mesa3d-$env:MESA_VERSION-release-msvc.7z"
