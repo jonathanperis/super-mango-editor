@@ -38,5 +38,5 @@ void spike_platforms_render(const SpikePlatform *sps, int count,
                             Texture2D *tex,
                             int cam_x);
 
-/* Return the full bounding rectangle in world space (for landing check). */
+/* Return the elevated damage hitbox in world space. */
 IntRect spike_platform_get_rect(const SpikePlatform *sp);

@@ -4,7 +4,7 @@
  * Each spider walks back and forth inside a fixed patrol range on the
  * ground floor.  It reverses direction at the patrol boundaries, and its
  * sprite is flipped horizontally to face the direction of travel.
- * No player collision is handled here; that comes in a later pass.
+ * No player collision is handled here; game_collision checks overlaps.
  */
 #include "spider.h"
 #include "../game_constants.h"      /* FLOOR_Y, GAME_W, FLOOR_GAP_W */
@@ -41,6 +41,8 @@ void spiders_update(Spider *spiders, int count, float dt,
 void spiders_render(const Spider *spiders, int count,
                     Texture2D *tex, int cam_x)
 {
+    if (!tex) return;
+
     for (int i = 0; i < count; i++) {
         const Spider *s = &spiders[i];
 
@@ -48,7 +50,7 @@ void spiders_render(const Spider *spiders, int count,
          * Source rect: the 10-px tall art band of the current frame.
          *   x = frame_index × SPIDER_FRAME_W  — selects the correct column.
          *   y = SPIDER_ART_Y (22)              — skips the transparent top.
-         *   w = SPIDER_FRAME_W (48)            — full frame width.
+         *   w = SPIDER_FRAME_W (64)            — full frame width.
          *   h = SPIDER_ART_H  (10)             — only the visible art rows.
          */
         IntRect src = {

@@ -70,6 +70,12 @@
 #define PLAYER_KNOCKBACK_GRAB_LOCK  0.25f
 
 /*
+ * PLAYER_JUMP_GRAB_LOCK — seconds after jump-dismounting a climbable during
+ * which holding Up cannot immediately snap back onto a climbable.
+ */
+#define PLAYER_JUMP_GRAB_LOCK       0.20f
+
+/*
  * AnimState — which animation sequence is currently playing.
  * The value maps directly to the sheet row (see ANIM_ROW[] in player.c).
  */
@@ -126,6 +132,7 @@ typedef struct {
     float air_accel_run;       /* air acceleration (run arc, less control) (px/s²)*/
     float air_friction;        /* passive air drag when no key held (px/s²)       */
     float     hurt_timer;        /* seconds remaining of invincibility blink; 0 = normal */
+    float     climb_grab_cooldown; /* seconds after jump-dismount before re-grab */
     float     spawn_x;          /* level-defined spawn x (platform top-left)           */
     float     spawn_y;          /* level-defined spawn y (platform top; adjusted by -h + PLAYER_FLOOR_SINK) */
     IntRect      frame;   /* source rect: which part of the sheet to draw */

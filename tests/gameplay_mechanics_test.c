@@ -292,7 +292,7 @@ static int blue_flame_erupts_on_a_cycle_and_burns(void)
     CHECK(abs(began[BLUE_FLAME_RISING][1] - began[BLUE_FLAME_WAITING][0] - 90) <= 1);
     /* v²/2a = 189 px of rise, well above the tallest pillar. */
     CHECK(NEAR(start_y - apex_y, 550.0f * 550.0f / (2.0f * 800.0f), 6.0f));
-    CHECK(apex_y < BLUE_FLAME_APEX_Y + 60.0f);
+    CHECK(apex_y < 120.0f);
 
     /* Burns at the apex... */
     for (int n = 0; flame->state != BLUE_FLAME_FLIPPING && n < 10 * STEPS_PER_SECOND; n++)
@@ -607,6 +607,17 @@ static int open_rail_block_start_step(int reduced_motion, GameWorld *end_state)
     return started;
 }
 
+/* Field-by-field comparison so struct padding cannot cause false mismatches. */
+static int spike_block_equal(const SpikeBlock *a, const SpikeBlock *b)
+{
+    return a->t == b->t && a->speed == b->speed && a->direction == b->direction &&
+           a->waiting == b->waiting && a->detached == b->detached &&
+           a->fall_vx == b->fall_vx && a->fall_vy == b->fall_vy &&
+           a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h &&
+           a->active == b->active && a->spin_angle == b->spin_angle &&
+           a->rail == b->rail;
+}
+
 /* Reduced motion changes how the camera moves, and nothing else: the same
  * input gives the same run, step for step, with the setting on or off. */
 static int reduced_motion_does_not_change_the_run(void)
@@ -617,7 +628,9 @@ static int reduced_motion_does_not_change_the_run(void)
     int reduced_step = open_rail_block_start_step(1, &reduced);
     CHECK(normal_step >= 0);
     CHECK(normal_step == reduced_step);
-    CHECK(memcmp(normal.spike_blocks, reduced.spike_blocks, sizeof(normal.spike_blocks)) == 0);
+    CHECK(normal.spike_block_count == reduced.spike_block_count);
+    for (int i = 0; i < normal.spike_block_count; i++)
+        CHECK(spike_block_equal(&normal.spike_blocks[i], &reduced.spike_blocks[i]));
     CHECK(normal.player.x == reduced.player.x && normal.player.y == reduced.player.y);
     /* The cameras did differ, or this test proved nothing. */
     CHECK(normal.camera.x != reduced.camera.x ||
@@ -996,8 +1009,64 @@ static int bridge_crumbles_under_the_player(void)
     stand_at(&gs, bridge->x);
     gs.world.camera.x = bridge->x - 100.0f;
     CHECK(mechanics_frames(&gs, 2) == 2);
+
+    /* GI-01: span support keeps holding the player when center is over a fallen
+     * brick while an edge overlaps an intact neighbour brick. */
+    bridge->bricks[0].active = 1;
+    bridge->bricks[0].falling = 0;
+    bridge->bricks[1].active = 0;
+    CHECK(!bridge_has_solid_at(bridge, bridge->x + 1.0f * BRIDGE_TILE_W + 8.0f));
+    CHECK(bridge_has_solid_span(bridge,
+                                bridge->x + 0.5f * BRIDGE_TILE_W,
+                                bridge->x + 1.5f * BRIDGE_TILE_W));
 done:
     game_cleanup(&gs);
+    return failed;
+}
+
+static int water_fish_edge_and_socd_climb_cooldown(void)
+{
+    int failed = 0;
+
+    /* GI-09: water_update wraps cleanly and reload handles NULL/"" fallback. */
+    Water w = {0};
+    CHECK(water_init(&w, NULL) == 0 && w.texture == w.default_strip && w.default_strip != NULL);
+    water_update(&w, 100.0f);
+    CHECK(w.scroll_x >= 0.0f && w.scroll_x < (float)WATER_PERIOD);
+    water_reload_texture(&w, NULL, "assets/no-such-water-strip.png");
+    CHECK(w.texture == w.default_strip);
+    water_reload_texture(&w, NULL, "assets/sprites/foregrounds/lava.png");
+    CHECK(w.level_strip != NULL && w.texture == w.level_strip);
+    water_reload_texture(&w, NULL, "");
+    CHECK(w.level_strip == NULL && w.texture == w.default_strip);
+    water_render(&w);
+    water_cleanup(&w, NULL);
+    CHECK(w.texture == NULL);
+
+    /* Fish patrolling past world bounds clamps within [0, world_w - FISH_RENDER_W]. */
+    Fish edge_fish = {.x = 400.0f, .y = 260.0f, .vx = 100.0f,
+                      .patrol_x0 = -20.0f, .patrol_x1 = 500.0f, .water_y = 260.0f,
+                      .jump_timer = 10.0f};
+    fish_update(&edge_fish, 1, 0.2f, 400);
+    CHECK(edge_fish.x <= (float)(400 - FISH_RENDER_W) && edge_fish.vx < 0.0f);
+
+    /* GI-16 & GI-17: neutral SOCD cancels opposing left+right, and jump dismount
+     * prevents immediate frame-1 climb regrab while Up stays held. */
+    const VineDecor vine = {100.0f, 80.0f, 5, VINE_GREEN};
+    const PlayerSurfaces surf = {.vines = &vine, .vine_count = 1, .world_w = GAME_W};
+    Player p = {0};
+    p.w = PLAYER_FRAME_W; p.h = PLAYER_FRAME_H;
+    player_apply_default_physics(&p);
+    p.x = 92.0f; p.y = 100.0f;
+    player_handle_input(&p, NULL, PLAYER_INPUT_LEFT | PLAYER_INPUT_RIGHT, 0, &surf);
+    CHECK(p.move_dir == 0);
+    player_handle_input(&p, NULL, PLAYER_INPUT_UP, 0, &surf);
+    CHECK(p.on_vine == 1);
+    player_handle_input(&p, NULL, PLAYER_INPUT_JUMP, 0, &surf);
+    CHECK(p.on_vine == 0 && p.climb_grab_cooldown > 0.0f);
+    player_handle_input(&p, NULL, PLAYER_INPUT_UP, 0, &surf);
+    CHECK(p.on_vine == 0);
+done:
     return failed;
 }
 
@@ -1626,6 +1695,31 @@ static int parallax_scrolls_and_wraps(void)
     parallax_render(&ps, 0);
     EndDrawing();
     CHECK(texture_take_switches() == 1);
+
+    /* Partial opaque bottom band (opaque_from_row > 0) trims only the occluded
+     * lower rows of sky_blue behind clouds_mg_1.png, keeping visible rows above. */
+    const char partial_paths[2][64] = {"assets/sprites/backgrounds/sky_blue.png",
+                                       "assets/sprites/backgrounds/clouds_mg_1.png"};
+    const float partial_speeds[2] = {0.0f, 0.5f};
+    parallax_cleanup(&ps, NULL);
+    parallax_init_from_def(&ps, NULL, partial_paths, partial_speeds, 2);
+    CHECK(ps.count == 2);
+    CHECK(ps.layers[1].opaque_from_row > 0 && ps.layers[1].opaque_from_row < ps.layers[1].tex_h);
+    CHECK(ps.layers[0].row_count > 0 && ps.layers[0].row_count < ps.layers[0].tex_h);
+
+    /* Sparse horizontal layer (clouds_lonely: first_col=213, col_count=89):
+     * when scrolled offscreen-left at cam_x so the leftmost wrapped tile ends
+     * at <= 0, only the next wrapped tile (or 0 draws if none reaches >= 0) draws. */
+    const char sparse_paths[1][64] = {"assets/sprites/backgrounds/clouds_lonely.png"};
+    const float sparse_speeds[1] = {1.0f};
+    parallax_cleanup(&ps, NULL);
+    parallax_init_from_def(&ps, NULL, sparse_paths, sparse_speeds, 1);
+    CHECK(ps.count == 1 && ps.layers[0].first_col > 0);
+    (void)texture_take_switches();
+    BeginDrawing();
+    parallax_render(&ps, ps.layers[0].first_col + ps.layers[0].col_count);
+    EndDrawing();
+    CHECK(texture_take_switches() == 1);
 done:
     parallax_cleanup(&ps, NULL);
     if (!failed && ps.count != 0) failed = 1;
@@ -1726,6 +1820,7 @@ int main(int argc, char **argv)
         CASE(bird_hitbox_rides_the_sine_wave),
         CASE(bird_variant_uses_its_spec),
         CASE(bridge_crumbles_under_the_player),
+        CASE(water_fish_edge_and_socd_climb_cooldown),
         CASE(bridge_ignores_a_player_on_another_surface),
         CASE(buffered_jump_off_moving_surface_leaves_support),
         CASE(downward_float_platform_stay_on_beats_nearby_lower_surface),
@@ -1744,6 +1839,9 @@ int main(int argc, char **argv)
         CASE(thin_modules_cover_their_branches),
         CASE(hud_frame_matches_its_snapshot),
         CASE(level_frame_matches_its_snapshot),
+        CASE(fog_and_water_frame_matches_its_snapshot),
+        CASE(bridge_and_climb_frame_matches_its_snapshot),
+        CASE(overlay_frame_matches_its_snapshot),
 #undef CASE
     };
     int listing = argc > 1 && strcmp(argv[1], "--list") == 0;

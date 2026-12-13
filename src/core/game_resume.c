@@ -9,6 +9,7 @@
  */
 #include "game_resume.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "game_checkpoint.h"
@@ -56,6 +57,13 @@ static int resume_fits_level(const GameState *gs, const LevelDef *def, const Gam
     float start_x, start_y;
     level_effective_spawn(def, &start_x, &start_y);
 
+    /* Enforce bounds directly so invalid resumes fail even if a caller
+     * constructs GameResume without game_profile_decode(). */
+    if (resume->legacy_screen < 0 || resume->lives < 0 || resume->lives > MAX_LIVES ||
+        resume->score < 0 || resume->level_score_start < 0 || resume->score_life_next < 0 ||
+        !isfinite(resume->elapsed) || resume->elapsed < 0.0f)
+        return 0;
+
     /* No coin index the level does not place. */
     for (int i = gs->world.coin_count; i < 64; i++)
         if (resume->coins & ((uint64_t)1 << i)) return 0;
@@ -89,6 +97,9 @@ int game_resume_apply(GameState *gs, const GameResume *resume)
 {
     const LevelDef *def = (const LevelDef *)gs->world.runtime.current_level;
     if (!def || !resume || !gs->screen.profile_level_key[0] ||
+        resume->legacy_screen < 0 || resume->lives < 0 || resume->lives > MAX_LIVES ||
+        resume->score < 0 || resume->level_score_start < 0 || resume->score_life_next < 0 ||
+        !isfinite(resume->elapsed) || resume->elapsed < 0.0f ||
         strcmp(resume->path, gs->screen.profile_level_key) != 0 ||
         resume->level_hash != gs->world.source_level_hash ||
         !resume_fits_level(gs, def, resume)) return -1;

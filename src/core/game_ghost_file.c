@@ -249,14 +249,14 @@ int game_ghost_encode(const GameGhostTrack *track, char *text, size_t capacity)
         track->count < 1 || track->count > GHOST_MAX_STEPS || !track->samples ||
         !isfinite(track->time) || track->time < 0.0f || track->time > GHOST_TIME_MAX ||
         !ghost_time_matches_steps(track->time, track->count)) return -1;
-    /* The key passed game_profile_key_valid, which refuses quotes,
-     * backslashes and control characters, so it needs no TOML escaping. */
     if (append(text, capacity, &used,
                "# Super Mango ghost run: one sample per fixed 1/60 s step.\n"
                "# A sample is 10 hex digits: x + %d, y + %d, sprite cell.\n"
-               "format_version = %d\nlevel = \"%s\"\nlevel_hash = \"%016llx\"\n"
-               "time = %.9g\nsteps = %d\nframes = [\n",
-               GHOST_COORD_OFFSET, GHOST_COORD_OFFSET, GHOST_FORMAT_VERSION, track->level,
+               "format_version = %d\nlevel = ",
+               GHOST_COORD_OFFSET, GHOST_COORD_OFFSET, GHOST_FORMAT_VERSION) ||
+        game_profile_append_quoted(text, capacity, &used, track->level) ||
+        append(text, capacity, &used,
+               "\nlevel_hash = \"%016llx\"\ntime = %.9g\nsteps = %d\nframes = [\n",
                (unsigned long long)track->level_hash, (double)track->time, track->count)) return -1;
     for (int i = 0; i < track->count; i++) {
         const GhostSample *s = &track->samples[i];

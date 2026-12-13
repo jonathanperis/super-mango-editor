@@ -10,6 +10,7 @@
 #include <stdio.h>
 
 #include "circular_saw.h"
+#include "../core/entity_utils.h" /* on_screen_x */
 #include "../game_constants.h" /* FLOOR_Y, TILE_SIZE, GAME_W */
 
 /* ------------------------------------------------------------------ */
@@ -67,12 +68,8 @@ void circular_saws_render(const CircularSaw *saws, int count,
         const CircularSaw *s = &saws[i];
         if (!s->active) continue;
 
-        /*
-         * Off-screen culling — skip saws entirely outside the viewport.
-         * SAW_DISPLAY_W is added as a margin on each side.
-         */
-        if (s->x + s->w < (float)cam_x ||
-            s->x > (float)(cam_x + GAME_W))
+        /* Off-screen culling — skip saws outside the viewport. */
+        if (!on_screen_x((int)s->x - cam_x, s->w))
             continue;
 
         /*

@@ -1,15 +1,14 @@
 /*
  * last_star.c — LastStar: the end-of-level collectible.
  *
- * Placed at the far right of the level, on top of the last tall pillar.
- * Collecting it sets the `collected` flag, which will eventually trigger
- * a phase-passed event.
+ * Placed in a level as the goal collectible. Collecting it triggers level
+ * completion in collision checking.
  */
 
 #include "../shared/graphics.h"
 
+#include "../core/entity_utils.h" /* on_screen_x */
 #include "last_star.h"
-#include "game_constants.h" /* FLOOR_Y, TILE_SIZE, GAME_W */
 
 /* ------------------------------------------------------------------ */
 
@@ -24,8 +23,7 @@ void last_star_render(const LastStar *star,
     if (!star->active || !tex) return;
 
     /* Off-screen culling */
-    if (star->x + star->w < (float)cam_x ||
-        star->x > (float)(cam_x + GAME_W))
+    if (!on_screen_x((int)star->x - cam_x, star->w))
         return;
 
     IntRect dst = {

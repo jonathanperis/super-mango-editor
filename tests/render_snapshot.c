@@ -55,10 +55,17 @@ Image snapshot_grab_screen(void)
 
 static uint64_t pixel_hash(Image image)
 {
-    uint64_t hash = UINT64_C(1469598103934665603);
-    const uint32_t size[2] = {(uint32_t)image.width, (uint32_t)image.height};
-    const unsigned char *bytes[2] = {(const unsigned char *)size, image.data};
-    const size_t lengths[2] = {sizeof(size), (size_t)image.width * (size_t)image.height * 4};
+    uint64_t hash = UINT64_C(14695981039346656037);
+    const uint32_t w = (uint32_t)image.width;
+    const uint32_t h = (uint32_t)image.height;
+    const unsigned char size_le[8] = {
+        (unsigned char)(w & 0xffu), (unsigned char)((w >> 8) & 0xffu),
+        (unsigned char)((w >> 16) & 0xffu), (unsigned char)((w >> 24) & 0xffu),
+        (unsigned char)(h & 0xffu), (unsigned char)((h >> 8) & 0xffu),
+        (unsigned char)((h >> 16) & 0xffu), (unsigned char)((h >> 24) & 0xffu),
+    };
+    const unsigned char *bytes[2] = {size_le, image.data};
+    const size_t lengths[2] = {sizeof(size_le), (size_t)w * (size_t)h * 4};
     for (int part = 0; part < 2; part++)
         for (size_t i = 0; i < lengths[part]; i++) {
             hash ^= bytes[part][i];

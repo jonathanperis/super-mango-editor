@@ -1,5 +1,6 @@
 #include <stdio.h>
 
+#include "check.h"
 #include "input/input_backend.h"
 
 #include "core/game_overlay.h"
@@ -342,32 +343,77 @@ static int confirm_and_controller_helpers(void)
     return 0;
 }
 
-int main(void)
+static int web_touch_works_without_open_input(void)
 {
-    if (input_backend_contract_test()) return 1;
-    if (input_queue_capacity_test()) return 1;
-    if (display_viewport_test()) return 1;
-    if (display_window_fit_test()) return 1;
-    if (input_gamepad_mapping_test()) return 1;
-    if (game_web_input_touch(GAME_TOUCH_JUMP, 1) != 0) return 1;
-    input_open(GAME_W, GAME_H);
-
-    if (semantic_touch_input() != 0) return 1;
-    if (controller_back_exits_game_over_overlay() != 0) return 1;
-    if (controller_back_exits_completion_overlay() != 0) return 1;
-    if (controller_start_respects_completion_priority_over_game_over() != 0) return 1;
-    if (completion_navigation_and_first_route_wins() != 0) return 1;
-    if (failed_next_level_keeps_completion_overlay() != 0) return 1;
-    if (close_wins_over_a_pending_route() != 0) return 1;
-    if (game_over_retry_stays_in_place() != 0) return 1;
-    if (keyboard_escape_toggles_pause_in_active_gameplay() != 0) return 1;
-    if (confirm_resume_latches_the_jump_button() != 0) return 1;
-    if (focus_regain_keeps_music_paused_under_settings() != 0) return 1;
-    if (settings_message_clears_on_cancel_and_close() != 0) return 1;
-    if (confirm_and_controller_helpers() != 0) return 1;
-
     input_close();
-    if (game_web_input_touch(GAME_TOUCH_JUMP, 1) != 0) return 1;
-    puts("game_events_test: ok");
+    return game_web_input_touch(GAME_TOUCH_JUMP, 1) != 0 ? 1 : 0;
+}
+
+#define EVENT_WRAPPER(fn) \
+    static int run_##fn(void) { \
+        input_open(GAME_W, GAME_H); \
+        int rc = fn(); \
+        input_close(); \
+        return rc; \
+    }
+
+EVENT_WRAPPER(semantic_touch_input)
+EVENT_WRAPPER(controller_back_exits_game_over_overlay)
+EVENT_WRAPPER(controller_back_exits_completion_overlay)
+EVENT_WRAPPER(controller_start_respects_completion_priority_over_game_over)
+EVENT_WRAPPER(completion_navigation_and_first_route_wins)
+EVENT_WRAPPER(failed_next_level_keeps_completion_overlay)
+EVENT_WRAPPER(close_wins_over_a_pending_route)
+EVENT_WRAPPER(game_over_retry_stays_in_place)
+EVENT_WRAPPER(keyboard_escape_toggles_pause_in_active_gameplay)
+EVENT_WRAPPER(confirm_resume_latches_the_jump_button)
+EVENT_WRAPPER(focus_regain_keeps_music_paused_under_settings)
+EVENT_WRAPPER(settings_message_clears_on_cancel_and_close)
+EVENT_WRAPPER(confirm_and_controller_helpers)
+#undef EVENT_WRAPPER
+
+static int events_before_each(void)
+{
+    restart_calls = 0;
+    load_next_phase_calls = 0;
+    game_web_input_clear_touch();
+    input_clear();
     return 0;
+}
+
+static void events_after_each(void)
+{
+    input_close();
+    game_web_input_clear_touch();
+    restart_calls = 0;
+    load_next_phase_calls = 0;
+}
+
+int main(int argc, char **argv)
+{
+    static const TestCase cases[] = {
+        TEST_CASE(input_backend_contract_test),
+        TEST_CASE(input_queue_capacity_test),
+        TEST_CASE(display_viewport_test),
+        TEST_CASE(display_window_fit_test),
+        TEST_CASE(input_gamepad_mapping_test),
+        TEST_CASE(web_touch_works_without_open_input),
+        {"semantic_touch_input", run_semantic_touch_input},
+        {"controller_back_exits_game_over_overlay", run_controller_back_exits_game_over_overlay},
+        {"controller_back_exits_completion_overlay", run_controller_back_exits_completion_overlay},
+        {"controller_start_respects_completion_priority_over_game_over",
+         run_controller_start_respects_completion_priority_over_game_over},
+        {"completion_navigation_and_first_route_wins", run_completion_navigation_and_first_route_wins},
+        {"failed_next_level_keeps_completion_overlay", run_failed_next_level_keeps_completion_overlay},
+        {"close_wins_over_a_pending_route", run_close_wins_over_a_pending_route},
+        {"game_over_retry_stays_in_place", run_game_over_retry_stays_in_place},
+        {"keyboard_escape_toggles_pause_in_active_gameplay", run_keyboard_escape_toggles_pause_in_active_gameplay},
+        {"confirm_resume_latches_the_jump_button", run_confirm_resume_latches_the_jump_button},
+        {"focus_regain_keeps_music_paused_under_settings", run_focus_regain_keeps_music_paused_under_settings},
+        {"settings_message_clears_on_cancel_and_close", run_settings_message_clears_on_cancel_and_close},
+        {"confirm_and_controller_helpers", run_confirm_and_controller_helpers},
+    };
+    TestHooks hooks = {.before_each = events_before_each, .after_each = events_after_each};
+    return test_run_cases("game_events", cases, sizeof(cases) / sizeof(cases[0]),
+                          hooks, argc, argv);
 }

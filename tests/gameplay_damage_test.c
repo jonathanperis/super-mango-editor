@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "check.h"
 #include "collision/collision_damage.h"
 #include "core/game_overlay.h"
 #include "levels/level.h"
@@ -343,18 +344,18 @@ static int hud_never_shows_negative_lives(void)
     return expect_int("lives 2 reads x2", strcmp(layout.lives, "x2"), 0);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (hud_never_shows_negative_lives() != 0) return 1;
-    if (nonlethal_damage_sets_invincibility_and_push() != 0) return 1;
-    if (lethal_damage_consumes_life_and_resets_level() != 0) return 1;
-    if (game_over_sets_overlay_without_resetting_level() != 0) return 1;
-    if (life_loss_uses_saved_respawn_coordinates() != 0) return 1;
-    if (confirming_game_over_restores_level_lives_and_score() != 0) return 1;
-    if (confirming_game_over_restores_default_spawn_when_level_start_unset() != 0)
-        return 1;
-    if (retry_starts_the_level_afresh() != 0) return 1;
-
-    puts("gameplay_damage_test: ok");
-    return 0;
+    static const TestCase cases[] = {
+        TEST_CASE(hud_never_shows_negative_lives),
+        TEST_CASE(nonlethal_damage_sets_invincibility_and_push),
+        TEST_CASE(lethal_damage_consumes_life_and_resets_level),
+        TEST_CASE(game_over_sets_overlay_without_resetting_level),
+        TEST_CASE(life_loss_uses_saved_respawn_coordinates),
+        TEST_CASE(confirming_game_over_restores_level_lives_and_score),
+        TEST_CASE(confirming_game_over_restores_default_spawn_when_level_start_unset),
+        TEST_CASE(retry_starts_the_level_afresh),
+    };
+    return test_run_cases("gameplay_damage", cases, sizeof(cases) / sizeof(cases[0]),
+                          (TestHooks){0}, argc, argv);
 }

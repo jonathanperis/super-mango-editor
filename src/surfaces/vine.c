@@ -2,7 +2,7 @@
  * vine.c — Hanging vine decorations that drape from platform tops toward
  *           the ground floor.
  *
- * Vines are purely visual — no state changes, no collision. Their
+ * Vines have no solid landing collision — players climb them instead. Their
  * positions come from the level's [[vines]] records (see level_loader.c).
  *
  * Each vine is drawn as tile_count stacked tiles, VINE_STEP px apart

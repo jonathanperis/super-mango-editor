@@ -14,7 +14,7 @@
 
 /*
  * Maximum concurrent fog instances. Two would suffice for the overlap,
- * but four gives safe headroom when durations are at their minimum (2 s).
+ * but four gives safe headroom across all pan durations (FOG_DURATION_MIN = 6 s).
  */
 #define FOG_MAX        4
 
@@ -28,9 +28,9 @@
  */
 typedef struct {
     int   active;        /* 1 = currently animating, 0 = free slot         */
-    int   tex_index;     /* which texture to draw: 0, 1, or 2              */
+    int   tex_index;     /* which texture to draw: 0 .. texture_count - 1 */
     float x;            /* current horizontal offset in logical pixels     */
-    float duration;     /* total travel time in seconds (2.0 – 3.0)       */
+    float duration;     /* total travel time in seconds (6.0 – 10.0)       */
     float elapsed;      /* seconds elapsed since this instance was spawned */
     int   dir;          /* +1 = left→right, -1 = right→left               */
     int   spawned_next; /* 1 once we have already triggered the next wave  */

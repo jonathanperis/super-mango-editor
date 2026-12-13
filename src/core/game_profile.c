@@ -436,12 +436,22 @@ static int append(char *text, size_t capacity, size_t *used, const char *format,
     return 0;
 }
 
-static int quoted(char *text, size_t capacity, size_t *used, const char *value)
+int game_profile_append_quoted(char *text, size_t capacity, size_t *used, const char *value)
 {
+    if (!text || !used || *used >= capacity || !value) return -1;
     if (append(text, capacity, used, "\"")) return -1;
-    for (; *value; value++) {
-        if (*value == '"' && append(text, capacity, used, "\\")) return -1;
-        if (append(text, capacity, used, "%c", *value)) return -1;
+    for (const unsigned char *p = (const unsigned char *)value; *p; p++) {
+        unsigned char c = *p;
+        int err = 0;
+        if (c == '"' || c == '\\') err = append(text, capacity, used, "\\%c", c);
+        else if (c == '\b') err = append(text, capacity, used, "\\b");
+        else if (c == '\t') err = append(text, capacity, used, "\\t");
+        else if (c == '\n') err = append(text, capacity, used, "\\n");
+        else if (c == '\f') err = append(text, capacity, used, "\\f");
+        else if (c == '\r') err = append(text, capacity, used, "\\r");
+        else if (c < 0x20 || c == 0x7F) err = append(text, capacity, used, "\\u%04x", (unsigned)c);
+        else err = append(text, capacity, used, "%c", c);
+        if (err) return -1;
     }
     return append(text, capacity, used, "\"");
 }
@@ -466,7 +476,7 @@ int game_profile_encode(const GameProfileData *data, char *text, size_t capacity
      * those builds; a missing key reads as 0. */
     if (s->fullscreen && append(text, capacity, &used, "fullscreen = 1\n")) return -1;
     if (append(text, capacity, &used, "last_level = ") ||
-        quoted(text, capacity, &used, data->last_level)) return -1;
+        game_profile_append_quoted(text, capacity, &used, data->last_level)) return -1;
     for (int kind = 0; kind < 2; kind++) {
         if (append(text, capacity, &used, "\n%s = [", kind ? "buttons" : "keys")) return -1;
         for (int i = 0; i < PROFILE_ACTION_COUNT; i++)
@@ -477,7 +487,8 @@ int game_profile_encode(const GameProfileData *data, char *text, size_t capacity
     if (r->path[0]) {
         /* A table must follow the plain keys above, and comes before the
          * [[levels]] array so each part of the file stays together. */
-        if (append(text, capacity, &used, "\n[resume]\npath = ") || quoted(text, capacity, &used, r->path) ||
+        if (append(text, capacity, &used, "\n[resume]\npath = ") ||
+            game_profile_append_quoted(text, capacity, &used, r->path) ||
             append(text, capacity, &used,
                    "\nlevel_hash = \"%016llx\"\ncoins = \"%016llx\"\ncheckpoint = %d\nlegacy_screen = %d\n"
                    "score = %d\nlevel_score_start = %d\nscore_life_next = %d\nlives = %d\n"
@@ -490,7 +501,8 @@ int game_profile_encode(const GameProfileData *data, char *text, size_t capacity
         const GameProgress *p = &data->levels[i];
         if (!game_profile_key_valid(p->path) || p->best_score < 0 || p->best_coins < 0 ||
             p->best_coins > MAX_COINS || !isfinite(p->best_time) || p->best_time < 0 || p->best_time > 1e9f) return -1;
-        if (append(text, capacity, &used, "\n[[levels]]\npath = ") || quoted(text, capacity, &used, p->path) ||
+        if (append(text, capacity, &used, "\n[[levels]]\npath = ") ||
+            game_profile_append_quoted(text, capacity, &used, p->path) ||
             append(text, capacity, &used, "\nscore = %d\ncoins = %d\ntime = %.9g\n",
                    p->best_score, p->best_coins, (double)p->best_time)) return -1;
     }
@@ -701,7 +713,7 @@ int game_profile_poll(GameProfile *profile)
 
 void game_profile_select(GameProfile *profile, const char *key)
 {
-    if (!game_profile_key_valid(key) || !strcmp(profile->data.last_level, key)) return;
+    if (!profile || !game_profile_key_valid(key) || !strcmp(profile->data.last_level, key)) return;
     str_copy(profile->data.last_level, key, sizeof(profile->data.last_level));
     profile->dirty = 1;
     profile->revision++;
@@ -716,13 +728,14 @@ const GameProgress *game_profile_result(const GameProfile *profile, const char *
 
 int game_profile_record(GameProfile *profile, const char *key, int score, int coins, float elapsed)
 {
-    if (!game_profile_key_valid(key) || score < 0 || coins < 0 || coins > MAX_COINS ||
+    if (!profile || !game_profile_key_valid(key) || score < 0 || coins < 0 || coins > MAX_COINS ||
         !isfinite(elapsed) || elapsed < 0 || elapsed > 1e9f) return -1;
     int index = 0;
     while (index < profile->data.count && strcmp(profile->data.levels[index].path, key) != 0) index++;
     if (index == PROFILE_LEVEL_COUNT) return -1;
     GameProgress *result = &profile->data.levels[index];
     if (index == profile->data.count) {
+        *result = (GameProgress){0};
         str_copy(result->path, key, sizeof(result->path));
         result->best_time = elapsed;
         profile->data.count++;

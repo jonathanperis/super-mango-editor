@@ -17,7 +17,7 @@
 /* ------------------------------------------------------------------ */
 
 int bridges_update(Bridge *bridges, int count, float dt,
-                   int landed_idx, float player_cx)
+                   int landed_idx, float player_left, float player_right)
 {
     int touched_brick = -1;
 
@@ -25,15 +25,17 @@ int bridges_update(Bridge *bridges, int count, float dt,
         Bridge *b = &bridges[bi];
 
         /*
-         * If the player is standing on this bridge, find the brick
-         * under their centre and start its individual fall timer.
-         * Each brick tracks its own timer independently — only the
-         * bricks the player actually steps on will fall.
+         * If the player is standing on this bridge, find every brick
+         * overlapping their physics box and start each untouched brick's
+         * fall timer independently.
          */
-        if (landed_idx == bi) {
-            int idx = (int)((player_cx - b->x) / BRIDGE_TILE_W);
-            if (idx >= 0 && idx < b->brick_count) {
-                BridgeBrick *touched = &b->bricks[idx];
+        if (landed_idx == bi && player_right > player_left) {
+            float player_cx = 0.5f * (player_left + player_right);
+            for (int i = 0; i < b->brick_count && i < MAX_BRIDGE_BRICKS; i++) {
+                float bx0 = b->x + (float)i * BRIDGE_TILE_W;
+                float bx1 = bx0 + BRIDGE_TILE_W;
+                if (player_right <= bx0 || player_left >= bx1) continue;
+                BridgeBrick *touched = &b->bricks[i];
                 if (touched->active && !touched->falling &&
                     touched->fall_delay < 0.0f) {
                     /*
@@ -42,7 +44,8 @@ int bridges_update(Bridge *bridges, int count, float dt,
                      * timer counting up toward BRIDGE_FALL_DELAY.
                      */
                     touched->fall_delay = 0.0f;
-                    touched_brick = idx;
+                    if (touched_brick < 0 || (player_cx >= bx0 && player_cx < bx1))
+                        touched_brick = i;
                 }
             }
         }
@@ -92,11 +95,25 @@ IntRect bridge_get_rect(const Bridge *b)
 
 int bridge_has_solid_at(const Bridge *b, float wx)
 {
+    if (!b || b->brick_count <= 0) return 0;
     if (wx < b->x || wx >= b->x + b->brick_count * BRIDGE_TILE_W)
         return 0;
     int idx = (int)((wx - b->x) / BRIDGE_TILE_W);
-    if (idx < 0 || idx >= b->brick_count) return 0;
+    if (idx < 0 || idx >= b->brick_count || idx >= MAX_BRIDGE_BRICKS) return 0;
     return b->bricks[idx].active && !b->bricks[idx].falling;
+}
+
+int bridge_has_solid_span(const Bridge *b, float left, float right)
+{
+    if (!b || b->brick_count <= 0 || right <= left) return 0;
+    for (int i = 0; i < b->brick_count && i < MAX_BRIDGE_BRICKS; i++) {
+        float bx0 = b->x + (float)i * BRIDGE_TILE_W;
+        float bx1 = bx0 + BRIDGE_TILE_W;
+        if (right > bx0 && left < bx1 &&
+            b->bricks[i].active && !b->bricks[i].falling)
+            return 1;
+    }
+    return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -108,6 +125,9 @@ void bridges_render(const Bridge *bridges, int count,
 
     for (int bi = 0; bi < count; bi++) {
         const Bridge *b = &bridges[bi];
+        if (b->brick_count <= 0 ||
+            !on_screen_x((int)b->x - cam_x, b->brick_count * BRIDGE_TILE_W))
+            continue;
 
         for (int i = 0; i < b->brick_count; i++) {
             const BridgeBrick *br = &b->bricks[i];

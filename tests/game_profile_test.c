@@ -67,6 +67,20 @@ void test_SetMusicVolume(Music music, float volume)
     SetMusicVolume(music, volume);
 }
 
+static int settings_equal(const GameSettings *a, const GameSettings *b)
+{
+    if (a->music_volume != b->music_volume || a->effects_volume != b->effects_volume ||
+        a->muted != b->muted || a->dead_zone != b->dead_zone ||
+        a->window_scale != b->window_scale || a->high_contrast != b->high_contrast ||
+        a->reduced_motion != b->reduced_motion || a->ghost != b->ghost ||
+        a->fullscreen != b->fullscreen)
+        return 0;
+    for (int i = 0; i < PROFILE_ACTION_COUNT; i++) {
+        if (a->keys[i] != b->keys[i] || a->buttons[i] != b->buttons[i]) return 0;
+    }
+    return 1;
+}
+
 static int codec_and_storage(void)
 {
     GameProfile *a = calloc(1,sizeof(*a)), *b = calloc(1,sizeof(*b));
@@ -558,7 +572,7 @@ static int settings_mouse_changes_values(void)
     GameSettings before = profile->data.settings;
     event.y = 36 + 16 * 9 + 4;
     settings_menu_event(menu,profile,&event,PAD_BACK);
-    CHECK(memcmp(&before,&profile->data.settings,sizeof(before)) == 0);
+    CHECK(settings_equal(&before, &profile->data.settings));
     event = (InputEvent){.type=INPUT_MOUSE_DOWN,.button=MOUSE_BUTTON_LEFT,.x=40,.y=36 + 16 * 9 + 4};
     settings_menu_event(menu,profile,&event,PAD_BACK);
     CHECK(menu->page == 1 && menu->selected == 0);
@@ -1356,11 +1370,62 @@ fail:
     return 1;
 }
 
+static int profile_null_and_resume_bounds_contract(void)
+{
+    /* CR-06: NULL profile guards and new-slot zeroing. */
+    game_profile_select(NULL, "levels/a.toml");
+    CHECK(game_profile_record(NULL, "levels/a.toml", 10, 1, 1.0f) == -1);
+    GameProfile profile;
+    game_profile_init(&profile);
+    profile.data.levels[0].best_score = 9999;
+    profile.data.levels[0].best_coins = 50;
+    CHECK(game_profile_record(&profile, "levels/fresh.toml", 0, 0, 5.0f) == 0);
+    CHECK(profile.data.levels[0].best_score == 0 && profile.data.levels[0].best_coins == 0);
+    game_profile_close(&profile);
+
+    /* CR-15: game_profile_append_quoted escapes quotes, backslashes, controls. */
+    char quoted_buf[128] = {0};
+    size_t used = 0;
+    CHECK(game_profile_append_quoted(quoted_buf, sizeof(quoted_buf), &used,
+                                     "a\"b\\c\n\t\x01\x7f") == 0);
+    CHECK(strcmp(quoted_buf, "\"a\\\"b\\\\c\\n\\t\\u0001\\u007f\"") == 0);
+
+    /* CR-09: game_resume_apply enforces direct bounds even on hand-built GameResume. */
+    GameState gs = {0};
+    LevelDef def;
+    level_def_init_defaults(&def);
+    gs.world.runtime.current_level = &def;
+    gs.world.runtime.world_w = GAME_W;
+    snprintf(gs.screen.profile_level_key, sizeof(gs.screen.profile_level_key), "levels/a.toml");
+    gs.world.source_level_hash = 42;
+    GameResume bad = {.path = "levels/a.toml", .level_hash = 42, .checkpoint = -1,
+                      .lives = 1, .respawn_x = def.player_start_x, .respawn_y = def.player_start_y};
+    bad.legacy_screen = -1;
+    CHECK(game_resume_apply(&gs, &bad) == -1);
+    bad.legacy_screen = 0; bad.lives = MAX_LIVES + 1;
+    CHECK(game_resume_apply(&gs, &bad) == -1);
+    bad.lives = 1; bad.score = -1;
+    CHECK(game_resume_apply(&gs, &bad) == -1);
+    bad.score = 0; bad.score_life_next = -5;
+    CHECK(game_resume_apply(&gs, &bad) == -1);
+    bad.score_life_next = 1000; bad.elapsed = NAN;
+    CHECK(game_resume_apply(&gs, &bad) == -1);
+    bad.elapsed = -0.5f;
+    CHECK(game_resume_apply(&gs, &bad) == -1);
+    return 0;
+fail:
+    return 1;
+}
+
 int game_profile_contract_test(void)
 {
+    applied_width = applied_height = borderless = borderless_toggles = 0;
+    last_warning[0] = '\0';
+    test_last_music_volume = -1;
     puts("profile: codec/storage");
     if (codec_and_storage()) return 1;
     if (legacy_level_keys_are_dropped()) return 1;
+    if (profile_null_and_resume_bounds_contract()) return 1;
     puts("profile: resume codec/migration");
     if (resume_codec_and_migration()) return 1;
     if (level_key_boundaries()) return 1;

@@ -8,19 +8,6 @@
 #include "player_jump.h"
 
 /*
- * AXIS_DEAD_ZONE — minimum absolute value an analog axis must exceed before
- * it is treated as intentional input.
- *
- * Saved dead-zone units span [-32768, +32767]. Physical sticks
- * produce small non-zero readings even when untouched (electrical noise,
- * mechanical centre offset).  Ignoring anything below this threshold
- * prevents the player from drifting without touching the controller.
- *
- * 8000 ≈ 24% of the full range — safe for all DualSense / DS4 / Xbox sticks.
- * Raise this value if a specific controller drifts; lower it for more
- * sensitivity at the cost of accidental movement.
- */
-/*
  * Climbing movement constants.
  *
  * CLIMB_SPEED   : vertical speed while climbing, in logical px/s (half of walk).
@@ -71,15 +58,16 @@ void player_handle_input(Player *player, SoundEffect *snd_jump,
     const int knocked_back =
         player->hurt_timer > PLAYER_HURT_TIME - PLAYER_KNOCKBACK_GRAB_LOCK;
     if (!player->on_vine && !jump_down && !knocked_back &&
+        player->climb_grab_cooldown <= 0.0f &&
         (physical_up || replay_up)) {
         player_try_grab_climbable(player, surfaces->vines, surfaces->vine_count,
                                   surfaces->ladders, surfaces->ladder_count,
                                   surfaces->ropes, surfaces->rope_count);
     }
 
-    int input_dir = 0;
-    if (physical_left || replay_left)   input_dir = -1;
-    if (physical_right || replay_right) input_dir =  1;
+    const int move_left = physical_left || replay_left;
+    const int move_right = physical_right || replay_right;
+    const int input_dir = (move_right ? 1 : 0) - (move_left ? 1 : 0);
     const int input_run = (physical_run || replay_run) ? 1 : 0;
 
     if (player->on_vine) {
@@ -105,6 +93,7 @@ void player_handle_input(Player *player, SoundEffect *snd_jump,
         if (jump_down) {
             player->on_vine  = 0;
             player->move_dir = input_dir;
+            player->climb_grab_cooldown = PLAYER_JUMP_GRAB_LOCK;
             player_start_jump(player, snd_jump);
         } else {
             player->move_dir = 0;

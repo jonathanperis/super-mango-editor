@@ -34,9 +34,6 @@
 #define BOUNCEPAD_VY_MEDIUM  (-536.25f)
 #define BOUNCEPAD_VY_HIGH    (-700.0f)
 
-/* Legacy define — kept for existing code that references it. */
-#define BOUNCEPAD_VY  BOUNCEPAD_VY_MEDIUM
-
 /*
  * BOUNCEPAD_FRAME_MS — how many milliseconds each animation frame is shown
  * during the release sequence (frame 1, then frame 0).

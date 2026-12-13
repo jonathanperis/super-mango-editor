@@ -121,42 +121,44 @@ int player_try_grab_climbable(Player *player,
  * bottom or when drifting outside the grab rectangle.
  */
 void player_climb_get_bounds(const Player *player,
-                             const VineDecor *vines,
-                             const LadderDecor *ladders,
-                             const RopeDecor *ropes,
+                             const VineDecor *vines, int vine_count,
+                             const LadderDecor *ladders, int ladder_count,
+                             const RopeDecor *ropes, int rope_count,
                              IntRect *out_grab, float *out_top,
                              float *out_bottom)
 {
     IntRect grab = {0, 0, 0, 0};
     float top = 0.0f, bot = 0.0f;
-    int idx = player->vine_index;
+    int idx = player ? player->vine_index : -1;
 
-    if (player->climb_source == 0) {
-        grab = player_vine_grab_rect(&vines[idx]);
-        int vh = (vines[idx].tile_count - 1) * VINE_STEP + VINE_H;
-        top = vines[idx].y;
-        bot = vines[idx].y + (float)vh;
-    } else if (player->climb_source == 1) {
-        grab = player_ladder_grab_rect(&ladders[idx]);
-        int lh = (ladders[idx].tile_count - 1) * LADDER_STEP + LADDER_H;
-        top = ladders[idx].y;
-        bot = ladders[idx].y + (float)lh;
-    } else {
-        grab = player_rope_grab_rect(&ropes[idx]);
-        int rh = (ropes[idx].tile_count - 1) * ROPE_STEP + ROPE_H;
-        top = ropes[idx].y;
-        bot = ropes[idx].y + (float)rh;
+    if (player && idx >= 0) {
+        if (player->climb_source == 0 && vines && idx < vine_count) {
+            grab = player_vine_grab_rect(&vines[idx]);
+            int vh = (vines[idx].tile_count - 1) * VINE_STEP + VINE_H;
+            top = vines[idx].y;
+            bot = vines[idx].y + (float)vh;
+        } else if (player->climb_source == 1 && ladders && idx < ladder_count) {
+            grab = player_ladder_grab_rect(&ladders[idx]);
+            int lh = (ladders[idx].tile_count - 1) * LADDER_STEP + LADDER_H;
+            top = ladders[idx].y;
+            bot = ladders[idx].y + (float)lh;
+        } else if (player->climb_source == 2 && ropes && idx < rope_count) {
+            grab = player_rope_grab_rect(&ropes[idx]);
+            int rh = (ropes[idx].tile_count - 1) * ROPE_STEP + ROPE_H;
+            top = ropes[idx].y;
+            bot = ropes[idx].y + (float)rh;
+        }
     }
 
-    *out_grab   = grab;
-    *out_top    = top;
-    *out_bottom = bot;
+    if (out_grab)   *out_grab   = grab;
+    if (out_top)    *out_top    = top;
+    if (out_bottom) *out_bottom = bot;
 }
 
 int player_update_climbing(Player *player, float dt,
-                           const VineDecor *vines,
-                           const LadderDecor *ladders,
-                           const RopeDecor *ropes,
+                           const VineDecor *vines, int vine_count,
+                           const LadderDecor *ladders, int ladder_count,
+                           const RopeDecor *ropes, int rope_count,
                            int world_w)
 {
     if (!player->on_vine) {
@@ -170,8 +172,8 @@ int player_update_climbing(Player *player, float dt,
 
     IntRect grab;
     float climb_top, climb_bottom;
-    player_climb_get_bounds(player, vines, ladders, ropes,
-                            &grab, &climb_top, &climb_bottom);
+    player_climb_get_bounds(player, vines, vine_count, ladders, ladder_count,
+                            ropes, rope_count, &grab, &climb_top, &climb_bottom);
     IntRect phit = player_get_hitbox(player);
 
     /* Horizontal detach — vertical bounds are handled below. */
@@ -180,6 +182,7 @@ int player_update_climbing(Player *player, float dt,
     if (!x_overlap) {
         player->on_vine = 0;
         player->vy      = 0.0f;
+        player_clamp_world_x(player, world_w);
         player_animate(player, dt * 1000.0f);
         return 1;
     }

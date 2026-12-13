@@ -59,7 +59,7 @@
  *   stand_timer : seconds the player has been continuously on top.
  *   stand_limit : threshold that triggers the fall (CRUMBLE_STAND_LIMIT).
  *   falling     : 1 = crumble triggered; physics drive y each frame.
- *   fall_vy     : downward speed during crumble-fall (px/s); grows with GRAVITY.
+ *   fall_vy     : downward speed during crumble-fall (px/s); grows with CRUMBLE_FALL_GRAVITY.
  *
  * RAIL-specific:
  *   rail      : non-owning pointer to the Rail this platform travels on.

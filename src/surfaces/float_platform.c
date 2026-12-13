@@ -73,8 +73,8 @@ void float_platform_init(FloatPlatform *fp, FloatPlatformMode mode,
  *
  *   CRUMBLE  — accumulate stand_timer while the player is on top.
  *              When the timer exceeds stand_limit, set falling=1.
- *              While falling, apply GRAVITY to fall_vy and integrate y each
- *              frame until the platform exits the bottom of the canvas.
+ *              While falling, apply CRUMBLE_FALL_GRAVITY to fall_vy and
+ *              integrate y each frame until the platform exits the bottom of the canvas.
  *              If the player steps off before the limit, the timer resets —
  *              the platform only falls after continuous standing.
  *
@@ -95,6 +95,7 @@ void float_platform_init(FloatPlatform *fp, FloatPlatformMode mode,
  */
 static void float_platform_update_rail(FloatPlatform *fp, float dt)
 {
+    if (!fp->rail || fp->rail->count < 1) return;
     if (fp->rail->closed) {
         /* Closed loop: rail_advance wraps t continuously in [0, count) */
         fp->t = rail_advance(fp->rail, fp->t, fp->speed, dt);

@@ -27,20 +27,10 @@
 /*
  * SAW_PATROL_SPEED — horizontal patrol speed in logical pixels per second.
  *
- * 180 px/s is noticeably faster than the player's 200 px/s walk speed,
- * making the saw a real threat that the player must time their crossing
- * around.
+ * 180 px/s gives a brisk patrol speed that forces careful timing when
+ * crossing past the blade.
  */
 #define SAW_PATROL_SPEED  180.0f
-
-/*
- * Push impulse constants — applied to the player on contact.
- *
- * SAW_PUSH_SPEED : magnitude of the push velocity vector (px/s).
- * SAW_PUSH_VY    : upward bounce component (negative = up on screen).
- */
-#define SAW_PUSH_SPEED  220.0f
-#define SAW_PUSH_VY    (-150.0f)
 
 /* ------------------------------------------------------------------ */
 

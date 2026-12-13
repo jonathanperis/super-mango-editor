@@ -96,8 +96,75 @@ static const char *replay_script_file(const char *name)
     return NULL;
 }
 
+static int parse_replay_line(GameState *gs, char *line)
+{
+    char *text = line, *end;
+    char action[16] = {0};
+    char key_name[32] = {0};
+    char extra;
+
+    while (replay_is_blank(*text)) text++;
+    if (*text == '#' || *text == '\0') return 0;
+    errno = 0;
+    long frame = strtol(text, &end, 10);
+    if (errno || end == text || frame < 0 || frame >= INT_MAX ||
+        !replay_is_blank(*end) ||
+        sscanf(end, "%15s %31s %c", action, key_name, &extra) != 2 ||
+        gs->screen.replay_event_count >= MAX_REPLAY_EVENTS)
+        return -1;
+    int key = replay_keycode(key_name);
+    if (key == KEY_NULL ||
+        (strcmp(action, "down") != 0 && strcmp(action, "press") != 0 &&
+         strcmp(action, "up") != 0 && strcmp(action, "release") != 0 &&
+         strcmp(action, "tap") != 0))
+        return -1;
+    if (gs->screen.replay_event_count &&
+        frame < gs->screen.replay_events[gs->screen.replay_event_count - 1].frame)
+        return -1;
+    GameReplayEvent *event = &gs->screen.replay_events[gs->screen.replay_event_count++];
+    event->frame = (int)frame;
+    event->key = key;
+    memcpy(event->action, action, sizeof(event->action));
+    return 0;
+}
+
+int game_replay_load_text(GameState *gs, const char *text, size_t size)
+{
+    if (!gs || !text || !size || memchr(text, '\0', size) != NULL) return -1;
+    game_replay_cleanup(gs);
+    gs->screen.replay_frame = 0;
+    gs->screen.replay_input_mask = 0;
+    gs->screen.replay_held_mask = 0;
+    gs->screen.replay_events = calloc(MAX_REPLAY_EVENTS, sizeof(*gs->screen.replay_events));
+    if (!gs->screen.replay_events) return -1;
+
+    size_t pos = 0;
+    while (pos < size) {
+        const char *nl = memchr(text + pos, '\n', size - pos);
+        size_t len = nl ? (size_t)(nl - (text + pos) + 1) : (size - pos);
+        char line[160];
+        if (len >= sizeof(line)) {
+            game_replay_cleanup(gs);
+            return -1;
+        }
+        memcpy(line, text + pos, len);
+        line[len] = '\0';
+        if (parse_replay_line(gs, line) != 0) {
+            game_replay_cleanup(gs);
+            return -1;
+        }
+        pos += len;
+    }
+    if (gs->screen.replay_event_count == 0) {
+        game_replay_cleanup(gs);
+        return -1;
+    }
+    return 0;
+}
+
 int game_replay_load(GameState *gs)
 {
+    if (!gs) return -1;
     if (!gs->screen.replay_script_path[0]) return 0;
     const char *file = replay_script_file(gs->screen.replay_script_path);
     if (!file) {
@@ -119,36 +186,24 @@ int game_replay_load(GameState *gs)
         fprintf(stderr, "Error: could not open replay script '%s'\n", replay_path);
         return -1;
     }
-    /* Owned by the GameState from here on: game_replay_cleanup frees it,
-     * on the error path below or when the game is cleaned up. */
+    /* Free any previously loaded script and own the new allocation from here
+     * on: game_replay_cleanup frees it on error or game cleanup. */
+    game_replay_cleanup(gs);
+    gs->screen.replay_frame = 0;
+    gs->screen.replay_input_mask = 0;
+    gs->screen.replay_held_mask = 0;
     gs->screen.replay_events = calloc(MAX_REPLAY_EVENTS, sizeof(*gs->screen.replay_events));
     if (!gs->screen.replay_events) { fclose(fp); return -1; }
     char line[160];
     while (fgets(line, sizeof(line), fp)) {
-        char *text = line, *end;
-        char action[16] = {0};
-        char key_name[32] = {0};
-        char extra;
-        if (!strchr(line, '\n') && !feof(fp)) goto invalid;
-        while (replay_is_blank(*text)) text++;
-        if (*text == '#' || *text == '\0') continue;
-        errno = 0;
-        long frame = strtol(text, &end, 10);
-        if (errno || end == text || frame < 0 || frame >= INT_MAX ||
-            !replay_is_blank(*end) ||
-            sscanf(end, "%15s %31s %c", action, key_name, &extra) != 2 ||
-            gs->screen.replay_event_count >= MAX_REPLAY_EVENTS) goto invalid;
-        int key = replay_keycode(key_name);
-        if (key == KEY_NULL ||
-            (strcmp(action, "down") != 0 && strcmp(action, "press") != 0 &&
-             strcmp(action, "up") != 0 && strcmp(action, "release") != 0 &&
-             strcmp(action, "tap") != 0)) goto invalid;
-        if (gs->screen.replay_event_count && frame < gs->screen.replay_events[gs->screen.replay_event_count - 1].frame)
-            goto invalid;
-        GameReplayEvent *event = &gs->screen.replay_events[gs->screen.replay_event_count++];
-        event->frame = (int)frame;
-        event->key = key;
-        memcpy(event->action, action, sizeof(event->action));
+        if (!strchr(line, '\n')) {
+            int next = fgetc(fp);
+            if (next != EOF || ferror(fp)) {
+                if (next != EOF) ungetc(next, fp);
+                goto invalid;
+            }
+        }
+        if (parse_replay_line(gs, line) != 0) goto invalid;
     }
     if (ferror(fp) || gs->screen.replay_event_count == 0) goto invalid;
     fclose(fp);
@@ -162,6 +217,7 @@ invalid:
 
 void game_replay_cleanup(GameState *gs)
 {
+    if (!gs) return;
     free(gs->screen.replay_events);
     gs->screen.replay_events = NULL;
     gs->screen.replay_event_count = gs->screen.replay_cursor = 0;
@@ -169,6 +225,7 @@ void game_replay_cleanup(GameState *gs)
 
 void game_replay_inject_events(GameState *gs)
 {
+    if (!gs) return;
     gs->screen.replay_input_mask = gs->screen.replay_held_mask;
     if (!gs->screen.replay_events) return;
     while (gs->screen.replay_cursor < gs->screen.replay_event_count &&

@@ -100,6 +100,8 @@ void fish_update(Fish *fish, int count, float dt, int world_w)
 void fish_render(const Fish *fish, int count,
                  Texture2D *tex, int cam_x)
 {
+    if (!tex) return;
+
     for (int i = 0; i < count; i++) {
         const Fish *f = &fish[i];
 

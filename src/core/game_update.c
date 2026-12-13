@@ -344,7 +344,7 @@ static const UpdateStep s_update_steps[] = {
  */
 static int step_is_over(const GameState *gs, int lives_before)
 {
-    return gs->screen.game_over || gs->world.lives != lives_before;
+    return gs->screen.game_over || gs->world.lives < lives_before;
 }
 
 int game_update_active(GameState *gs, float dt, int cam_x)

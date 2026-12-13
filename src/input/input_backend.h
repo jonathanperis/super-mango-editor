@@ -3,6 +3,7 @@
  * and text/shortcut order without requiring a command for every held frame. */
 #pragma once
 #include <raylib.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* Button IDs are the existing profile wire format, not raylib enum values. */
@@ -71,7 +72,10 @@ const char *input_gamepad_name(int controller);
 int input_key_from_binding(int binding);
 int input_binding_from_key(int key);
 int input_binding_known(int binding);
+/* Format into a static buffer (overwritten on next call); use
+ * input_binding_name_buf when callers need an independent copy. */
 const char *input_binding_name(int binding);
+const char *input_binding_name_buf(int binding, char *out, size_t size);
 int input_pad_button(int binding);
 const char *input_pad_name(int binding);
 int input_key_down(int binding);

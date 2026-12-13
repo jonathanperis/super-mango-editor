@@ -9,7 +9,7 @@
 #include "player_jump.h"
 #include "player_motion.h"
 #include "player_surfaces.h"
-#include "../surfaces/bouncepad.h"      /* Bouncepad, BOUNCEPAD_VY — for bouncepad landing collision */
+#include "../surfaces/bouncepad.h"      /* Bouncepad — for bouncepad landing collision */
 #include "../surfaces/float_platform.h" /* FloatPlatform — for one-way landing collision             */
 #include "../surfaces/bridge.h"         /* Bridge — for one-way landing collision on bridges         */
 #include "../surfaces/ladder.h"         /* LadderDecor — climbable, same mechanics as vine          */
@@ -71,11 +71,20 @@ void player_update(Player *player, float dt, SoundEffect *snd_jump,
     landed->bouncepad_index = -1;
     landed->float_platform  = -1;
 
+    if (player->climb_grab_cooldown > 0.0f) {
+        player->climb_grab_cooldown -= dt;
+        if (player->climb_grab_cooldown < 0.0f) player->climb_grab_cooldown = 0.0f;
+    }
+
     /* No bridge support until the bridge test below finds one; a climbing
      * player returns early and stands on nothing. */
     *out_bridge_landed_idx = -1;
 
-    if (player_update_climbing(player, dt, vines, ladders, ropes, world_w)) {
+    if (player_update_climbing(player, dt,
+                               vines, surfaces->vine_count,
+                               ladders, surfaces->ladder_count,
+                               ropes, surfaces->rope_count,
+                               world_w)) {
         return;
     }
 

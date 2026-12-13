@@ -429,6 +429,10 @@ typedef struct {
         int show_keys;                    /* F5 toggles the key help panel   */
         uint64_t tuning_visible_until;    /* clock_millis() deadline for the
                                              tuning line after F6/F7/-/+    */
+        int authored_cached;              /* 1 = authored_physics is valid   */
+        const void *authored_level;       /* cached LevelDef pointer         */
+        uint64_t authored_hash;           /* cached source_level_hash        */
+        float authored_physics[9];        /* baseline INSPECTOR_PHYSICS_COUNT*/
     } inspector;
     struct GameExperiment *experiment; /* owned opt-in capture/replay */
     /* Quick coin pickups raise the chime's pitch; audio only, read from

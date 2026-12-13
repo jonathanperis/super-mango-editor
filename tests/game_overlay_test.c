@@ -1,5 +1,6 @@
 #include <stdio.h>
 
+#include "check.h"
 #include "core/game_overlay.h"
 #include "game.h"  /* GameState: this file reads its fields */
 
@@ -188,19 +189,20 @@ static int pause_reasons_preserve_player_pause_after_focus_resume(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (zeroed_game_state_has_no_overlay() != 0) return 1;
-    if (pause_overlay_blocks_update() != 0) return 1;
-    if (completion_overlay_blocks_update() != 0) return 1;
-    if (completion_overlay_wins_over_pause() != 0) return 1;
-    if (game_over_overlay_blocks_update() != 0) return 1;
-    if (completion_overlay_wins_over_game_over() != 0) return 1;
-    if (player_pause_toggle_pauses_and_resumes_active_gameplay() != 0) return 1;
-    if (pause_toggle_ignores_completion_overlay() != 0) return 1;
-    if (resume_from_pause_only_clears_pause_overlay() != 0) return 1;
-    if (pause_reasons_preserve_player_pause_after_focus_resume() != 0) return 1;
-
-    puts("game_overlay_test: ok");
-    return 0;
+    static const TestCase cases[] = {
+        TEST_CASE(zeroed_game_state_has_no_overlay),
+        TEST_CASE(pause_overlay_blocks_update),
+        TEST_CASE(completion_overlay_blocks_update),
+        TEST_CASE(completion_overlay_wins_over_pause),
+        TEST_CASE(game_over_overlay_blocks_update),
+        TEST_CASE(completion_overlay_wins_over_game_over),
+        TEST_CASE(player_pause_toggle_pauses_and_resumes_active_gameplay),
+        TEST_CASE(pause_toggle_ignores_completion_overlay),
+        TEST_CASE(resume_from_pause_only_clears_pause_overlay),
+        TEST_CASE(pause_reasons_preserve_player_pause_after_focus_resume),
+    };
+    return test_run_cases("game_overlay", cases, sizeof(cases) / sizeof(cases[0]),
+                          (TestHooks){0}, argc, argv);
 }

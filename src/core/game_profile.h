@@ -116,6 +116,8 @@ int game_settings_has_unavailable_binding(const GameSettings *settings);
 int game_settings_valid(const GameSettings *settings);
 int game_profile_decode(GameProfileData *out, const char *text);
 int game_profile_encode(const GameProfileData *data, char *text, size_t capacity);
+/* Append `value` as a TOML basic string with quotes, backslashes, and controls escaped. */
+int game_profile_append_quoted(char *text, size_t capacity, size_t *used, const char *value);
 /*
  * Native only: take the lock that cooperating game instances hold while
  * they compare a file next to this profile with what they expect and then

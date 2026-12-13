@@ -55,13 +55,14 @@ typedef struct {
 /*
  * bridges_update — Advance every brick's fall state.
  *
- * landed_idx : the bridge the player landed on this step, or -1; the brick
- *              under player_cx on that bridge starts its fall timer.
- * Returns the index of the brick that was touched for the first time this
- * step (for the debug log), or -1 when no brick was newly touched.
+ * landed_idx : the bridge the player landed on this step, or -1; any brick
+ *              overlapping [player_left, player_right) on that bridge starts
+ *              its fall timer.
+ * Returns the index of the brick under player center (or first overlapping brick)
+ * that was touched for the first time this step (for the debug log), or -1.
  */
 int bridges_update(Bridge *bridges, int count, float dt,
-                   int landed_idx, float player_cx);
+                   int landed_idx, float player_left, float player_right);
 
 void bridges_render(const Bridge *bridges, int count,
                     Texture2D *tex, int cam_x);
@@ -70,8 +71,14 @@ void bridges_render(const Bridge *bridges, int count,
 IntRect bridge_get_rect(const Bridge *b);
 
 /*
- * bridge_brick_active_at — Return 1 if the bridge has an active (not fallen)
- * brick at world-space x coordinate wx.  Used by player_update to check if
- * there is still solid ground under the player's feet.
+ * bridge_has_solid_at — Return 1 if the bridge has an active (not fallen)
+ * brick at world-space x coordinate wx.
  */
 int bridge_has_solid_at(const Bridge *b, float wx);
+
+/*
+ * bridge_has_solid_span — Return 1 if the bridge has any active (not fallen)
+ * brick horizontally overlapping [left, right).  Used by player_surfaces.c so
+ * standing on any part of the body over an intact brick keeps support.
+ */
+int bridge_has_solid_span(const Bridge *b, float left, float right);

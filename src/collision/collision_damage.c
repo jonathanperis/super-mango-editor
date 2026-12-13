@@ -95,6 +95,7 @@ void apply_damage(GameState *gs, int amount, int push,
     if (gs->world.hearts <= 0) {
         gs->world.lives--;
         if (gs->world.lives < 0) {
+            gs->world.player.hurt_timer = 0.0f;
             gs->screen.game_over = 1;
             gs->screen.terminal_action_index = 0;
             gs->screen.pause_reasons = 0;

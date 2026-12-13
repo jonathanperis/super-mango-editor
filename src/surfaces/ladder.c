@@ -1,5 +1,5 @@
 /*
- * ladder.c — Ladder: a climbable decoration placed in the end phase.
+ * ladder.c — Ladder: a climbable surface placed in levels.
  *
  * Ladders work like vines for climbing but use a different sprite.
  * They are stacked vertically from a platform top downward.

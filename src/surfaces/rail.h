@@ -1,8 +1,8 @@
 /*
  * rail.h — Public interface for the Rail module.
  *
- * A Rail is a closed loop of tiles sampled from Rails.png (64×64, 4×4 grid,
- * 16×16 px per tile).  Each tile stores its world-space position and a
+ * A Rail is a closed rectangular loop or open horizontal line of tiles
+ * sampled from Rails.png (64×64, 4×4 grid, 16×16 px per tile).  Each tile stores its world-space position and a
  * bitmask describing which of the four cardinal directions it connects to.
  *
  * The renderer picks the correct source rect from the sheet based on the
@@ -82,6 +82,9 @@ void rail_init_from_placements(Rail *rails, int *count,
 
 /* Build one bounded path. Invalid draft geometry leaves an empty rail. */
 int rail_build(Rail *rail, const RailPlacement *placement);
+
+/* Map a connection bitmask to its 16×16 source rect in Rails.png. */
+IntRect rail_connection_src(uint8_t connections);
 
 /* Draw every tile of every rail using the given texture and camera offset. */
 void rails_render(const Rail *rails, int count,

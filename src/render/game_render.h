@@ -15,8 +15,8 @@
 /*
  * game_render_frame — Draw every layer for one frame.
  *
- * Called from game_loop_frame after the update phase, and also via the
- * 'render:' goto on the paused path so the last frame stays visible.
+ * Called from game_loop_frame after the update phase (or alone on frames
+ * that take zero simulation steps) so the last frame stays visible.
  * cam_x is the integer camera offset (world → screen conversion).
  */
 /* Returns 1 only after the frame was presented successfully. */

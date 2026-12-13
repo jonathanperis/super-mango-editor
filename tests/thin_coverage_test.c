@@ -193,11 +193,17 @@ static int fog_waves_fade_overlap_and_fill(void)
     CHECK(fog.instances[0].spawned_next == 1);
     CHECK(fog.instances[0].active);
 
-    for (int i = 0; i < FOG_MAX; i++) fog.instances[i].active = 1;
+    for (int i = 0; i < FOG_MAX; i++) {
+        fog.instances[i].active = 1;
+        fog.instances[i].duration = 10.0f;
+        fog.instances[i].elapsed = 0.0f;
+        fog.instances[i].spawned_next = 1;
+    }
     fog.instances[0].spawned_next = 0;
     fog.instances[0].elapsed = fog.instances[0].duration - 0.5f;
-    fog_update(&fog, 0.0f);
+    fog_update(&fog, 0.25f);
     CHECK(fog.instances[0].spawned_next == 1);
+    for (int i = 0; i < FOG_MAX; i++) CHECK(fog.instances[i].active);
 
     fog.instances[0].elapsed = fog.instances[0].duration;
     fog_update(&fog, 0.0f);

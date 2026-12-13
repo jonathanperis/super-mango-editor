@@ -24,7 +24,7 @@
  *
  * State transitions:
  *   WAITING  → timer expires     → RISING   (reset y to start_y)
- *   RISING   → y reaches APEX_Y  → FLIPPING (start 180° rotation)
+ *   RISING   → vy reaches 0 (apex) → FLIPPING (start 180° rotation)
  *   FLIPPING → rotation complete  → FALLING  (angle locked at 180°)
  *   FALLING  → y reaches start_y  → WAITING  (reset angle, restart timer)
  */

@@ -265,8 +265,8 @@ void player_resolve_bridge_collision(Player *player,
 {
     /*
      * Bridge collision — same one-way crossing test as static platforms.
-     * Only land if the brick under the player's centre is still solid
-     * (not already falling or deactivated).
+     * Land whenever any brick overlapping the player's horizontal physics
+     * span is still solid (not already falling or deactivated).
      *
      * The index of the bridge landed on is reported back, the way float
      * platforms and bouncepads report theirs, so the bridge update starts
@@ -278,16 +278,17 @@ void player_resolve_bridge_collision(Player *player,
     }
 
     float bottom = player->y + player->h - PLAYER_FLOOR_SINK;
-    float pcx = player->x + player->w / 2.0f;
+    float left = player->x + PLAYER_PHYS_PAD_X;
+    float right = player->x + player->w - PLAYER_PHYS_PAD_X;
 
     for (int i = 0; i < bridge_count; i++) {
         const Bridge *br = &bridges[i];
 
-        int h_overlap = (player->x + player->w - PLAYER_PHYS_PAD_X > br->x) &&
-                        (player->x + PLAYER_PHYS_PAD_X < br->x + br->brick_count * BRIDGE_TILE_W);
+        int h_overlap = (right > br->x) &&
+                        (left < br->x + br->brick_count * BRIDGE_TILE_W);
         if (!h_overlap) continue;
 
-        if (!bridge_has_solid_at(br, pcx)) continue;
+        if (!bridge_has_solid_span(br, left, right)) continue;
 
         if (prev_bottom <= br->base_y && bottom >= br->base_y) {
             player->y         = br->base_y - player->h + PLAYER_FLOOR_SINK;

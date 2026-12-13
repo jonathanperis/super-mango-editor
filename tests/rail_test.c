@@ -1,6 +1,7 @@
 #include <math.h>
 #include <stdio.h>
 
+#include "check.h"
 #include "levels/level.h"
 #include "surfaces/rail.h"
 
@@ -148,16 +149,17 @@ static int supports_high_screen_coordinates_and_rejects_uint16_overflow(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (handles_invalid_geometry_and_offsets() != 0) return 1;
-    if (builds_rect_rail_from_placement() != 0) return 1;
-    if (builds_open_horizontal_rail_from_placement() != 0) return 1;
-    if (interpolates_world_position() != 0) return 1;
-    if (advances_closed_rail_with_wrap() != 0) return 1;
-    if (advances_open_rail_without_wrap() != 0) return 1;
-    if (supports_high_screen_coordinates_and_rejects_uint16_overflow() != 0) return 1;
-
-    puts("rail_test: ok");
-    return 0;
+    static const TestCase cases[] = {
+        TEST_CASE(handles_invalid_geometry_and_offsets),
+        TEST_CASE(builds_rect_rail_from_placement),
+        TEST_CASE(builds_open_horizontal_rail_from_placement),
+        TEST_CASE(interpolates_world_position),
+        TEST_CASE(advances_closed_rail_with_wrap),
+        TEST_CASE(advances_open_rail_without_wrap),
+        TEST_CASE(supports_high_screen_coordinates_and_rejects_uint16_overflow),
+    };
+    return test_run_cases("rail", cases, sizeof(cases) / sizeof(cases[0]),
+                          (TestHooks){0}, argc, argv);
 }
