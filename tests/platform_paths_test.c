@@ -47,9 +47,13 @@ int platform_text_copies_never_overrun(void)
     const char *hello = "h\xc3\xa9llo";
 
     CHECK(str_copy(small, "abcdef", 0) == 6 && strcmp(small, "zzz") == 0);
+    CHECK(str_copy(NULL, "abcdef", sizeof(small)) == 6);
+    CHECK(str_copy(small, NULL, sizeof(small)) == 0 && small[0] == '\0');
     CHECK(str_copy(small, "abcdef", sizeof(small)) == 6 && strcmp(small, "abc") == 0);
     CHECK(str_copy(small, "ab", sizeof(small)) == 2 && strcmp(small, "ab") == 0);
 
+    CHECK(utf8_copy(NULL, hello, sizeof(small)) == 0);
+    CHECK(utf8_copy(small, NULL, sizeof(small)) == 0 && small[0] == '\0');
     CHECK(utf8_copy(small, hello, 0) == 0);
     CHECK(utf8_copy(small, hello, 3) == 1 && strcmp(small, "h") == 0);  /* not half an e-acute */
     CHECK(utf8_copy(small, hello, 4) == 3 && strcmp(small, "h\xc3\xa9") == 0);
@@ -139,6 +143,26 @@ int platform_preference_folders_are_created_or_refused(void)
 
     make_folder(MANGO_TEST_OUTDIR);
     make_folder(base);
+    CHECK(preference_path_at(NULL, "Org", "App") == NULL);
+    CHECK(preference_path_at("", "Org", "App") == NULL);
+    CHECK(preference_path_at(base, NULL, "App") == NULL);
+    CHECK(preference_path_at(base, "", "App") == NULL);
+    CHECK(preference_path_at(base, "Org", NULL) == NULL);
+    CHECK(preference_path_at(base, "Org", "") == NULL);
+    CHECK(preference_path(NULL, "App") == NULL);
+    CHECK(preference_path("", "App") == NULL);
+    CHECK(preference_path("Org", NULL) == NULL);
+    CHECK(preference_path("Org", "") == NULL);
+
+    /* Trailing separators on base/org/app are stripped cleanly. */
+    path = preference_path_at(TEST_OUT "prefs_edges///", "Org///", "App\\");
+    CHECK(path != NULL);
+    CHECK(strcmp(path, TEST_OUT "prefs_edges/Org/App/") == 0);
+    free(path);
+    path = NULL;
+    remove_folder(TEST_OUT "prefs_edges/Org/App");
+    remove_folder(TEST_OUT "prefs_edges/Org");
+
     path = preference_path_at(base, "Org\\Team", "App");
     CHECK(path != NULL);
     CHECK(strcmp(path, TEST_OUT "prefs_edges/Org\\Team/App/") == 0);
@@ -202,6 +226,8 @@ int platform_executable_folder_reads_any_separator(void)
     CHECK((folder = executable_folder("C:\\Games\\Mango\\super-mango.exe")) != NULL);
     CHECK(strcmp(folder, "C:\\Games\\Mango\\") == 0);
     free(folder);
+    CHECK(executable_folder(NULL) == NULL);
+    CHECK(executable_folder("") == NULL);
     CHECK((folder = executable_folder("no/such/dir\\super-mango")) != NULL);
     CHECK(strcmp(folder, "no/such/dir\\") == 0);
     free(folder);

@@ -231,7 +231,11 @@ static inline void sprite_draw_region(const Texture2D *texture,
                                       const IntRect *dest, Color tint)
 {
     if (!texture || !dest || col_count <= 0 || row_count <= 0 ||
-        texture->width <= 0 || texture->height <= 0) return;
+        dest->w <= 0 || dest->h <= 0 ||
+        texture->width <= 0 || texture->height <= 0 ||
+        first_col < 0 || first_row < 0 ||
+        col_count > texture->width - first_col ||
+        row_count > texture->height - first_row) return;
     texture_note_use(texture->id);
     float scale_x = (float)dest->w / (float)texture->width;
     float scale_y = (float)dest->h / (float)texture->height;

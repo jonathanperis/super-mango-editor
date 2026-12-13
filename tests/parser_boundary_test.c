@@ -251,6 +251,140 @@ static int experiment_array_limit(void)
     return 0;
 }
 
+static int f01_f02_f03_boundary_cases(void)
+{
+    /* F-01: [table] headers must not underflow bracket_level/brace_level
+     * so nesting beyond BRACKET_LEVEL_MAX = 30 is always rejected. */
+    for (int depth = 30; depth <= 31; depth++) {
+        char buf[1024];
+        size_t used = 0;
+        for (int t = 0; t < 35; t++) {
+            int n = snprintf(buf + used, sizeof(buf) - used, "[t%d]\n", t);
+            if (n < 0 || used + (size_t)n >= sizeof(buf)) return 1;
+            used += (size_t)n;
+        }
+        buf[used++] = 'a';
+        buf[used++] = '=';
+        for (int i = 0; i < depth; i++) buf[used++] = '[';
+        buf[used++] = '1';
+        for (int i = 0; i < depth; i++) buf[used++] = ']';
+        buf[used++] = '\n';
+        toml_result_t r = toml_parse(buf, (int)used);
+        int ok = (r.ok == (depth == 30));
+        toml_free(r);
+        if (!ok) {
+            fprintf(stderr, "F-01 table bracket underflow failed at depth=%d\n", depth);
+            return 1;
+        }
+    }
+
+    static const struct { const char *text; int len; int valid; int check_utf8; } exact_cases[] = {
+        /* F-01 unmatched closing delimiters after table header */
+        {"[t]\na=]", -1, 0, 0},
+        {"[t]\na=}", -1, 0, 0},
+        {"[[t]]\na=]", -1, 0, 0},
+        /* F-02 truncated +n/-i EOF floats in exact-sized heap buffers */
+        {"a=+n", 4, 0, 0},
+        {"a=-i", 4, 0, 0},
+        {"a=+i", 4, 0, 0},
+        {"a=-n", 4, 0, 0},
+        {"a=+", 3, 0, 0},
+        {"a=-", 3, 0, 0},
+        {"a=+na", 5, 0, 0},
+        {"a=-in", 5, 0, 0},
+        {"a=+nan", 6, 1, 0},
+        {"a=-inf", 6, 1, 0},
+        /* F-03 invalid UTF-8 bare keys (scan_literal -> utf8_to_ucs even with check_utf8=0) */
+        {"\xC0\xAF=1", -1, 0, 0},
+        {"\xC1\xBF=1", -1, 0, 0},
+        {"\xE0\x80\xAF=1", -1, 0, 0},
+        {"\xF0\x80\x80\xAF=1", -1, 0, 0},
+        {"\xED\xA0\x80=1", -1, 0, 0},
+        {"\xED\xBF\xBF=1", -1, 0, 0},
+        {"\xF4\x90\x80\x80=1", -1, 0, 0},
+        {"\xF0\x9F=1", -1, 0, 0},
+        {"a=\"\\uD800\"", -1, 0, 0},
+        {"a=\"\\U00110000\"", -1, 0, 0},
+        /* F-03 invalid UTF-8 inside literal strings rejected when check_utf8=1 */
+        {"a='\xC0\xAF'", -1, 0, 1},
+        {"a='\xE0\x80\xAF'", -1, 0, 1},
+        {"a='\xF0\x80\x80\xAF'", -1, 0, 1},
+        {"a='\xED\xA0\x80'", -1, 0, 1},
+        {"a='\xF4\x90\x80\x80'", -1, 0, 1},
+        {"a='\xF0\x9F'", -1, 0, 1},
+        /* Valid edge UTF-8 U+10FFFF */
+        {"a='\xF4\x8F\xBF\xBF'", -1, 1, 1},
+    };
+    for (size_t i = 0; i < sizeof(exact_cases) / sizeof(exact_cases[0]); i++) {
+        toml_option_t prev = toml_default_option();
+        toml_option_t opt = prev;
+        opt.mem_realloc = counted_realloc;
+        opt.mem_free = counted_free;
+        opt.check_utf8 = exact_cases[i].check_utf8;
+        toml_set_option(opt);
+        size_t len = exact_cases[i].len >= 0
+                   ? (size_t)exact_cases[i].len
+                   : strlen(exact_cases[i].text);
+        char *buf = malloc(len ? len : 1);
+        if (!buf) return 1;
+        memcpy(buf, exact_cases[i].text, len);
+        toml_result_t r = toml_parse(buf, (int)len);
+        free(buf);
+        int ok = (r.ok == exact_cases[i].valid);
+        toml_free(r);
+        prev.mem_realloc = counted_realloc;
+        prev.mem_free = counted_free;
+        toml_set_option(prev);
+        if (!ok || live_allocations) {
+            fprintf(stderr, "F-01/02/03 exact case %zu failed\n", i);
+            return 1;
+        }
+    }
+
+    /* F-03 negative length rejected cleanly */
+    {
+        toml_result_t r1 = toml_parse("a=1", -1);
+        toml_result_t r2 = toml_parse_named("a=1", -100, "neg.toml");
+        int bad = r1.ok || !r1.errmsg[0] || r2.ok || !r2.errmsg[0];
+        toml_free(r1);
+        toml_free(r2);
+        if (bad || live_allocations) {
+            fprintf(stderr, "F-03 negative len case failed\n");
+            return 1;
+        }
+    }
+
+    /* F-03 toml_merge must free ret.toptab on bail without requiring caller cleanup */
+    {
+        toml_result_t a = toml_parse("x={a=1,b=2,c=[1,2,3]}", 21);
+        toml_result_t b = toml_parse("x={b=9,d=\"hello\"}", 17);
+        if (!a.ok || !b.ok) { toml_free(a); toml_free(b); return 1; }
+        size_t base_allocs = live_allocations;
+        for (size_t fail_at = 0; fail_at < 64; fail_at++) {
+            allocation_calls = 0;
+            fail_allocation = fail_at;
+            toml_result_t m = toml_merge(&a, &b);
+            fail_allocation = SIZE_MAX;
+            if (m.ok) {
+                toml_free(m);
+                break;
+            }
+            /* Intentionally do NOT call toml_free(m) when !m.ok */
+            if (live_allocations != base_allocs) {
+                fprintf(stderr, "F-03 toml_merge leaked on fail_at=%zu (live=%zu vs base=%zu)\n",
+                        fail_at, live_allocations, base_allocs);
+                toml_free(a);
+                toml_free(b);
+                return 1;
+            }
+        }
+        toml_free(a);
+        toml_free(b);
+        if (live_allocations != 0) return 1;
+    }
+    return 0;
+}
+
 int parser_boundary_test(void)
 {
     toml_option_t options = toml_default_option();
@@ -263,6 +397,7 @@ int parser_boundary_test(void)
     if (!result) result = equivalence_and_merge_cases();
     if (!result) result = allocation_failure_sweep();
     if (!result) result = experiment_array_limit();
+    if (!result) result = f01_f02_f03_boundary_cases();
     toml_set_option(toml_default_option());
     if (live_allocations) {
         fprintf(stderr, "parser leaked %zu allocations\n", live_allocations);

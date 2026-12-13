@@ -25,6 +25,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,7 +79,8 @@ static int write_file(const uint8_t *data, size_t size)
 static int load(GameState *gs)
 {
     memset(&gs->screen, 0, sizeof(gs->screen));
-    snprintf(gs->screen.replay_script_path, sizeof(gs->screen.replay_script_path), SCRIPT_NAME);
+    snprintf(gs->screen.replay_script_path, sizeof(gs->screen.replay_script_path),
+             "%s", SCRIPT_NAME);
     snprintf(gs->screen.replay_dir, sizeof(gs->screen.replay_dir), "%s", folder);
     return game_replay_load(gs);
 }
@@ -113,6 +115,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     static GameState first, second;
     const unsigned int movement = PLAYER_INPUT_LEFT | PLAYER_INPUT_RIGHT | PLAYER_INPUT_UP |
                                   PLAYER_INPUT_DOWN | PLAYER_INPUT_JUMP | PLAYER_INPUT_RUN;
+
+    memset(&first, 0, sizeof(first));
+    memset(&second, 0, sizeof(second));
 
     init_paths();
     if (write_file(data, size) != 0) return 0;
@@ -149,15 +154,28 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     game_replay_cleanup(&second);
 
     /* Play it: jump straight to each event's frame (a script may wait two
-     * billion frames) and check that frame's events all fire. */
+     * billion frames) and check that frame's events all fire.  Also step one
+     * extra frame whenever a gap follows so one-frame `tap` inputs clear. */
     while (first.screen.replay_cursor < count) {
         int before = first.screen.replay_cursor;
+
         first.screen.replay_frame = events[before].frame;
         game_replay_inject_events(&first);
         input_clear();   /* the key events it queued */
         if (first.screen.replay_cursor <= before) fail("an event did not fire at its frame");
         if (first.screen.replay_held_mask & ~movement) fail("held mask outside the movement bits");
         if (first.screen.replay_input_mask & ~movement) fail("input mask outside the movement bits");
+
+        if (first.screen.replay_frame < INT_MAX &&
+            (first.screen.replay_cursor >= count ||
+             events[first.screen.replay_cursor].frame > first.screen.replay_frame)) {
+            game_replay_inject_events(&first);
+            input_clear();
+            if (first.screen.replay_held_mask & ~movement) fail("held mask outside the movement bits");
+            if (first.screen.replay_input_mask & ~movement) fail("input mask outside the movement bits");
+            if (first.screen.replay_input_mask != first.screen.replay_held_mask)
+                fail("tap bit survived past its frame");
+        }
     }
     game_replay_cleanup(&first);
     if (first.screen.replay_events || first.screen.replay_event_count)

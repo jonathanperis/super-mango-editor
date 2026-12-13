@@ -11,6 +11,7 @@
 #include "entities/fish.h"            /* FISH_SPEED */
 #include "levels/level_ref.h"
 #include "levels/level_validate.h"  /* level_jumping_spider_min_gap_speed */
+#include "check.h"
 
 static int expect_valid_level(void)
 {
@@ -729,12 +730,19 @@ static int expect_patrols_fit_the_sprite(void)
     def.circular_saw_count = 1;
     def.circular_saws[0].x = 300.0f;
     def.circular_saws[0].patrol_x0 = 300.0f;
-    def.circular_saws[0].patrol_x1 = 300.0f;   /* saws have no width rule */
+    def.circular_saws[0].patrol_x1 = 301.0f;   /* narrow forward patrol allowed */
     def.circular_saws[0].direction = 1;
     if (level_validate_runtime(&def, err, sizeof(err)) != 0) {
         fprintf(stderr, "level_validate_test: sprite-wide patrols rejected: %s\n", err);
         return 1;
     }
+    def.circular_saws[0].patrol_x1 = 300.0f;   /* empty patrol rejected (GI-17) */
+    if (level_validate_runtime(&def, err, sizeof(err)) == 0 ||
+        strstr(err, "patrol_x1 > patrol_x0") == NULL) {
+        fprintf(stderr, "level_validate_test: degenerate circular saw patrol accepted\n");
+        return 1;
+    }
+    def.circular_saws[0].patrol_x1 = 301.0f;
 
     def.spiders[0].patrol_x1 = 100.0f + SPIDER_FRAME_W - 1.0f;
     if (level_validate_runtime(&def, err, sizeof(err)) == 0 ||
@@ -1068,6 +1076,49 @@ static int expect_rejected_unsafe_paths(void)
     return 0;
 }
 
+static int expect_rejected_invalid_text_and_unterminated_fields(void)
+{
+    LevelDef def;
+    char err[LEVEL_VALIDATE_ERR_SIZE];
+
+    /* Unterminated text fields must fail level_validate_runtime without OOB read. */
+    level_def_init_defaults(&def);
+    memset(def.name, 'A', sizeof(def.name));
+    if (level_validate_runtime(&def, err, sizeof(err)) == 0) return 1;
+
+    level_def_init_defaults(&def);
+    memset(def.description, 'B', sizeof(def.description));
+    if (level_validate_runtime(&def, err, sizeof(err)) == 0) return 1;
+
+    level_def_init_defaults(&def);
+    memset(def.generated_by, 'C', sizeof(def.generated_by));
+    if (level_validate_runtime(&def, err, sizeof(err)) == 0) return 1;
+
+    level_def_init_defaults(&def);
+    memset(def.music_path, 'D', sizeof(def.music_path));
+    if (level_validate_runtime(&def, err, sizeof(err)) == 0) return 1;
+
+    /* Invalid UTF-8 in LevelDef strings must be rejected before save/use. */
+    level_def_init_defaults(&def);
+    strcpy(def.name, "Bad\xFFName");
+    if (level_validate_runtime(&def, err, sizeof(err)) == 0) return 1;
+
+    level_def_init_defaults(&def);
+    strcpy(def.description, "Cut\xC3");
+    if (level_validate_runtime(&def, err, sizeof(err)) == 0) return 1;
+
+    level_def_init_defaults(&def);
+    strcpy(def.generated_by, "\xED\xA0\x80");
+    if (level_validate_runtime(&def, err, sizeof(err)) == 0) return 1;
+
+    /* Asset path UTF-8 invalid rejected. */
+    level_def_init_defaults(&def);
+    strcpy(def.floor_tile_path, "assets/sprites/\xFF.png");
+    if (level_validate_runtime(&def, err, sizeof(err)) == 0) return 1;
+
+    return 0;
+}
+
 /*
  * One table drives both level_ref_valid and next_phase validation, so the
  * shared rule cannot drift between them.  tests/validate_levels_test.py keeps
@@ -1266,43 +1317,46 @@ static int range_messages_print_the_real_limits(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (collect_mode_survives_rejected_values() != 0) return 1;
-    if (range_messages_print_the_real_limits() != 0) return 1;
-    if (rejects_numeric_boundaries() != 0) return 1;
-    if (level_reference_rule() != 0) return 1;
-    if (expect_valid_level() != 0) return 1;
-    if (expect_rejected_level() != 0) return 1;
-    if (expect_rejected_bad_rail_index() != 0) return 1;
-    if (expect_rejected_oversized_rail() != 0) return 1;
-    if (expect_rejected_bridge_overflow() != 0) return 1;
-    if (expect_physics_defaults_are_sentinels() != 0) return 1;
-    if (expect_rejected_format_version() != 0) return 1;
-    if (expect_rejected_floor_gap_outside_world() != 0) return 1;
-    if (expect_floor_gaps_on_piece_grid() != 0) return 1;
-    if (expect_valid_authored_checkpoints() != 0) return 1;
-    if (expect_rejected_authored_checkpoints() != 0) return 1;
-    if (expect_checkpoints_clear_of_floor_gaps() != 0) return 1;
-    if (expect_rejected_platform_outside_world() != 0) return 1;
-    if (expect_rejected_reversed_patrol() != 0) return 1;
-    if (expect_rejected_bad_rule_values() != 0) return 1;
-    if (expect_rejected_rule_upper_bounds() != 0) return 1;
-    if (expect_rejected_oversized_screen_count() != 0) return 1;
-    if (expect_rejected_nonfinite_values() != 0) return 1;
-    if (expect_rejected_bad_enum_values() != 0) return 1;
-    if (expect_rejected_flame_gap_outside_world() != 0) return 1;
-    if (expect_preview_check_keeps_drawable_levels() != 0) return 1;
-    if (expect_flames_on_floor_gaps() != 0) return 1;
-    if (expect_rejected_climbable_extents() != 0) return 1;
-    if (expect_bouncepads_launch_upward() != 0) return 1;
-    if (expect_rail_speeds_forward_and_bounded() != 0) return 1;
-    if (expect_patrols_fit_the_sprite() != 0) return 1;
-    if (expect_patrol_speeds_are_bounded() != 0) return 1;
-    if (expect_jumping_spiders_fast_enough_for_gaps() != 0) return 1;
-    if (expect_rejected_unsafe_paths() != 0) return 1;
-    if (expect_qoa_and_wav_music_accepted() != 0) return 1;
-
-    puts("level_validate_test: ok");
-    return 0;
+    static const TestCase cases[] = {
+        TEST_CASE(collect_mode_survives_rejected_values),
+        TEST_CASE(range_messages_print_the_real_limits),
+        TEST_CASE(rejects_numeric_boundaries),
+        TEST_CASE(level_reference_rule),
+        TEST_CASE(expect_valid_level),
+        TEST_CASE(expect_rejected_level),
+        TEST_CASE(expect_rejected_bad_rail_index),
+        TEST_CASE(expect_rejected_oversized_rail),
+        TEST_CASE(expect_rejected_bridge_overflow),
+        TEST_CASE(expect_physics_defaults_are_sentinels),
+        TEST_CASE(expect_rejected_format_version),
+        TEST_CASE(expect_rejected_floor_gap_outside_world),
+        TEST_CASE(expect_floor_gaps_on_piece_grid),
+        TEST_CASE(expect_valid_authored_checkpoints),
+        TEST_CASE(expect_rejected_authored_checkpoints),
+        TEST_CASE(expect_checkpoints_clear_of_floor_gaps),
+        TEST_CASE(expect_rejected_platform_outside_world),
+        TEST_CASE(expect_rejected_reversed_patrol),
+        TEST_CASE(expect_rejected_bad_rule_values),
+        TEST_CASE(expect_rejected_rule_upper_bounds),
+        TEST_CASE(expect_rejected_oversized_screen_count),
+        TEST_CASE(expect_rejected_nonfinite_values),
+        TEST_CASE(expect_rejected_bad_enum_values),
+        TEST_CASE(expect_rejected_flame_gap_outside_world),
+        TEST_CASE(expect_preview_check_keeps_drawable_levels),
+        TEST_CASE(expect_flames_on_floor_gaps),
+        TEST_CASE(expect_rejected_climbable_extents),
+        TEST_CASE(expect_bouncepads_launch_upward),
+        TEST_CASE(expect_rail_speeds_forward_and_bounded),
+        TEST_CASE(expect_patrols_fit_the_sprite),
+        TEST_CASE(expect_patrol_speeds_are_bounded),
+        TEST_CASE(expect_jumping_spiders_fast_enough_for_gaps),
+        TEST_CASE(expect_rejected_unsafe_paths),
+        TEST_CASE(expect_rejected_invalid_text_and_unterminated_fields),
+        TEST_CASE(expect_qoa_and_wav_music_accepted),
+    };
+    return test_run_cases("level_validate_test", cases,
+                          sizeof(cases) / sizeof(cases[0]),
+                          (TestHooks){0}, argc, argv);
 }

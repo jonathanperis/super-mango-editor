@@ -127,6 +127,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     static LevelDef loaded;
     static LevelDef reloaded;
 
+    memset(&loaded, 0, sizeof(loaded));
+    memset(&reloaded, 0, sizeof(reloaded));
+
     init_paths();
     check_quoted_level_refs(data, size);
 

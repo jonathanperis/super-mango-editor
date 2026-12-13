@@ -12,6 +12,7 @@
 #include "level_loader.h"
 #include "level_path.h"
 #include "level_start.h"
+#include "level_validate.h"
 #include "level_resources.h"
 #include "phase_transition.h"
 #include "../core/game_camera.h"      /* game_camera_snap */
@@ -95,41 +96,38 @@ static void game_level_commit(GameState *gs, LevelDef *staged, uint64_t hash)
 }
 
 /*
- * apply_start_request — Put the player where --start-x or
- * --start-checkpoint asked (gs->screen.start_kind; level_start.h has the rules).
- *
- * The point becomes the respawn point, so a lost life comes back here
- * rather than at the level's start, until a later checkpoint is crossed.
- * Checkpoints already behind it count as reached, without the banner.
- * The attempt is marked start_point_run: it skipped part of the level, so
- * its time is no best time, its recording no ghost, and its respawn point
- * no Continue point (app_session.c checks the flag).
- * Returns -1 (after saying why) when the level has no such start.
+ * resolve_start_request — Resolve --start-x or --start-checkpoint
+ * (gs->screen.start_kind; level_start.h) before committing a new level so an
+ * invalid start leaves the active session untouched.
  */
-static int apply_start_request(GameState *gs, const LevelDef *def)
+static int resolve_start_request(const GameState *gs, const LevelDef *def,
+                                 LevelStartPoint *out_point)
 {
     LevelStart request;
-    LevelStartPoint point;
-    char err[128];
+    char err[LEVEL_VALIDATE_ERR_SIZE];
 
     if (gs->screen.start_kind == LEVEL_START_DEFAULT) return 0;
     request.kind = (LevelStartKind)gs->screen.start_kind;
     request.x = gs->screen.start_x;
     request.checkpoint = gs->screen.start_checkpoint;
-    if (level_start_resolve(def, &request, &point, err, sizeof(err)) != 0) {
+    if (level_start_resolve(def, &request, out_point, err, sizeof(err)) != 0) {
         fprintf(stderr, "Error: cannot start %s there: %s\n", gs->world.level_path, err);
         return -1;
     }
-    gs->world.respawn_x = point.spawn_x;
-    gs->world.respawn_y = point.spawn_y;
-    gs->world.checkpoint_index = point.checkpoint_index;
-    gs->world.player.spawn_x = point.spawn_x;
-    gs->world.player.spawn_y = point.spawn_y;
+    return 0;
+}
+
+static void apply_start_point(GameState *gs, const LevelStartPoint *point)
+{
+    gs->world.respawn_x = point->spawn_x;
+    gs->world.respawn_y = point->spawn_y;
+    gs->world.checkpoint_index = point->checkpoint_index;
+    gs->world.player.spawn_x = point->spawn_x;
+    gs->world.player.spawn_y = point->spawn_y;
     player_reset(&gs->world.player);
     gs->screen.start_point_run = 1;
     /* Show the start point at once instead of panning from the left edge. */
     game_camera_snap(gs);
-    return 0;
 }
 
 /*
@@ -176,13 +174,20 @@ int game_level_load_initial(GameState *gs)
         return -1;
     }
 
-    /* Parse and required sprites are checked before replacing active storage. */
+    /* Parse, required sprites and start point are checked before replacing active storage. */
     if (require_shared_sprites(gs, loaded) != 0) {
         free(loaded);
         return -1;
     }
+    LevelStartPoint start_point = {0};
+    if (resolve_start_request(gs, loaded, &start_point) != 0) {
+        free(loaded);
+        return -1;
+    }
     game_level_commit(gs, loaded, source_hash);
-    return apply_start_request(gs, loaded);
+    if (gs->screen.start_kind != LEVEL_START_DEFAULT)
+        apply_start_point(gs, &start_point);
+    return 0;
 }
 
 int game_load_next_phase(GameState *gs)

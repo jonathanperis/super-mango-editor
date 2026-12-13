@@ -3,6 +3,7 @@
 
 #include "levels/phase_transition.h"
 #include "game.h"  /* GameState: this file reads its fields */
+#include "check.h"
 
 static int expect_int(const char *name, int actual, int expected)
 {
@@ -159,16 +160,18 @@ static int ignores_null_progress_args(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (copies_next_phase_path() != 0) return 1;
-    if (rejects_missing_next_phase() != 0) return 1;
-    if (rejects_invalid_next_phase_args() != 0) return 1;
-    if (detects_next_phase_presence() != 0) return 1;
-    if (rejects_truncating_path() != 0) return 1;
-    if (preserves_progress_across_reload() != 0) return 1;
-    if (ignores_null_progress_args() != 0) return 1;
-
-    puts("phase_transition_test: ok");
-    return 0;
+    static const TestCase cases[] = {
+        TEST_CASE(copies_next_phase_path),
+        TEST_CASE(rejects_missing_next_phase),
+        TEST_CASE(rejects_invalid_next_phase_args),
+        TEST_CASE(detects_next_phase_presence),
+        TEST_CASE(rejects_truncating_path),
+        TEST_CASE(preserves_progress_across_reload),
+        TEST_CASE(ignores_null_progress_args),
+    };
+    return test_run_cases("phase_transition_test", cases,
+                          sizeof(cases) / sizeof(cases[0]),
+                          (TestHooks){0}, argc, argv);
 }

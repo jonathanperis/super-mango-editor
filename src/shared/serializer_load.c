@@ -301,7 +301,7 @@ int level_load_toml_text(const char *text, size_t size, const char *label,
     rename_shipped_wav_loop(staged->music_path);
 
     {
-        char err[128];
+        char err[LEVEL_VALIDATE_ERR_SIZE];
         if (level_validate_runtime(staged, err, sizeof(err)) != 0) {
             fprintf(stderr, "serializer: invalid level '%s': %s\n", path, err);
             /* The file is well-formed but breaks runtime rules: list every

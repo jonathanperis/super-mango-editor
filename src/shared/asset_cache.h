@@ -60,6 +60,7 @@
  * room.
  */
 #define ASSET_CACHE_MAX 64
+#define ASSET_CACHE_METRICS_MAX 64
 
 typedef enum {
     ASSET_TEXTURE,
@@ -78,13 +79,21 @@ typedef struct {
     int          has_metrics; /* 1 once metrics were measured for this entry  */
 } CachedAsset;
 
+typedef struct {
+    char         path[ASSET_CACHE_PATH_SIZE];
+    ImageMetrics metrics;
+} CachedImageMetrics;
+
 /*
  * AssetCache — the table. A zeroed AssetCache is a valid empty cache, so its
  * owner needs no init call: AppSession holds one by value and calloc zeroes it.
  */
 typedef struct AssetCache {
-    CachedAsset entries[ASSET_CACHE_MAX];
-    int         count;  /* used entries, always the first `count` slots */
+    CachedAsset        entries[ASSET_CACHE_MAX];
+    int                count;  /* used entries, always the first `count` slots */
+    CachedImageMetrics metrics_entries[ASSET_CACHE_METRICS_MAX];
+    int                metrics_count;
+    int                metrics_next;
 } AssetCache;
 
 /* The texture for path: the cached one, or a newly loaded one. */

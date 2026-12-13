@@ -1,6 +1,16 @@
 #include "shared/audio.h"
+#include "game.h"
+#include "levels/level.h"
 #include <stdio.h>
 #include <stdlib.h>
+
+#ifndef INPUT_QUEUE_SIZE_BUDGET
+#define INPUT_QUEUE_SIZE_BUDGET (16 * 1024)
+#endif
+_Static_assert(GAME_STATE_SIZE_BUDGET + LEVEL_DEF_SIZE_BUDGET + INPUT_QUEUE_SIZE_BUDGET <= 128 * 1024,
+               "WRAM budgets (GameState + LevelDef + input queue) exceed 128 KiB");
+
+extern float test_last_music_volume;
 
 static int observing, alias_count, alias_frees, bad_order;
 static Sound aliases[8];
@@ -86,9 +96,45 @@ int audio_contract_test(void)
                  pitches[0] != 1.0f || pitches[1] != 1.25f;
         sound_set_volume(effect, 32);
         failed |= volumes[0] != 0.25f || volumes[1] != 0.0625f;
+        /* Out-of-range volumes clamp cleanly to [0, 128]. */
+        sound_set_volume(effect, -10);
+        if (volumes[0] != 0.0f || volumes[1] != 0.0f) {
+            fprintf(stderr, "audio: sound_set_volume(-10) gave %g, %g\n", volumes[0], volumes[1]);
+            failed = 1;
+        }
+        sound_set_volume(effect, 200);
+        if (volumes[0] != 1.0f || volumes[1] != 0.25f) {
+            fprintf(stderr, "audio: sound_set_volume(200) gave %g, %g\n", volumes[0], volumes[1]);
+            failed = 1;
+        }
+        /* sound_stop releases active aliases for this effect immediately. */
+        sound_stop(effect);
+        if (alias_frees != 2) {
+            fprintf(stderr, "audio: sound_stop alias_frees=%d\n", alias_frees);
+            failed = 1;
+        }
     }
     sound_unload(effect);
     failed |= alias_frees != 2 || bad_order;
+
+    /* Clamp individual play volumes as well. */
+    {
+        SoundEffect *clamp_fx = make_silent_effect();
+        if (!clamp_fx) { observing = 0; return 1; }
+        alias_count = alias_frees = bad_order = 0;
+        sound_play(clamp_fx, -5);
+        sound_play(clamp_fx, 300);
+        if (alias_count != 2 || volumes[0] != 0.0f || volumes[1] != 1.0f) {
+            fprintf(stderr, "audio: clamp_fx count=%d vols=%g,%g\n",
+                    alias_count, volumes[0], volumes[1]);
+            failed = 1;
+        }
+        sound_unload(clamp_fx);
+        if (alias_frees != 2 || bad_order) {
+            fprintf(stderr, "audio: clamp_fx unload frees=%d bad=%d\n", alias_frees, bad_order);
+            failed = 1;
+        }
+    }
 
     /* EFFECT_VOICES = 7 (leaving the 8th S-DSP channel for streamed music):
      * seven concurrent plays succeed and an 8th drops without stealing. */
@@ -103,7 +149,62 @@ int audio_contract_test(void)
     sound_unload(cap);
     failed |= alias_frees != 7 || bad_order;
     observing = 0;
-    if (failed) fprintf(stderr, "audio: overlap, voice limit, pan, pitch or sample ownership failed\n");
+
+    /* Music lifecycle + volume clamp + persistence across music_play(). */
+    {
+        MusicTrack *track = music_load("assets/sounds/levels/lava.qoa");
+        MusicTrack *other = music_load("assets/sounds/levels/water.qoa");
+        if (!track || !other) {
+            music_unload(other);
+            music_unload(track);
+            fprintf(stderr, "audio: failed to load shipped QOA music track\n");
+            return 1;
+        }
+        music_play(track);
+        music_set_volume(64);
+        if (test_last_music_volume != 0.5f) {
+            fprintf(stderr, "audio: music_set_volume(64) got %g\n", test_last_music_volume);
+            failed = 1;
+        }
+        music_set_volume(-5);
+        if (test_last_music_volume != 0.0f) {
+            fprintf(stderr, "audio: music_set_volume(-5) got %g\n", test_last_music_volume);
+            failed = 1;
+        }
+        music_set_volume(999);
+        if (test_last_music_volume != 1.0f) {
+            fprintf(stderr, "audio: music_set_volume(999) got %g\n", test_last_music_volume);
+            failed = 1;
+        }
+        /* Stopping an inactive track leaves current_music running. */
+        music_stop_track(other);
+        music_set_volume(32);
+        if (test_last_music_volume != 0.25f) {
+            fprintf(stderr, "audio: music_stop_track(other) got %g\n", test_last_music_volume);
+            failed = 1;
+        }
+
+        /* Stopping, updating desired volume, then starting a track applies it. */
+        music_stop();
+        music_set_volume(48);
+        test_last_music_volume = -1.0f;
+        music_play(track);
+        if (test_last_music_volume != (48.0f / 128.0f)) {
+            fprintf(stderr, "audio: music_play persisted vol got %g\n", test_last_music_volume);
+            failed = 1;
+        }
+
+        music_pause();
+        music_update();
+        music_resume();
+        music_update();
+        music_stop_track(track);
+        music_set_volume(128);
+        music_unload(other);
+        music_unload(track);
+        test_last_music_volume = -1.0f;
+    }
+    if (failed) fprintf(stderr, "audio: overlap, voice limit, pan, pitch, music or ownership failed\n");
     return failed;
 }
 
@@ -145,6 +246,34 @@ int qoa_bounds_contract_test(void)
      * are what raylib reports. */
     failed |= bounded.data == NULL || bounded.frameCount != 20 || bounded.channels != 1;
     UnloadWave(bounded);
-    if (failed) fprintf(stderr, "audio: a crafted QOA header was trusted past its buffer\n");
+
+    /* All 12 shipped QOA files must decode cleanly at 16000 Hz mono. */
+    {
+        static const char *const shipped_qoa[] = {
+            "assets/sounds/collectibles/coin.qoa",
+            "assets/sounds/entities/bird.qoa",
+            "assets/sounds/entities/fish.qoa",
+            "assets/sounds/entities/spider.qoa",
+            "assets/sounds/hazards/axe_trap.qoa",
+            "assets/sounds/levels/lava.qoa",
+            "assets/sounds/levels/water.qoa",
+            "assets/sounds/levels/winds.qoa",
+            "assets/sounds/player/player_hit.qoa",
+            "assets/sounds/player/player_jump.qoa",
+            "assets/sounds/screens/confirm_ui.qoa",
+            "assets/sounds/surfaces/bouncepad.qoa",
+        };
+        for (size_t i = 0; i < sizeof(shipped_qoa) / sizeof(shipped_qoa[0]); i++) {
+            Wave wave = LoadWave(shipped_qoa[i]);
+            if (!wave.data || wave.frameCount == 0 ||
+                wave.sampleRate != 16000 || wave.channels != 1) {
+                fprintf(stderr, "audio: %s invalid QOA contract (rate=%u ch=%u frames=%u)\n",
+                        shipped_qoa[i], wave.sampleRate, wave.channels, wave.frameCount);
+                failed = 1;
+            }
+            UnloadWave(wave);
+        }
+    }
+    if (failed) fprintf(stderr, "audio: a crafted QOA header or shipped QOA violated contract\n");
     return failed;
 }

@@ -31,6 +31,7 @@
 static int button_body(UIState *ui, int x, int y, int w, int h, UIIcon icon,
                        const char *label, UIColorRole face, UIColorRole border)
 {
+    if (!ui) return 0;
     int hovered = pointer_over(ui, x, y, w, h);
 
     note_widget(ui, x, y, w, h);
@@ -70,8 +71,8 @@ static int button_body(UIState *ui, int x, int y, int w, int h, UIIcon icon,
  * ui_button — Draw a clickable rectangle with centred text.
  *
  * Visual states:
- *   Default — BTN colour (medium grey)
- *   Hover   — BTN_HOT colour (slightly lighter) when cursor is inside
+ *   Default — UI_COLOR_BUTTON colour
+ *   Hover   — UI_COLOR_HOT colour when cursor is inside
  */
 int ui_button(UIState *ui, int x, int y, int w, int h, const char *label)
 {
@@ -142,6 +143,7 @@ void ui_button_disabled(UIState *ui, int x, int y, int w, int h, const char *lab
 {
     int tw = 0, th = 0;
 
+    if (!ui) return;
     note_widget(ui, x, y, w, h);
     draw_rect(x, y, w, h, ui_color(ui, UI_COLOR_TITLE));
     draw_control_border(ui, x, y, w, h);
@@ -180,6 +182,7 @@ void ui_apply_cursor(UIState *ui)
  */
 void ui_label(UIState *ui, int x, int y, const char *text)
 {
+    if (!ui) return;
     draw_text(ui, x, y, text, ui_color(ui, UI_COLOR_TEXT));
 }
 
@@ -194,12 +197,13 @@ void ui_label(UIState *ui, int x, int y, const char *text)
 void ui_label_color(UIState *ui, int x, int y, const char *text,
                     Color color)
 {
+    if (!ui) return;
     draw_text(ui, x, y, text, color);
 }
 
 int ui_label_fit(UIState *ui, int x, int y, int max_w, const char *text, Color color)
 {
-    if (!text || !text[0]) return 0;
+    if (!ui || !text || !text[0]) return 0;
     /* A label that was cut short, or has line breaks shown as pilcrows,
      * offers its full text as a tooltip. */
     if (!draw_field_text(ui, x, y, max_w, text, color) && !strchr(text, '\n')) return 0;
@@ -215,8 +219,8 @@ int ui_label_fit(UIState *ui, int x, int y, int max_w, const char *text, Color c
 
 void ui_label_tip(UIState *ui, int x, int y, const char *text, const char *tip)
 {
+    if (!ui || !text || !text[0]) return;
     ui_label(ui, x, y, text);
-    if (!text || !text[0]) return;
     note_widget(ui, x, y - 2, ui_text_width(ui, text), 16);
     ui_tooltip(ui, tip);
 }
@@ -231,7 +235,7 @@ void ui_label_tip(UIState *ui, int x, int y, const char *text, const char *tip)
  */
 void ui_panel(UIState *ui, int x, int y, int w, int h)
 {
-    (void)ui;
+    if (!ui) return;
     draw_rect(x, y, w, h, ui_color(ui, UI_COLOR_PANEL));
 }
 
@@ -253,7 +257,7 @@ void ui_panel(UIState *ui, int x, int y, int w, int h)
  *   - Backspace deletes the last character.
  *   - A monotonic-clock blinking cursor provides visual feedback.
  *
- * The field height is fixed at 20 logical pixels (fits the 13 px font
+ * The field height is fixed at 20 logical pixels (fits the 10 px font
  * with some padding).
  */
 int ui_int_field(UIState *ui, int id, int x, int y, int w, int *value)
@@ -264,6 +268,7 @@ int ui_int_field(UIState *ui, int id, int x, int y, int w, int *value)
 int ui_int_field_limited(UIState *ui, int id, int x, int y, int w, int *value,
                          int min, int max, int step)
 {
+    if (!ui || !value) return 0;
     int h        = 20;             /* fixed field height in logical px   */
     int is_active = (ui->active_id == id);
     int changed   = 0;
@@ -307,11 +312,6 @@ int ui_int_field_limited(UIState *ui, int id, int x, int y, int w, int *value,
     if (is_active) edit_mouse(ui, x, y, w, h, clicked_on);
     field_cursor(ui, x, y, w, h, is_active);
 
-    /*
-     * Deactivate if the user clicks somewhere else (clicked but NOT inside
-     * this field, and this field is currently active).  This is the
-     * "click outside to cancel" behaviour.
-     */
     /* --- Keyboard handling while active --- */
     if (is_active) {
         /*
@@ -399,6 +399,7 @@ int ui_float_field_nonzero(UIState *ui, int id, int x, int y, int w,
 static int float_field(UIState *ui, int id, int x, int y, int w,
                        float *value, float min, float max, int nonzero)
 {
+    if (!ui || !value) return 0;
     int h         = 20;
     int is_active = (ui->active_id == id);
     int changed   = 0;
@@ -435,7 +436,6 @@ static int float_field(UIState *ui, int id, int x, int y, int w,
     if (is_active) edit_mouse(ui, x, y, w, h, clicked_on);
     field_cursor(ui, x, y, w, h, is_active);
 
-    /* Deactivate on click outside. */
     /* --- Keyboard handling while active --- */
     if (is_active) {
         apply_pending_text_input(ui);
@@ -500,6 +500,7 @@ int ui_text_field(UIState *ui, int id, int x, int y, int w,
 int ui_text_field_hint(UIState *ui, int id, int x, int y, int w, char *buf, int buf_size,
                        const char *hint, int multiline)
 {
+    if (!ui || !buf || buf_size <= 0) return 0;
     int h         = 20;
     int is_active = (ui->active_id == id);
     int changed   = 0;
@@ -543,12 +544,11 @@ int ui_text_field_hint(UIState *ui, int id, int x, int y, int w, char *buf, int 
     if (is_active) edit_mouse(ui, x, y, w, h, clicked_on);
     field_cursor(ui, x, y, w, h, is_active);
 
-    /* Deactivate on click outside. */
     /* --- Keyboard handling while active --- */
     if (is_active) {
         /*
-         * Accept any printable character (>= space).  The edit_buf capacity
-         * and caller's buf_size both limit the length.
+         * Accept valid printable UTF-8 text (and '\n' when multiline is set).
+         * The edit_buf capacity and caller's buf_size both limit the length.
          */
         apply_pending_text_input(ui);
 
@@ -649,21 +649,56 @@ int ui_dropdown(UIState *ui, int id, int x, int y, int w,
  * The click test and the drawing both ask this function, so the rows are
  * always clicked where they are drawn.
  */
+static int dropdown_view_height(const UIState *ui)
+{
+    return ui->view_h > 0 ? ui->view_h : (IsWindowReady() ? GetScreenHeight() : 0);
+}
+
 static int dropdown_list_y(const UIState *ui, int y, int h, int count)
 {
-    int view_h = ui->view_h > 0 ? ui->view_h : GetScreenHeight();
+    int view_h = dropdown_view_height(ui);
     int list_h = count * h;
     int below = y + h;
 
+    if (view_h <= 0) return below;
     if (below + list_h <= view_h) return below;
     if (y - list_h >= 0) return y - list_h;
     return view_h - list_h > 0 ? view_h - list_h : 0;
+}
+
+static int dropdown_visible_rows(const UIState *ui, int list_y, int h, int count)
+{
+    int view_h = dropdown_view_height(ui);
+    if (count <= 0) return 0;
+    if (view_h <= 0 || h <= 0) return count;
+    int visible = (view_h - list_y) / h;
+    if (visible < 1) visible = 1;
+    if (visible > count) visible = count;
+    return visible;
+}
+
+static void dropdown_reveal(UIState *ui, int visible, int count)
+{
+    if (visible <= 0 || count <= 0) {
+        ui->dropdown_scroll = 0;
+        return;
+    }
+    if (ui->dropdown_highlight < ui->dropdown_scroll)
+        ui->dropdown_scroll = ui->dropdown_highlight;
+    else if (ui->dropdown_highlight >= ui->dropdown_scroll + visible)
+        ui->dropdown_scroll = ui->dropdown_highlight - visible + 1;
+    if (ui->dropdown_scroll > count - visible)
+        ui->dropdown_scroll = count - visible;
+    if (ui->dropdown_scroll < 0)
+        ui->dropdown_scroll = 0;
 }
 
 int ui_dropdown_unlisted(UIState *ui, int id, int x, int y, int w,
                          const char **options, int count, int *selected,
                          const char *unlisted)
 {
+    if (!ui || !selected) return 0;
+    if (!options || count < 0) count = 0;
     int h       = 20;              /* height of the header row             */
     int is_open = (ui->dropdown_open_id == id);
     int changed = 0;
@@ -681,9 +716,10 @@ int ui_dropdown_unlisted(UIState *ui, int id, int x, int y, int w,
     draw_control_border(ui, x, y, w, h);
 
     /* Show the currently selected option text (or `unlisted` if out of range). */
-    const char *current = (*selected >= 0 && *selected < count)
+    const char *fallback = unlisted ? unlisted : "---";
+    const char *current = (*selected >= 0 && *selected < count && options[*selected])
                           ? options[*selected]
-                          : unlisted ? unlisted : "---";
+                          : fallback;
     /* Room for the "v" arrow at the right. */
     draw_field_text(ui, x + 4, y + 3, w - 22, current, ui_color(ui, UI_COLOR_TEXT));
 
@@ -704,6 +740,7 @@ int ui_dropdown_unlisted(UIState *ui, int id, int x, int y, int w,
         if (count > 0) {
             ui->dropdown_open_id = id;
             ui->dropdown_highlight = *selected >= 0 && *selected < count ? *selected : 0;
+            ui->dropdown_scroll = 0;
             is_open = 1;
         }
     }
@@ -719,6 +756,7 @@ int ui_dropdown_unlisted(UIState *ui, int id, int x, int y, int w,
             ui->dropdown_open_id = id;   /* implicitly closes any other */
             ui->mouse_clicked = 0;       /* the press opened the list    */
             ui->dropdown_highlight = *selected >= 0 && *selected < count ? *selected : 0;
+            ui->dropdown_scroll = 0;
             is_open = 1;
         }
     } else if (ui->dropdown_key_pick || ui->dropdown_key_tab) {
@@ -745,9 +783,13 @@ int ui_dropdown_unlisted(UIState *ui, int id, int x, int y, int w,
     } else if (ui->mouse_clicked || ui->dropdown_click) {
         /* --- The press while open: pick an option or just close --- */
         int list_y = dropdown_list_y(ui, y, h, count);
-        if (count > 0 &&
-            point_in_rect(ui->mouse_x, ui->mouse_y, x, list_y, w, count * h)) {
-            int i = (ui->mouse_y - list_y) / h;
+        int visible = dropdown_visible_rows(ui, list_y, h, count);
+        int scroll = ui->dropdown_scroll;
+        if (scroll > count - visible) scroll = count - visible;
+        if (scroll < 0) scroll = 0;
+        if (count > 0 && visible > 0 &&
+            point_in_rect(ui->mouse_x, ui->mouse_y, x, list_y, w, visible * h)) {
+            int i = scroll + (ui->mouse_y - list_y) / h;
             if (ui->active_id != 0 && ui->before_command &&
                 !ui->before_command(ui->before_command_context)) {
                 return 0;
@@ -755,7 +797,7 @@ int ui_dropdown_unlisted(UIState *ui, int id, int x, int y, int w,
             if (ui->active_id != 0) return 0;
             /* An unrecognised current value (*selected out of range) never
              * equals i, so every option, the first included, applies. */
-            if (i != *selected) {
+            if (i >= 0 && i < count && i != *selected) {
                 notify_before_change(ui, id);
                 *selected = i;
                 changed   = 1;
@@ -772,21 +814,22 @@ int ui_dropdown_unlisted(UIState *ui, int id, int x, int y, int w,
         is_open = 0;
     }
 
-    /* --- Up / Down move the highlight, stopping at either end --- */
-    if (is_open && ui->dropdown_key_move) {
-        ui->dropdown_highlight += ui->dropdown_key_move;
-        if (ui->dropdown_highlight >= count) ui->dropdown_highlight = count - 1;
-        if (ui->dropdown_highlight < 0) ui->dropdown_highlight = 0;
-        ui->dropdown_key_move = 0;
-    }
-
     /* --- Remember the open list; ui_draw_overlays draws it last --- */
     if (is_open) {
+        int list_y = dropdown_list_y(ui, y, h, count);
+        int visible = dropdown_visible_rows(ui, list_y, h, count);
+        if (ui->dropdown_key_move) {
+            ui->dropdown_highlight += ui->dropdown_key_move;
+            if (ui->dropdown_highlight >= count) ui->dropdown_highlight = count - 1;
+            if (ui->dropdown_highlight < 0) ui->dropdown_highlight = 0;
+            ui->dropdown_key_move = 0;
+        }
+        dropdown_reveal(ui, visible, count);
         ui->dropdown_seen = 1;
         ui->dropdown_options = options;
         ui->dropdown_count = count;
         ui->dropdown_x = x;
-        ui->dropdown_y = dropdown_list_y(ui, y, h, count);
+        ui->dropdown_y = list_y;
         ui->dropdown_w = w;
         ui->dropdown_selected = *selected;
     }
@@ -832,49 +875,72 @@ static size_t char_start_at(const char *text, size_t floor_index, size_t at)
     return at;
 }
 
+static int raw_text_width_of(UIState *ui, const char *text, size_t from, size_t to)
+{
+    size_t len = to > from ? to - from : 0;
+    if (len >= sizeof(ui->display_scratch))
+        len = sizeof(ui->display_scratch) - 1;
+    memcpy(ui->display_scratch, text + from, len);
+    ui->display_scratch[len] = '\0';
+    return ui_text_width(ui, ui->display_scratch);
+}
+
 static void wrap_tooltip(UIState *ui, const char *text, char *out, size_t out_size, int max_w)
 {
     size_t used = 0, len = strlen(text);
     size_t i = 0;
 
     if (out_size == 0) return;
-    while (i < len && used + 2 < out_size) {
-        /* Binary search [i, len] over UTF-8 codepoint boundaries for how far
-         * this line fits in max_w, then break at the last ' ' or '/'. */
-        size_t end;
-        if (text_width_of(ui, text, i, len) <= max_w) {
-            end = len;
+    while (i < len && used + 1 < out_size) {
+        /* Split explicit '\n' segments first so wrapping measures each line
+         * directly without expanding '\n' to a pilcrow. */
+        size_t seg_end = i;
+        while (seg_end < len && text[seg_end] != '\n') seg_end++;
+
+        while (i < seg_end && used + 2 < out_size) {
+            /* Binary search [i, seg_end] over UTF-8 codepoint boundaries for how
+             * far this line fits in max_w, then break at the last ' ' or '/'. */
+            size_t end;
+            if (raw_text_width_of(ui, text, i, seg_end) <= max_w) {
+                end = seg_end;
+            } else {
+                size_t low = i, high = seg_end > i ? seg_end - 1 : i;
+                while (low < high) {
+                    size_t mid = low + (high - low + 1) / 2;
+                    if (raw_text_width_of(ui, text, i, char_start_at(text, i, mid)) <= max_w) {
+                        low = mid;
+                    } else {
+                        high = mid - 1;
+                    }
+                }
+                end = char_start_at(text, i, low);
+            }
+            if (end < seg_end) {
+                for (size_t k = end; k > i; k--) {
+                    if (text[k - 1] == ' ' || text[k - 1] == '/') {
+                        end = k;
+                        break;
+                    }
+                }
+            }
+            if (end == i) {                  /* one character wider than max_w */
+                end = i + 1;
+                while (end < seg_end && is_continuation_byte(text[end])) end++;
+            }
+            size_t n = end - i;
+            if (used + n + 2 > out_size) n = out_size - used - 2;
+            memcpy(out + used, text + i, n);
+            used += n;
+            i = end;
+            while (i < seg_end && text[i] == ' ') i++; /* no space starts a line */
+            if (i < seg_end && used + 1 < out_size) out[used++] = '\n';
+        }
+        if (seg_end < len) {
+            if (used + 1 < out_size) out[used++] = '\n';
+            i = seg_end + 1;
         } else {
-            size_t low = i, high = len > i ? len - 1 : i;
-            while (low < high) {
-                size_t mid = low + (high - low + 1) / 2;
-                if (text_width_of(ui, text, i, char_start_at(text, i, mid)) <= max_w) {
-                    low = mid;
-                } else {
-                    high = mid - 1;
-                }
-            }
-            end = char_start_at(text, i, low);
+            i = seg_end;
         }
-        if (end < len) {
-            for (size_t k = end; k > i; k--) {
-                if (text[k - 1] == ' ' || text[k - 1] == '/') {
-                    end = k;
-                    break;
-                }
-            }
-        }
-        if (end == i) {                  /* one character wider than max_w */
-            end = i + 1;
-            while (end < len && is_continuation_byte(text[end])) end++;
-        }
-        size_t n = end - i;
-        if (used + n + 2 > out_size) n = out_size - used - 2;
-        memcpy(out + used, text + i, n);
-        used += n;
-        i = end;
-        while (i < len && text[i] == ' ') i++;   /* no space starts a line */
-        if (i < len) out[used++] = '\n';
     }
     out[used] = '\0';
 }
@@ -921,20 +987,27 @@ void ui_draw_overlays(UIState *ui)
     if (!ui) return;
     /* A tip never shows over an open list (draw_tooltip checks), so the
      * two cannot overlap; the list goes first anyway, the tip last. */
-    for (int i = 0; ui->dropdown_open_id != 0 && ui->dropdown_options &&
-                    i < ui->dropdown_count; i++) {
-        int oy = ui->dropdown_y + i * h;   /* Y of this option row */
-        int hovered = point_in_rect(ui->mouse_x, ui->mouse_y,
-                                    ui->dropdown_x, oy, ui->dropdown_w, h);
+    if (ui->dropdown_open_id != 0 && ui->dropdown_options && ui->dropdown_count > 0) {
+        int visible = dropdown_visible_rows(ui, ui->dropdown_y, h, ui->dropdown_count);
+        int first = ui->dropdown_scroll;
+        if (first > ui->dropdown_count - visible) first = ui->dropdown_count - visible;
+        if (first < 0) first = 0;
+        for (int r = 0; r < visible; r++) {
+            int i = first + r;
+            int oy = ui->dropdown_y + r * h;   /* Y of this option row */
+            int hovered = point_in_rect(ui->mouse_x, ui->mouse_y,
+                                        ui->dropdown_x, oy, ui->dropdown_w, h);
+            const char *opt = ui->dropdown_options[i] ? ui->dropdown_options[i] : "";
 
-        /* Highlight: accent colour for the selected item, hot for hover
-         * and for the row the keyboard highlights. */
-        UIColorRole face = i == ui->dropdown_selected                 ? UI_COLOR_SELECTED
-                         : hovered || i == ui->dropdown_highlight ? UI_COLOR_HOT
-                                                                  : UI_COLOR_BUTTON;
-        draw_rect(ui->dropdown_x, oy, ui->dropdown_w, h, ui_color(ui, face));
-        draw_text(ui, ui->dropdown_x + 4, oy + 3,
-                  ui->dropdown_options[i], ui_color(ui, UI_COLOR_TEXT));
+            /* Highlight: accent colour for the selected item, hot for hover
+             * and for the row the keyboard highlights. */
+            UIColorRole face = i == ui->dropdown_selected                 ? UI_COLOR_SELECTED
+                             : hovered || i == ui->dropdown_highlight ? UI_COLOR_HOT
+                                                                      : UI_COLOR_BUTTON;
+            draw_rect(ui->dropdown_x, oy, ui->dropdown_w, h, ui_color(ui, face));
+            draw_text(ui, ui->dropdown_x + 4, oy + 3,
+                      opt, ui_color(ui, UI_COLOR_TEXT));
+        }
     }
     draw_tooltip(ui);
 }
@@ -949,6 +1022,7 @@ void ui_draw_overlays(UIState *ui)
  */
 void ui_separator(UIState *ui, int x, int y, int w)
 {
+    if (!ui) return;
     if (IsWindowReady()) DrawLine(x, y, x + w, y, ui_color(ui, UI_COLOR_TEXT_DIM));
 }
 
@@ -962,7 +1036,7 @@ void ui_separator(UIState *ui, int x, int y, int w)
  */
 int ui_text_width(UIState *ui, const char *text)
 {
-    if (!ui->font || !text || text[0] == '\0') return 0;
+    if (!ui || !ui->font || !text || text[0] == '\0') return 0;
     int w = 0;
     font_measure(ui->font, text, &w, NULL);
     return w;

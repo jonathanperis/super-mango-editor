@@ -12,7 +12,6 @@
 
 #include "asset_root.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,12 +86,17 @@ int asset_root_enter(void)
     return result;
 }
 
+static int is_ascii_alpha(unsigned char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
 int asset_root_path_is_absolute(const char *path)
 {
     if (!path || !path[0]) return 0;
     if (path[0] == '/' || path[0] == '\\') return 1;
     /* A Windows drive letter: "C:\levels" or "C:/levels". */
-    return isalpha((unsigned char)path[0]) && path[1] == ':' &&
+    return is_ascii_alpha((unsigned char)path[0]) && path[1] == ':' &&
            (path[2] == '\\' || path[2] == '/');
 }
 

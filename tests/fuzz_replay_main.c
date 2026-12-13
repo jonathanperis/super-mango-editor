@@ -22,11 +22,13 @@
 #endif
 
 #include <dirent.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
@@ -34,7 +36,78 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
 static unsigned long mutations_per_input;
 static uint32_t random_state = 0x6d616e67u;  /* "mang": fixed for replays */
+static uint32_t initial_random_seed = 0x6d616e67u;
 static size_t inputs_run;
+static const char *active_seed_path;
+static long active_mutation = -1;
+
+static const int crash_signals[] = {
+    SIGABRT, SIGILL, SIGFPE, SIGBUS
+#ifdef SIGTRAP
+    , SIGTRAP
+#endif
+};
+static struct sigaction old_crash_actions[sizeof(crash_signals) / sizeof(crash_signals[0])];
+
+static size_t append_text(char *dst, size_t cap, size_t pos, const char *src)
+{
+    if (!src) src = "(none)";
+    while (*src && pos < cap) dst[pos++] = *src++;
+    return pos;
+}
+
+static size_t append_ulong(char *dst, size_t cap, size_t pos, unsigned long value)
+{
+    char rev[32];
+    size_t n = 0;
+
+    do {
+        rev[n++] = (char)('0' + (value % 10));
+        value /= 10;
+    } while (value && n < sizeof(rev));
+    while (n > 0 && pos < cap) dst[pos++] = rev[--n];
+    return pos;
+}
+
+static void on_crash_signal(int sig)
+{
+    char msg[1024];
+    size_t pos = 0;
+
+    pos = append_text(msg, sizeof(msg), pos, "fuzz replay crash: signal=");
+    pos = append_ulong(msg, sizeof(msg), pos, (unsigned long)sig);
+    pos = append_text(msg, sizeof(msg), pos, " seed=");
+    pos = append_ulong(msg, sizeof(msg), pos, (unsigned long)initial_random_seed);
+    pos = append_text(msg, sizeof(msg), pos, " input=");
+    pos = append_text(msg, sizeof(msg), pos, active_seed_path);
+    if (active_mutation < 0) {
+        pos = append_text(msg, sizeof(msg), pos, " (original seed)");
+    } else {
+        pos = append_text(msg, sizeof(msg), pos, " mutation=");
+        pos = append_ulong(msg, sizeof(msg), pos, (unsigned long)active_mutation);
+    }
+    pos = append_text(msg, sizeof(msg), pos, "\n");
+    if (pos > 0) (void)!write(STDERR_FILENO, msg, pos);
+
+    for (size_t i = 0; i < sizeof(crash_signals) / sizeof(crash_signals[0]); i++) {
+        if (crash_signals[i] == sig) {
+            sigaction(sig, &old_crash_actions[i], NULL);
+            break;
+        }
+    }
+    raise(sig);
+}
+
+static void install_crash_handlers(void)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_crash_signal;
+    sigemptyset(&sa.sa_mask);
+    for (size_t i = 0; i < sizeof(crash_signals) / sizeof(crash_signals[0]); i++) {
+        (void)sigaction(crash_signals[i], &sa, &old_crash_actions[i]);
+    }
+}
 
 /* xorshift32: tiny, deterministic and good enough to pick bytes. */
 static uint32_t next_random(void)
@@ -102,6 +175,8 @@ static int run_file(const char *path)
         uint8_t *exact = malloc(size ? size : 1);
         if (!exact) { free(original); free(work); return -1; }
         memcpy(exact, original, size);
+        active_seed_path = path;
+        active_mutation = -1;
         LLVMFuzzerTestOneInput(exact, size);
         free(exact);
         inputs_run++;
@@ -116,10 +191,14 @@ static int run_file(const char *path)
         exact = malloc(mutated_size ? mutated_size : 1);
         if (!exact) break;
         memcpy(exact, work, mutated_size);
+        active_seed_path = path;
+        active_mutation = (long)i;
         LLVMFuzzerTestOneInput(exact, mutated_size);
         free(exact);
         inputs_run++;
     }
+    active_seed_path = NULL;
+    active_mutation = -1;
 
     free(original);
     free(work);
@@ -161,6 +240,7 @@ int main(int argc, char **argv)
     int failed = 0;
     int paths = 0;
 
+    install_crash_handlers();
     for (int i = 1; i < argc; i++) {
         if (strncmp(argv[i], "-mutate=", 8) == 0) {
             mutations_per_input = strtoul(argv[i] + 8, NULL, 10);
@@ -169,6 +249,7 @@ int main(int argc, char **argv)
         if (strncmp(argv[i], "-seed=", 6) == 0) {
             random_state = (uint32_t)strtoul(argv[i] + 6, NULL, 10);
             if (random_state == 0) random_state = 1;  /* xorshift needs != 0 */
+            initial_random_seed = random_state;
             continue;
         }
         paths++;

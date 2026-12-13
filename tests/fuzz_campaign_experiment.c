@@ -64,7 +64,7 @@ static void check_campaign(const uint8_t *data, size_t size)
 
 static void check_experiment(const uint8_t *data, size_t size)
 {
-    GameExperiment tape;
+    GameExperiment tape = {0};
 
     if (game_experiment_decode((const char *)data, size, "fuzz input",
                                FUZZ_LEVEL_HASH, &tape) != 0) {
@@ -78,8 +78,9 @@ static void check_experiment(const uint8_t *data, size_t size)
         if (tape.frames[i].input > 63) broken("an accepted frame has unknown input bits");
         for (int j = 0; j < INSPECTOR_PHYSICS_COUNT; j++) {
             float value = tape.frames[i].physics[j];
+            float max_val = game_experiment_physics_max(j);
             /* `!(a && b)` also catches NaN, which fails every comparison. */
-            if (!(value >= 0.0f && value <= (float)MAX_LEVEL_MOTION))
+            if (!(value >= 0.0f && value <= max_val))
                 broken("an accepted frame has a physics value out of range");
         }
     }

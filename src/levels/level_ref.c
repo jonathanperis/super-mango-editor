@@ -75,6 +75,18 @@ int level_file_name_portable(const char *name, size_t length)
     /* The stem ends at the first dot: "nul.x.toml" has stem "nul". */
     while (stem_len < length && name[stem_len] != '.') stem_len++;
     if (stem_len == 0) return 0;
+    /* Reject whitespace-only stems and trailing ASCII spaces before '.'. */
+    if (name[stem_len - 1] == ' ' || name[length - 1] == ' ') return 0;
+    {
+        int has_nonspace = 0;
+        for (size_t i = 0; i < stem_len; i++) {
+            if (name[i] != ' ') {
+                has_nonspace = 1;
+                break;
+            }
+        }
+        if (!has_nonspace) return 0;
+    }
     return !is_windows_device_stem(name, stem_len);
 }
 

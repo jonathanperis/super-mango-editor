@@ -12,12 +12,12 @@
  *
  *   if (ui_button(&ui, 10, 10, 80, 24, "Save")) { save_level(); }
  *
- * Repeated short labels reuse a bounded per-UI texture cache. Long strings
- * remain transient so document paths cannot grow the cache without bound.
+ * Text labels draw directly from UIState.font's shared bitmap atlas, so UI
+ * widgets own no per-label textures.
  *
- * Input fields (int, float) use a tiny retained-state mechanism:
- * UIState.active_id tracks which field is being edited, and edit_buf
- * holds the in-progress text.  Only one field can be active at a time.
+ * Input fields (int, float, text) and dropdowns use a tiny retained-state
+ * mechanism: UIState.active_id tracks which field is being edited, and
+ * edit_buf holds the in-progress text. Only one field can be active at a time.
  */
 
 #include "platform.h"
@@ -48,9 +48,8 @@ void draw_rect(int x, int y, int w, int h, Color c);
 /*
  * draw_text — Render a single line of text at (x, y).
  *
- * Short labels reuse a bounded renderer-owned texture cache keyed by text
- * and color. Cache misses rasterize UTF-8 and upload once; long
- * strings use transient textures. ui_cleanup releases the retained textures.
+ * Draws directly from ui->font's shared atlas (font_draw); no per-label
+ * texture cache is retained.
  */
 void draw_text(UIState *ui, int x, int y,
                        const char *text, Color c);
@@ -183,7 +182,7 @@ static int limit_int_edit(UIState *ui, int value)
         /* Nearest multiple of step, halves rounded up; then step back
          * inside the limits if rounding crossed one of them. */
         long long r = v >= 0 ? (v + step / 2) / step * step
-                             : -((-v + step / 2 - 1) / step * step);
+                             : -((-v + (step - 1) / 2) / step * step);
         if (r > hi) r -= step;
         if (r < lo) r += step;
         if (r >= lo && r <= hi) v = r;
@@ -671,7 +670,7 @@ void draw_rect(int x, int y, int w, int h, Color c)
 void draw_text(UIState *ui, int x, int y,
                        const char *text, Color c)
 {
-    if (!ui->font || !text || !text[0] || !IsWindowReady()) return;
+    if (!ui || !ui->font || !text || !text[0] || !IsWindowReady()) return;
     /* raylib's default font is one atlas texture, so each label is drawn
      * glyph by glyph from it in the shared batch: nothing to cache. */
     font_draw(ui->font, text, x, y, c);
@@ -680,7 +679,7 @@ void draw_text(UIState *ui, int x, int y,
 /* Outline a button or dropdown face when the style asks for one. */
 void draw_control_border(UIState *ui, int x, int y, int w, int h)
 {
-    if (ui->style.border_width <= 0 || !IsWindowReady()) return;
+    if (!ui || ui->style.border_width <= 0 || !IsWindowReady()) return;
     DrawRectangleLinesEx((Rectangle){(float)x, (float)y, (float)w, (float)h},
                          (float)ui->style.border_width, ui_color(ui, UI_COLOR_BORDER));
 }
@@ -689,7 +688,7 @@ void draw_control_border(UIState *ui, int x, int y, int w, int h)
  * draws a 1 px line; a style with border_width draws that many pixels. */
 void draw_field_border(UIState *ui, int x, int y, int w, int h, int is_active)
 {
-    if (!IsWindowReady()) return;
+    if (!ui || !IsWindowReady()) return;
     Color border = ui_color(ui, is_active ? UI_COLOR_ACCENT : UI_COLOR_TEXT_DIM);
     if (ui->style.border_width > 0)
         DrawRectangleLinesEx((Rectangle){(float)x, (float)y, (float)w, (float)h},
@@ -747,11 +746,11 @@ static size_t char_start_at(const char *text, size_t at)
 int draw_field_text(UIState *ui, int x, int y, int max_width,
                            const char *text, Color color)
 {
-    char shown[UI_EDIT_BUFFER_SIZE * 2];
+    if (!ui || !text) return 0;
     size_t length = strlen(text);
 
-    (void)field_display_copy(shown, sizeof(shown), text, length);
-    int cut = ui_text_width(ui, shown) > max_width;
+    (void)field_display_copy(ui->display_scratch, sizeof(ui->display_scratch), text, length);
+    int cut = ui_text_width(ui, ui->display_scratch) > max_width;
     if (cut) {
         int room = max_width - ui_text_width(ui, "...");
         /* low ends as the largest offset whose whole characters fit; the
@@ -763,10 +762,10 @@ int draw_field_text(UIState *ui, int x, int y, int max_width,
             else high = mid - 1;
         }
         size_t keep = char_start_at(text, low);
-        (void)field_display_copy(shown, sizeof(shown) - 3, text, keep);
-        strcat(shown, "...");
+        (void)field_display_copy(ui->display_scratch, sizeof(ui->display_scratch) - 3, text, keep);
+        strcat(ui->display_scratch, "...");
     }
-    draw_text(ui, x, y, shown, color);
+    draw_text(ui, x, y, ui->display_scratch, color);
     return cut;
 }
 
@@ -775,10 +774,10 @@ int draw_field_text(UIState *ui, int x, int y, int max_width,
  */
 int text_width_of(UIState *ui, const char *text, size_t from, size_t to)
 {
-    char part[UI_EDIT_BUFFER_SIZE * 2];
-
-    (void)field_display_copy(part, sizeof(part), text + from, to > from ? to - from : 0);
-    return ui_text_width(ui, part);
+    if (!ui || !text) return 0;
+    (void)field_display_copy(ui->display_scratch, sizeof(ui->display_scratch),
+                             text + from, to > from ? to - from : 0);
+    return ui_text_width(ui, ui->display_scratch);
 }
 
 /*
@@ -808,9 +807,14 @@ static size_t edit_window_start(UIState *ui, int w)
     if (cursor > length) cursor = length;
     high = cursor;
     while (low < high) {
-        size_t mid = low + (high - low) / 2;
-        if (text_width_of(ui, text, mid, cursor) <= max_width) high = mid;
-        else low = mid + 1;
+        size_t mid = char_start_at(text, low + (high - low) / 2);
+        if (mid < low) mid = low;
+        if (text_width_of(ui, text, mid, cursor) <= max_width) {
+            high = mid;
+        } else {
+            low = mid + 1;
+            while (low < high && is_continuation_byte(text[low])) low++;
+        }
     }
     /* Never start drawing in the middle of a multi-byte UTF-8 character. */
     while (low < cursor && is_continuation_byte(text[low])) low++;
@@ -868,7 +872,7 @@ void edit_mouse(UIState *ui, int x, int y, int w, int h, int activated)
 
 void draw_active_edit(UIState *ui, int x, int y, int w)
 {
-    char display[UI_EDIT_BUFFER_SIZE * 2];
+    if (!ui) return;
     const char *text = ui->edit_buf;
     const size_t length = strlen(text);
     const int max_width = w - 8;             /* 4 px padding on each side */
@@ -885,8 +889,13 @@ void draw_active_edit(UIState *ui, int x, int y, int w)
     high = length;
     while (low < high) {
         size_t mid = low + (high - low + 1) / 2;
-        if (text_width_of(ui, text, start, mid) <= max_width) low = mid;
-        else high = mid - 1;
+        while (mid < high && is_continuation_byte(text[mid])) mid++;
+        if (text_width_of(ui, text, start, mid) <= max_width) {
+            low = mid;
+        } else {
+            size_t prev = char_start_at(text, mid - 1);
+            high = prev >= low ? prev : low;
+        }
     }
     end = low;
     while (end > cursor && end < length && is_continuation_byte(text[end])) end--;
@@ -898,8 +907,9 @@ void draw_active_edit(UIState *ui, int x, int y, int w)
         int left = x + 4 + text_width_of(ui, text, start, lo);
         draw_rect(left, y + 2, text_width_of(ui, text, lo, hi), 16, ui_color(ui, UI_COLOR_SELECTED));
     }
-    (void)field_display_copy(display, sizeof(display), text + start, end - start);
-    draw_text(ui, x + 4, y + 3, display, ui_color(ui, UI_COLOR_TEXT));
+    (void)field_display_copy(ui->display_scratch, sizeof(ui->display_scratch),
+                             text + start, end - start);
+    draw_text(ui, x + 4, y + 3, ui->display_scratch, ui_color(ui, UI_COLOR_TEXT));
 
     /*
      * The monotonic clock returns milliseconds. Dividing by 500 and checking
@@ -962,7 +972,6 @@ void note_widget(UIState *ui, int x, int y, int w, int h)
  * ui_init — Borrow the font; zero-initialise everything else.
  *
  * memset ensures all per-frame and retained fields start at zero/NULL.
- * The caller releases any previous cache before reinitializing.
  */
 /* The UI_* colours of ui.h, as constants a static table can hold. */
 const UIStyle UI_STYLE_DEFAULT = {{

@@ -513,6 +513,17 @@ static int legacy_value_is_read(toml_datum_t value, SerializerValueType type)
     return value.type == TOML_INT64 || value.type == TOML_FP64;
 }
 
+static int legacy_enum_known(const SerializerFieldSpec *field, toml_datum_t value)
+{
+    if (value.type != TOML_STRING || !value.u.str.ptr || value.u.str.len < 0)
+        return 0;
+    if (toml_string_has_embedded_nul(value))
+        return 0;
+    if (strlen(value.u.str.ptr) != (size_t)value.u.str.len)
+        return 0;
+    return serializer_enum_name_known(field, value.u.str.ptr);
+}
+
 /*
  * The keys of one table. Only what the loader really skips is reported:
  * what validate_legacy refuses (a [[checkpoints]] entry that is not a
@@ -545,7 +556,7 @@ static void legacy_warn_fields(LegacyWarnings *warnings, toml_datum_t table,
             legacy_warn(warnings, "%s.%s has type %s and is ignored", path, field->name,
                         toml_type_name(value.type));
         } else if (field->type == SERIALIZER_VALUE_ENUM &&
-                   !serializer_enum_name_known(field, value.u.str.ptr)) {
+                   !legacy_enum_known(field, value)) {
             /* load_field gives such a value the row's default. */
             char shown[SHOWN_KEY_SIZE];
             legacy_warn(warnings, "%s.%s has unknown value '%s'; %s is used instead",
@@ -613,6 +624,25 @@ int serializer_toml_line(toml_datum_t top, const char *message)
     if (!message) return 0;
     /* Schema messages name the document root "root."; validator ones don't. */
     if (strncmp(p, "root.", 5) == 0) p += 5;
+
+    /* Validator messages use logical names for flat or nested TOML keys. */
+    if (strncmp(p, "player_start.x", 14) == 0 && (p[14] == '\0' || p[14] == ' ')) {
+        toml_datum_t v = toml_get(top, "player_start_x");
+        return (v.type != TOML_UNKNOWN && v.lineno > 0) ? v.lineno : 0;
+    }
+    if (strncmp(p, "player_start.y", 14) == 0 && (p[14] == '\0' || p[14] == ' ')) {
+        toml_datum_t v = toml_get(top, "player_start_y");
+        return (v.type != TOML_UNKNOWN && v.lineno > 0) ? v.lineno : 0;
+    }
+    if (strncmp(p, "next_phase", 10) == 0 && (p[10] == '\0' || p[10] == ' ')) {
+        toml_datum_t star = toml_get(top, "last_star");
+        if (star.type == TOML_TABLE) {
+            if (star.lineno > 0) line = star.lineno;
+            toml_datum_t np = toml_get(star, "next_phase");
+            if (np.type != TOML_UNKNOWN && np.lineno > 0) line = np.lineno;
+        }
+        return line;
+    }
 
     /* Walk "name", then any "[index]" and ".name" parts, up to the first
      * character that cannot be part of a path (the space before the words). */
