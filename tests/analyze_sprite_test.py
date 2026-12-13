@@ -43,11 +43,8 @@ if not HAS_PILLOW:
     image_mod = types.ModuleType("PIL.Image")
 
     def _open(path) -> _FakeImageObj:
-        w, h, raw_rows = snes_budget.decode_png(Path(path))
-        grid = [
-            [(row[4 * x], row[4 * x + 1], row[4 * x + 2], row[4 * x + 3]) for x in range(w)]
-            for row in raw_rows
-        ]
+        w, h, pixels = snes_budget.decode_png(Path(path))
+        grid = [pixels[y * w:(y + 1) * w] for y in range(h)]
         return _FakeImageObj(w, h, grid)
 
     image_mod.open = _open  # type: ignore[attr-defined]

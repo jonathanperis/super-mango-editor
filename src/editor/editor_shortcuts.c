@@ -48,7 +48,7 @@ const EditorShortcut *editor_shortcut(EditorShortcutId id)
 
 const char *editor_shortcut_tooltip(EditorShortcutId id)
 {
-    /* Built once per row on first use; ui_tooltip borrows the text. */
+    /* Built once per row on first use; ui_tooltip copies it into UIState. */
     static char tips[EDITOR_SHORTCUT_COUNT][96];
     const EditorShortcut *s = editor_shortcut(id);
     if (!s || !s->tip) return NULL;

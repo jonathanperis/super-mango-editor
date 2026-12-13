@@ -30,7 +30,22 @@ GA_CONNECT_HOSTS = {
     "https://*.analytics.google.com",
 }
 GA_IMG_HOSTS = {"https://www.googletagmanager.com", "https://www.google-analytics.com"}
+GA_FORBIDDEN_DOMAINS = ("googletagmanager.com", "google-analytics.com", "analytics.google.com")
 GA_SCRIPT_SRC_RE = re.compile(r"^https://www\.googletagmanager\.com/gtag/js\?id=G-[A-Z0-9]+$", re.I)
+
+
+def _token_has_ga_host(token: str) -> bool:
+    t = token.strip().lower()
+    if not t or t.startswith("'"):
+        return False
+    if "://" in t:
+        host = urlsplit(t).hostname or ""
+    elif ":" in t and not any(ch in t for ch in "./"):
+        return False
+    else:
+        host = t.split("/", 1)[0].split(":", 1)[0]
+    host = host.lstrip("*.")
+    return any(host == domain or host.endswith(f".{domain}") for domain in GA_FORBIDDEN_DOMAINS)
 
 
 class Page(HTMLParser):
@@ -102,7 +117,7 @@ def check_page_csp(
         return failures
     directives = parse_csp_directives(policy)
 
-    if not ga_allowed and ("googletagmanager.com" in policy or "google-analytics.com" in policy):
+    if not ga_allowed and any(_token_has_ga_host(tok) for tokens in directives.values() for tok in tokens):
         failures.append(f"{relative}: CSP must not allow Google Analytics without a GA script")
 
     expected_script = {"'self'"} | set(inline_script_hashes(html))

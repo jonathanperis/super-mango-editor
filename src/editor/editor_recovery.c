@@ -65,6 +65,7 @@
 #include "editor_session.h"    /* editor_set_status, editor_document_hash */
 #include "editor_validation.h" /* editor_validate_level */
 #include "../levels/level_loader.h" /* level_validate_runtime */
+#include "../shared/platform.h"    /* path_copy_checked */
 #include "../shared/serializer.h"    /* level_save_toml_recovery */
 #include "../shared/serializer_io.h" /* UTF-8 file I/O */
 
@@ -960,17 +961,22 @@ static void editor_retire_document(EditorState *es, const char *destination)
 
     /* Legacy direct recovery paths are only used by isolated callers. */
     if (es->autosave_path[0] == '\0') return;
-    if (destination) {
-        if (editor_file_exists(es->autosave_path) &&
-            level_read_recovery_path(es->autosave_path, es->recovery_original_path,
-                                     sizeof(es->recovery_original_path)) == 1 &&
-            strcmp(es->recovery_original_path, destination) == 0) {
-            (void)serializer_remove_utf8(es->autosave_path);
+    {
+        char legacy_path[EDITOR_PATH_MAX];
+        if (path_copy_checked(legacy_path, es->autosave_path,
+                              sizeof(legacy_path)) != 0) return;
+        if (destination) {
+            if (editor_file_exists(legacy_path) &&
+                level_read_recovery_path(legacy_path, es->recovery_original_path,
+                                         sizeof(es->recovery_original_path)) == 1 &&
+                strcmp(es->recovery_original_path, destination) == 0) {
+                (void)serializer_remove_utf8(legacy_path);
+                es->recovery_original_path[0] = '\0';
+            }
+        } else {
+            (void)serializer_remove_utf8(legacy_path);
             es->recovery_original_path[0] = '\0';
         }
-    } else {
-        (void)serializer_remove_utf8(es->autosave_path);
-        es->recovery_original_path[0] = '\0';
     }
 }
 

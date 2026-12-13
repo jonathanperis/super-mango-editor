@@ -526,7 +526,7 @@ int ui_text_field_hint(UIState *ui, int id, int x, int y, int w, char *buf, int 
          * sees the existing text and can modify it.
          */
         {
-            size_t source_limit = buf_size > 0 ? (size_t)buf_size - 1 : 0;
+            size_t source_limit = (size_t)buf_size - 1;
             size_t copy_len = 0;
             while (copy_len < source_limit &&
                    copy_len < sizeof(ui->edit_buf) - 1 &&
@@ -853,8 +853,10 @@ void ui_tooltip(UIState *ui, const char *text)
     }
     /* Using the widget answers the question the tip was for. */
     if (ui->mouse_clicked || ui->mouse_down) ui->tooltip_dismissed = 1;
+    utf8_copy(ui->tooltip_buf, text, sizeof(ui->tooltip_buf));
+    if (ui->tooltip_buf[0] == '\0') return;
     ui->tooltip_seen = 1;
-    ui->tooltip_text = text;
+    ui->tooltip_text = ui->tooltip_buf;
 }
 
 /*

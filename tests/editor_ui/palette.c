@@ -369,7 +369,8 @@ static int long_status_messages_show_whole_in_a_tooltip(void)
                            "is kept in its own history until you save the campaign");
     hover_frame(&es, 930, bar_y, 2000);
     hover_frame(&es, 930, bar_y, 2000 + UI_TOOLTIP_DELAY_MS);
-    CHECK(es.ui.tooltip_shown && es.ui.tooltip_text == es.status_message);
+    CHECK(es.ui.tooltip_shown && es.ui.tooltip_text &&
+          strcmp(es.ui.tooltip_text, es.status_message) == 0);
     CHECK(es.ui.tip_box[0] + es.ui.tip_box[2] <= EDITOR_W);
 
     /* A message longer than any window wraps into a box that fits. */
@@ -396,9 +397,9 @@ static int long_status_messages_show_whole_in_a_tooltip(void)
         ui_clip_begin(&es.ui, 0, 0, 200, 50);
         CHECK(ui_label_fit(&es.ui, 10, 100, 80, long_text, WHITE) == 1);
         ui_clip_end(&es.ui);
-        CHECK(es.ui.tooltip_text != long_text);
+        CHECK(es.ui.tooltip_text == NULL);
         CHECK(ui_label_fit(&es.ui, 10, 100, 80, long_text, WHITE) == 1);
-        CHECK(es.ui.tooltip_text == long_text);
+        CHECK(es.ui.tooltip_text && strcmp(es.ui.tooltip_text, long_text) == 0);
     }
 done:
     close_editor(&es);
