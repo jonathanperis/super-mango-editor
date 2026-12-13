@@ -339,7 +339,9 @@ static void editor_ui_after_each(void)
     clear_dialog_seams();
     editor_test_set_load_hook(NULL);
     editor_test_set_clipboard("");
+#ifndef _WIN32
     editor_test_set_play_launcher(NULL);
+#endif
 }
 
 int main(int argc, char **argv)
