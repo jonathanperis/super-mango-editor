@@ -66,10 +66,18 @@ def sources_to_check(database: Path) -> list[str]:
     return sorted({entry["file"] for entry in entries if project_relative(entry["file"])})
 
 
-def run_one(tidy: str, source: str) -> str:
-    result = subprocess.run([tidy, "--quiet", "-p", str(ROOT), source],
-                            capture_output=True, text=True, check=False)
-    return result.stdout + result.stderr
+def run_one(tidy: str, source: str) -> tuple[int, str, str]:
+    try:
+        result = subprocess.run(
+            [tidy, "--quiet", "-p", str(ROOT), source],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        return 127, "", f"run_clang_tidy: {tidy}: {exc.strerror or 'not found'}"
+    return result.returncode, result.stdout, result.stderr
 
 
 def markdown_summary(findings: list[tuple[str, int, int, str, str, str]], files: int) -> str:
@@ -100,7 +108,16 @@ def main(argv: list[str] | None = None) -> int:
 
     # One clang-tidy process per file, a few at a time; each is single-threaded.
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
-        outputs = list(pool.map(lambda source: run_one(tidy, source), sources))
+        results = list(pool.map(lambda source: run_one(tidy, source), sources))
+
+    outputs: list[str] = []
+    tool_error = False
+    for source, (rc, stdout, stderr) in zip(sources, results):
+        outputs.append(stdout + stderr)
+        if rc != 0:
+            tool_error = True
+            detail = (stderr or stdout).strip() or f"{tidy} exited with code {rc} for {source}"
+            sys.stderr.write(detail + "\n")
 
     findings = sorted(set(f for output in outputs for f in parse_findings(output)))
     for rel, line, col, level, check, message in findings:
@@ -109,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as out:
             out.write(markdown_summary(findings, len(sources)))
+    if tool_error:
+        return 1
     return 1 if args.strict and findings else 0
 
 

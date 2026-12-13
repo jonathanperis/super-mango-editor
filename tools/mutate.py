@@ -62,10 +62,10 @@ DEFAULT_TARGETS = ["src/collision/*.c", "src/shared/serializer_validate.c",
                    "src/shared/serializer_load.c"]
 TESTS_FOR = [
     ("src/collision/collision_damage.c",
-     ["collision-test", "gameplay-damage-test", "gameplay-mechanics-test", "session-test"]),
-    ("src/collision/*.c", ["collision-test", "gameplay-mechanics-test", "session-test"]),
+     ["gameplay-damage-test", "gameplay-mechanics-test", "session-test"]),
+    ("src/collision/*.c", ["gameplay-mechanics-test", "session-test"]),
     ("src/shared/serializer*.c",
-     ["level-serializer-test", "level-validate-test", "runtime-load-test", "session-test"]),
+     ["level-serializer-test", "gameplay-mechanics-test", "session-test"]),
 ]
 FALLBACK_TESTS = ["level-serializer-test", "collision-test", "gameplay-mechanics-test",
                   "session-test"]
@@ -84,9 +84,9 @@ class Mutant:
         return f"{self.path}:{self.line}: {self.operator}: `{self.old}` -> `{self.new}`"
 
 
-def code_mask(text: str) -> str:
-    """The text with comments, string and character literals and preprocessor
-    lines blanked out (same length), so operators are only found in code."""
+def code_mask(text: str, *, mask_strings: bool = True, mask_preproc: bool = True) -> str:
+    """The text with comments (and optionally string/char literals and
+    preprocessor lines) blanked out (same length)."""
     out = list(text)
     i, n = 0, len(text)
     line_start = True
@@ -96,10 +96,12 @@ def code_mask(text: str) -> str:
             # A preprocessor line, with its backslash continuations.
             while i < n and text[i] != "\n":
                 if text[i] == "\\" and i + 1 < n and text[i + 1] == "\n":
-                    out[i] = " "
+                    if mask_preproc:
+                        out[i] = " "
                     i += 2
                     continue
-                out[i] = " "
+                if mask_preproc:
+                    out[i] = " "
                 i += 1
             continue
         if c == "\n":
@@ -125,9 +127,10 @@ def code_mask(text: str) -> str:
             j = i + 1
             while j < n and text[j] != c:
                 j += 2 if text[j] == "\\" else 1
-            for k in range(i, min(j + 1, n)):
-                if text[k] != "\n":
-                    out[k] = " "
+            if mask_strings:
+                for k in range(i, min(j + 1, n)):
+                    if text[k] != "\n":
+                        out[k] = " "
             i = j + 1
         else:
             i += 1
@@ -136,6 +139,65 @@ def code_mask(text: str) -> str:
 
 RELATIONAL = re.compile(r"<=|>=|==|!=|&&|\|\||<<=?|>>=?|->|<|>")
 INTEGER = re.compile(r"(?<![\w.])(\d+)(?![\w.])")
+UNARY_PREFIX_KEYWORDS = {"return", "case", "else", "sizeof"}
+C_TYPE_KEYWORDS = {
+    "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned",
+    "const", "volatile", "restrict", "struct", "union", "enum", "_Bool", "bool",
+    "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t", "intmax_t", "uintmax_t",
+}
+POINTER_CAST_RE = re.compile(
+    r"[A-Za-z_]\w*(?:\s+[A-Za-z_]\w*)*\s*(?:\*(?:\s*(?:const|volatile|restrict))?\s*)+"
+)
+
+
+def _prev_word(code: str, end_idx: int) -> str:
+    start = end_idx
+    while start > 0 and (code[start - 1].isalnum() or code[start - 1] == "_"):
+        start -= 1
+    return code[start:end_idx + 1]
+
+
+def _is_parenthesized_cast(code: str, close_idx: int) -> bool:
+    depth = 0
+    open_idx = -1
+    for k in range(close_idx, -1, -1):
+        ch = code[k]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            depth -= 1
+            if depth == 0:
+                open_idx = k
+                break
+    if open_idx < 0:
+        return False
+
+    k = open_idx - 1
+    while k >= 0 and code[k] in " \t\n":
+        k -= 1
+    if k >= 0:
+        if code[k] in ")]":
+            return False
+        if code[k].isalnum() or code[k] == "_":
+            if _prev_word(code, k) not in {"return", "case", "else"}:
+                return False
+
+    inner = code[open_idx + 1:close_idx].strip()
+    if not inner:
+        return False
+    if "*" in inner:
+        return bool(POINTER_CAST_RE.fullmatch(inner))
+    words = inner.split()
+    if not all(re.fullmatch(r"[A-Za-z_]\w*", w) for w in words):
+        return False
+    if len(words) >= 2:
+        return True
+    word = words[0]
+    return (
+        word in C_TYPE_KEYWORDS
+        or word.endswith("_t")
+        or (word[0].isupper() and any(ch.islower() for ch in word))
+    )
 
 
 def find_mutants(path: str) -> list[Mutant]:
@@ -169,6 +231,10 @@ def find_mutants(path: str) -> list[Mutant]:
         prev = code[j] if j >= 0 else ""
         if not (prev.isalnum() or prev in "_)]"):
             continue   # unary minus or plus
+        if (prev.isalnum() or prev == "_") and _prev_word(code, j) in UNARY_PREFIX_KEYWORDS:
+            continue   # unary operator after return/case/else/sizeof
+        if prev == ")" and _is_parenthesized_cast(code, j):
+            continue   # unary operator after a parenthesized C cast
         if prev in "eE" and j > 0 and (code[j - 1].isdigit() or code[j - 1] == "."):
             continue   # the exponent of 1e-5
         other = "-" if c == "+" else "+"
@@ -214,6 +280,18 @@ class Restorer:
         signal.signal(signal.SIGTERM, handler)
 
 
+def object_paths(path: str, args) -> list[Path]:
+    obj_root = ROOT / args.outdir / "obj"
+    if not obj_root.is_dir():
+        return []
+    stem = Path(path).with_suffix(".o").as_posix()
+    return sorted(
+        obj
+        for obj in obj_root.rglob(Path(path).stem + ".o")
+        if obj.as_posix().endswith("/" + stem)
+    )
+
+
 def forget_objects(path: str, args) -> None:
     """Delete the objects compiled from `path`, so the next build recompiles it.
 
@@ -222,13 +300,11 @@ def forget_objects(path: str, args) -> None:
     previous build would look older than its object, and the tests would run
     the previous mutant instead. Deleting the objects removes the guess.
     """
-    stem = Path(path).with_suffix(".o").as_posix()
-    for obj in (ROOT / args.outdir / "obj").rglob(Path(path).stem + ".o"):
-        if obj.as_posix().endswith(stem):
-            obj.unlink()
+    for obj in object_paths(path, args):
+        obj.unlink()
 
 
-def build(programs: list[str], args) -> tuple[bool, str]:
+def build(programs: list[str], args, source: str | None = None) -> tuple[bool, str]:
     targets = [f"{args.outdir}/{p}" for p in programs]
     # Delete the linked programs too: with whole-second timestamps, an object
     # rebuilt in the same second as the old program would not be relinked,
@@ -239,7 +315,12 @@ def build(programs: list[str], args) -> tuple[bool, str]:
     cmd = ["make", *targets, f"OUTDIR={args.outdir}", "RAYLIB_PLATFORM=memory", f"CC={args.cc}",
            f"-j{args.jobs}"]
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-    return result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+    log = result.stdout[-2000:] + result.stderr[-2000:]
+    if result.returncode != 0:
+        return False, log
+    if source is not None and not object_paths(source, args):
+        return False, f"build of {', '.join(programs)} did not compile {source}"
+    return True, log
 
 
 def run_tests(programs: list[str], args) -> tuple[bool, str]:
@@ -255,12 +336,12 @@ def run_tests(programs: list[str], args) -> tuple[bool, str]:
     return True, ""
 
 
-def try_mutant(programs: list[str], args) -> tuple[str, str]:
+def try_mutant(programs: list[str], args, source: str | None = None) -> tuple[str, str]:
     """Build and run one program at a time, quickest first, and stop at the
     first failure: most mutants die in the first, small program, and the
     large ones are then never relinked."""
     for index, program in enumerate(programs):
-        built, _ = build([program], args)
+        built, _ = build([program], args, source=source)
         if not built:
             # A compile error shows up in the first build; a later one means
             # this program alone does not link, which also says nothing.
@@ -313,6 +394,10 @@ def main(argv: list[str] | None = None) -> int:
         print(log)
         print("mutate: the unmutated code does not build")
         return 2
+    uncompiled = [f for f in files if not object_paths(f, args)]
+    if uncompiled:
+        print(f"mutate: selected test programs do not compile {', '.join(uncompiled)}", file=sys.stderr)
+        return 2
     ok, which = run_tests(every_program, args)
     if not ok:
         print(f"mutate: {which} fails without any mutation; fix that first")
@@ -329,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
             path.write_text(original[:mutant.offset] + mutant.new +
                             original[mutant.offset + len(mutant.old):], encoding="utf-8")
             forget_objects(mutant.path, args)
-            status, detail = try_mutant(programs_of[mutant.path], args)
+            status, detail = try_mutant(programs_of[mutant.path], args, source=mutant.path)
             path.write_text(original, encoding="utf-8")
             forget_objects(mutant.path, args)
             results.append((mutant, status, detail))

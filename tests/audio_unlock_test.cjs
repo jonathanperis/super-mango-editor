@@ -3,14 +3,18 @@ const {install} = require('../web/audio-unlock.js');
 
 const STOPPED = 2, STARTED = 3;
 function context(state) {
-    return {
-        state, resumes: 0,
-        resume() {
-            this.resumes++;
-            if (this.allow) this.state = 'running';
-            return Promise.resolve();
-        }
+    const ctx = new EventTarget();
+    ctx.state = state;
+    ctx.resumes = 0;
+    ctx.allow = false;
+    ctx.reject = false;
+    ctx.resume = function() {
+        this.resumes++;
+        if (this.reject) return Promise.reject(new Error('not allowed'));
+        if (this.allow) this.state = 'running';
+        return Promise.resolve();
     };
+    return ctx;
 }
 function key(view, keyName) {
     const event = new Event('keydown');
@@ -21,8 +25,10 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 (async () => {
     const view = new EventTarget();
+    view.document = new EventTarget();
+    view.document.hidden = false;
     let miniaudioListeners = 0;
-    install(view);
+    const disposeMain = install(view);
 
     // Before raylib opens its audio device there is nothing to resume.
     key(view, 'a');
@@ -36,12 +42,13 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     key(view, 'Escape');
     assert.equal(playback.resumes, 0, 'Escape is not a user activation');
 
-    // A key press without activation leaves the context suspended; the
-    // listener must stay for the next input instead of giving up.
+    // A rejected resume() must not cause an unhandled rejection or drop listeners.
+    playback.reject = true;
     key(view, 'ArrowRight');
     await tick();
     assert.equal(playback.resumes, 1);
     assert.equal(stopped.resumes, 0, 'resumed a device miniaudio had not started');
+    playback.reject = false;
 
     playback.allow = true;
     view.dispatchEvent(new Event('pointerdown'));
@@ -54,6 +61,49 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     await tick();
     assert.equal(playback.resumes, 2, 'listener stayed installed after audio ran');
     assert.equal(miniaudioListeners, 0, 'called miniaudio.unlock, which drops its own listeners');
+
+    // Interrupted recovery via statechange re-arms listeners.
+    playback.state = 'interrupted';
+    playback.dispatchEvent(new Event('statechange'));
+    key(view, 'a');
+    await tick();
+    assert.equal(playback.resumes, 3, 'did not re-arm on statechange interrupted');
+    assert.equal(playback.state, 'running');
+
+    // Interrupted recovery via visibilitychange (tab returns visible) re-arms listeners.
+    playback.state = 'interrupted';
+    view.document.hidden = true;
+    view.document.dispatchEvent(new Event('visibilitychange'));
+    view.document.hidden = false;
+    view.document.dispatchEvent(new Event('visibilitychange'));
+    view.dispatchEvent(new Event('pointerdown'));
+    await tick();
+    assert.equal(playback.resumes, 4, 'did not re-arm on visibilitychange');
+    assert.equal(playback.state, 'running');
+    disposeMain();
+
+    // Pre-running context at install() time skips resume until it leaves running.
+    const preView = new EventTarget();
+    preView.document = new EventTarget();
+    preView.document.hidden = false;
+    const preCtx = context('running');
+    preCtx.allow = true;
+    preView.miniaudio = {
+        device_state: {stopped: STOPPED, started: STARTED},
+        devices: [{webaudio: preCtx, state: STARTED}],
+        unlock() { miniaudioListeners++; }
+    };
+    const disposePre = install(preView);
+    key(preView, 'a');
+    await tick();
+    assert.equal(preCtx.resumes, 0, 'resumed a pre-running context unnecessarily');
+    preCtx.state = 'interrupted';
+    preCtx.dispatchEvent(new Event('statechange'));
+    key(preView, 'a');
+    await tick();
+    assert.equal(preCtx.resumes, 1, 'pre-running context did not recover from interrupted');
+    assert.equal(preCtx.state, 'running');
+    disposePre();
 
     // Touch-release (touchend / pointerup) must unlock audio when pointerdown
     // alone is not granted user activation (such as iOS WebKit).

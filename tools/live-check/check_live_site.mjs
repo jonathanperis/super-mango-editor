@@ -25,12 +25,13 @@
  * one while the check waits; the workflow treats 3 as a pass only when the
  * served commit is newer than the expected one (its own run checks it).
  */
-import { chromium } from 'playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const DEFAULT_URL = 'https://jonathanperis.dev/super-mango-editor/super-mango.html';
 const RUNNING_LABEL = 'Super Mango game canvas - running';
+const BOOT_TIMEOUT_MS = 60000;
 
 /* Messages Chromium prints for every healthy load of this page:
  * - audio waits for a user gesture (web/audio-unlock.js resumes it);
@@ -53,11 +54,17 @@ function isKnownNoise(text) {
         KNOWN_NOISE_PATTERNS.some(pattern => pattern.test(text));
 }
 
+class UsageError extends Error {
+    constructor(message) {
+        super(message || 'usage');
+    }
+}
+
 function usage(message) {
     if (message) console.error(`check_live_site: ${message}`);
     console.error('usage: check_live_site.mjs [--url URL] [--expect-version SHA] ' +
                   '[--timeout-seconds N] [--out DIR]');
-    process.exit(2);
+    throw new UsageError(message);
 }
 
 function parseArgs(argv) {
@@ -79,6 +86,13 @@ function parseArgs(argv) {
     if (options.expectVersion && !/^[0-9a-f]{7,40}$/.test(options.expectVersion))
         usage('--expect-version must be a commit hash (7 to 40 hex digits)');
     return options;
+}
+
+function computeDeadlines(timeoutSeconds, now = Date.now()) {
+    const totalMs = timeoutSeconds * 1000;
+    const bootWindowMs = Math.min(BOOT_TIMEOUT_MS, Math.max(10000, Math.floor(totalMs / 2)));
+    const versionDeadline = now + Math.max(0, totalMs - bootWindowMs);
+    return { versionDeadline, bootWindowMs };
 }
 
 /* The versions in the page's asset links. One per distinct value. */
@@ -151,14 +165,15 @@ async function canvasState(page) {
 
 async function main() {
     const options = parseArgs(process.argv.slice(2));
-    const deadline = Date.now() + options.timeoutSeconds * 1000;
+    const { versionDeadline, bootWindowMs } = computeDeadlines(options.timeoutSeconds);
     const problems = [];
     const noise = [];
     mkdirSync(options.out, { recursive: true });
 
-    const versions = await waitForVersion(options, deadline);
+    const versions = await waitForVersion(options, versionDeadline);
     console.log(`check_live_site: ${options.url} serves version ${versions.join(', ')}`);
 
+    const { chromium } = await import('playwright');
     const browser = await chromium.launch({
         args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
     });
@@ -178,10 +193,10 @@ async function main() {
             if (response.status() >= 400) problems.push(`HTTP ${response.status()}: ${response.url()}`);
         });
 
-        await page.goto(freshUrl(options.url), { waitUntil: 'load', timeout: 60000 });
+        await page.goto(freshUrl(options.url), { waitUntil: 'load', timeout: bootWindowMs });
 
         let state = await canvasState(page);
-        const bootDeadline = Math.min(deadline, Date.now() + 60000);
+        const bootDeadline = Date.now() + bootWindowMs;
         while (!(state.label.startsWith(RUNNING_LABEL) && state.statusHidden) && Date.now() < bootDeadline) {
             await sleep(500);
             state = await canvasState(page);
@@ -221,11 +236,28 @@ async function main() {
     console.log('check_live_site: ok (booted, running, no console errors)');
 }
 
-main().catch(error => {
-    console.error(`check_live_site: FAILED: ${error.message}`);
-    if (error instanceof OtherVersionError) {
-        console.log(`check_live_site: served ${error.served.join(',')}`);
-        process.exit(3);
-    }
-    process.exit(1);
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+    main().catch(error => {
+        if (error instanceof UsageError) process.exit(2);
+        console.error(`check_live_site: FAILED: ${error.message}`);
+        if (error instanceof OtherVersionError) {
+            console.log(`check_live_site: served ${error.served.join(',')}`);
+            process.exit(3);
+        }
+        process.exit(1);
+    });
+}
+
+export {
+    BOOT_TIMEOUT_MS,
+    OtherVersionError,
+    UsageError,
+    assetVersions,
+    computeDeadlines,
+    freshUrl,
+    isKnownNoise,
+    parseArgs,
+    sameVersion,
+    waitForVersion,
+};

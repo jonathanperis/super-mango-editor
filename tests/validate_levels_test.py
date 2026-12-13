@@ -185,6 +185,7 @@ def main() -> int:
     check_physics_caps(constants)
     check_no_unused_ctypes()
     check_ignored_exported_src_leftovers()
+    check_unused_assets_excluded()
 
     print("validate_levels_test: ok")
     return 0
@@ -289,6 +290,26 @@ def check_ignored_exported_src_leftovers() -> None:
             validate_levels.ROOT = original_root
 
 
+def check_unused_assets_excluded() -> None:
+    """load_asset_manifest ignores assets/.../unused/... and dotfiles (TW-01)."""
+    original_root = validate_levels.ROOT
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        (root / "assets/sprites/player").mkdir(parents=True)
+        (root / "assets/sprites/unused").mkdir(parents=True)
+        (root / "assets/sprites/player/hero.png").write_bytes(b"png")
+        (root / "assets/sprites/unused/cut.png").write_bytes(b"unused")
+        (root / "assets/sprites/player/.DS_Store").write_bytes(b"dot")
+        validate_levels.ROOT = root
+        try:
+            manifest = validate_levels.load_asset_manifest()
+            expected = {"assets/sprites/player/hero.png"}
+            if manifest != expected:
+                raise AssertionError(f"unexpected asset manifest {manifest!r} != {expected!r}")
+        finally:
+            validate_levels.ROOT = original_root
+
+
 def check_campaign_display_names() -> None:
     """A campaign entry must have something to show in the level selector.
 
@@ -338,6 +359,26 @@ def check_campaign_display_names() -> None:
                     raise AssertionError(
                         f"display-name check for name={name!r}: {errors}"
                     )
+        finally:
+            validate_levels.ROOT = original_root
+
+
+def check_unused_assets_excluded() -> None:
+    """load_asset_manifest ignores assets/.../unused/... and dotfiles (TW-01)."""
+    original_root = validate_levels.ROOT
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        (root / "assets/sprites/player").mkdir(parents=True)
+        (root / "assets/sprites/unused").mkdir(parents=True)
+        (root / "assets/sprites/player/hero.png").write_bytes(b"png")
+        (root / "assets/sprites/unused/cut.png").write_bytes(b"unused")
+        (root / "assets/sprites/player/.DS_Store").write_bytes(b"dot")
+        validate_levels.ROOT = root
+        try:
+            manifest = validate_levels.load_asset_manifest()
+            expected = {"assets/sprites/player/hero.png"}
+            if manifest != expected:
+                raise AssertionError(f"unexpected asset manifest {manifest!r} != {expected!r}")
         finally:
             validate_levels.ROOT = original_root
 

@@ -7,6 +7,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import tomllib
 import zlib
 from pathlib import Path
 
@@ -190,7 +191,8 @@ def test_qoa_brr_and_aram_overflow() -> None:
         tiny_png = make_png(8, 8, 6, [bytes([0]) + bytes([248, 0, 0, 255] * 8) for _ in range(8)])
         for sp in (
             snes_budget.DEFAULT_PARALLAX_LAYERS
-            + [snes_budget.DEFAULT_FLOOR_TILE, snes_budget.DEFAULT_PLATFORM_TILE,
+            + [snes_budget.DEFAULT_FOREGROUND_LAYER,
+               snes_budget.DEFAULT_FLOOR_TILE, snes_budget.DEFAULT_PLATFORM_TILE,
                "assets/sprites/player/player.png",
                "assets/sprites/collectibles/last_star.png",
                "assets/sprites/screens/hud_coins.png"]
@@ -221,10 +223,47 @@ def test_qoa_brr_and_aram_overflow() -> None:
                f"ARAM overflow failure missing: {report['violations']}")
 
 
+def test_level_asset_and_oam_edge_cases() -> None:
+    # Default foreground water.png is always included when absent, empty, or pathless (TW-02).
+    for level in ({}, {"foreground_layers": []}, {"foreground_layers": [{"path": ""}]}):
+        bg, _ = snes_budget.level_asset_lists(level)
+        expect(snes_budget.DEFAULT_FOREGROUND_LAYER in bg,
+               f"default foreground missing for {level!r}: {bg}")
+        expect("" not in bg, f"empty path leaked into bg_paths: {bg}")
+
+    # Empty background layer path is skipped cleanly instead of raising KeyError.
+    bg_custom, _ = snes_budget.level_asset_lists(
+        {"background_layers": [{"scroll": 0.5}, {"path": "assets/b.png"}]}
+    )
+    expect(bg_custom[0] == "assets/b.png" and "" not in bg_custom, f"bad bg layer list: {bg_custom}")
+
+    # Optional rail fields default to 0, and axe_traps y=0 uses is not None rather than `or 124`.
+    rail_only = {"screen_count": 1, "rails": [{}], "spike_blocks": [{"rail_index": 0}],
+                 "float_platforms": [{"mode": "RAIL", "rail_index": 0}]}
+    rail_oam = snes_budget.measure_level_oam(rail_only, 400)
+    expect(rail_oam["max_oam"] >= 4, f"optional rail OAM failed: {rail_oam}")
+
+    axe_y0 = snes_budget.measure_level_oam(
+        {"screen_count": 1, "coins": [{"x": 100, "y": 124}],
+         "axe_traps": [{"pillar_x": 100, "y": 0}]},
+        400,
+    )
+    axe_default = snes_budget.measure_level_oam(
+        {"screen_count": 1, "coins": [{"x": 100, "y": 124}],
+         "axe_traps": [{"pillar_x": 100}]},
+        400,
+    )
+    expect(axe_y0["max_line_sprites"] == 8 and axe_default["max_line_sprites"] == 9,
+           f"axe_traps y=0 fell back to 124: y0={axe_y0}, default={axe_default}")
+
+
 def test_real_repository_passes() -> None:
+    manifest = tomllib.loads((ROOT / "levels/campaigns/main.toml").read_text(encoding="utf-8"))
+    expected_levels = len(manifest["levels"]) + len(list((ROOT / "levels/labs").glob("*.toml")))
     report = snes_budget.audit_repository(ROOT)
     expect(not report["violations"], f"repo failed SNES check: {report['violations']}")
-    expect(len(report["levels"]) == 9, f"expected 9 levels, got {len(report['levels'])}")
+    expect(len(report["levels"]) == expected_levels,
+           f"expected {expected_levels} levels, got {len(report['levels'])}")
     expect(report["wram"]["total_budget"] <= snes_budget.SNES_WRAM_LIMIT, "WRAM > 128 KiB")
     expect(report["audio"]["total_voices"] <= snes_budget.SNES_DSP_VOICES, "voices > 8")
 
@@ -234,6 +273,7 @@ def main() -> int:
     test_tile_dedup_and_semi_alpha()
     test_subpalette_packing()
     test_qoa_brr_and_aram_overflow()
+    test_level_asset_and_oam_edge_cases()
     test_real_repository_passes()
     for failure in FAILURES:
         print(f"snes_budget_test: {failure}", file=sys.stderr)

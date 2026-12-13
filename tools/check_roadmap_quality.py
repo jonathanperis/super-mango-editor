@@ -122,7 +122,7 @@ def check_release_and_wasm_guardrails() -> None:
         fail(".github/workflows/build.yml: WebAssembly job must run tools/check_wasm_artifacts.py")
     if "tools/check_wasm_artifacts.py" not in docs_workflow:
         fail(".github/workflows/docs.yml: docs path filter must include tools/check_wasm_artifacts.py")
-    if "docs/wiki/release-checklist.md" not in docs_workflow:
+    if "docs/wiki/release-checklist.md" not in docs_workflow and "docs/**" not in docs_workflow:
         fail(".github/workflows/docs.yml: docs path filter must include release checklist")
     for needle in ["docs/out/super-mango.js", "docs/out/super-mango.wasm", "docs/out/super-mango.data"]:
         if needle not in build_workflow:

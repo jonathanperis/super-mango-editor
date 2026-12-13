@@ -19,7 +19,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from validate_levels import campaign_manifest_entries, load_level, load_max_constants, validate_schema
+from mutate import code_mask
+from validate_levels import (
+    active_asset_paths,
+    campaign_manifest_entries,
+    load_level,
+    load_max_constants,
+    validate_schema,
+)
 
 try:
     import tomllib
@@ -118,8 +125,10 @@ def check_source_file_map() -> None:
             continue
         stem = path.stem
         # The docs often group headers and sources as `name.h / .c`; accepting
-        # the stem keeps the check semantic without forcing verbose duplicate rows.
-        if rel not in doc and path.name not in doc and stem not in doc:
+        # the stem with word/backtick boundaries keeps the check semantic without
+        # false substring matches inside unrelated words.
+        stem_boundary = re.search(rf"(?<![\w-]){re.escape(stem)}(?![\w-])", doc)
+        if rel not in doc and path.name not in doc and not stem_boundary:
             missing.append(rel)
     for rel in missing:
         fail(f"docs/wiki/source-files.md: missing source map entry for {rel}")
@@ -436,8 +445,21 @@ def check_public_readme_docs() -> None:
     for token in ["bun run lint", "bun run drift", "PUBLIC_GA_ID"]:
         if token not in docs_readme:
             fail(f"docs/README.md: missing docs command/environment token `{token}`")
+    if "super-mango{,-debug}" in docs_readme or (
+        "cp out/super-mango.{html,js,wasm,data} out/super-mango-debug.html docs/out/" not in docs_readme
+    ):
+        fail(
+            "docs/README.md: WASM copy command must copy `out/super-mango.{html,js,wasm,data} "
+            "out/super-mango-debug.html` (no super-mango-debug.{js,wasm,data})"
+        )
     if '"drift": "cd .. && make docs-drift"' not in docs_package:
         fail("docs/package.json: `bun run drift` must delegate to the full `make docs-drift` gate")
+
+    contributing = read(ROOT / "CONTRIBUTING.md")
+    checks_section = contributing.split("## Checks", 1)[1].split("\n## ", 1)[0] if "## Checks" in contributing else contributing
+    for label in ("Bench", "Mutation testing", "Live site check"):
+        if label not in checks_section:
+            fail(f"CONTRIBUTING.md: Checks section must list `{label}`")
 
 
 def check_wasm_authority_docs() -> None:
@@ -458,18 +480,21 @@ SPEC_PAGES = sorted((ROOT / ".specs" / "project").glob("*.md")) + \
     sorted((ROOT / ".specs" / "features").rglob("*.md"))
 # "18 native binaries", "18 native test binaries", "an 18-native-binary suite".
 NATIVE_COUNT_RE = re.compile(
-    r"\b(\d+)[ -]native[ -](?:regression[ -]|test[ -])?(?:binar(?:y|ies)|harness(?:es)?|tests?)\b")
+    r"\b(\d+)(?:[ \t\n-]+)native(?:[ \t\n-]+)(?:(?:regression|test)(?:[ \t\n-]+))?(?:binar(?:y|ies)|harness(?:es)?|tests?)\b")
 
 
 def check_native_test_counts() -> None:
     """Every "N native binaries" claim, and the spec's list of them, match TEST_TARGETS."""
     targets = makefile_test_targets()
-    for page in doc_pages() + SPEC_PAGES:
-        for line_no, line in enumerate(read(page).splitlines(), start=1):
-            for count in NATIVE_COUNT_RE.findall(line):
-                if int(count) != len(targets):
-                    fail(f"{page_label(page, line_no)}: says {count} native test binaries; "
-                         f"the Makefile's TEST_TARGETS has {len(targets)}")
+    tomlc_readme = ROOT / "vendor" / "tomlc17" / "README.md"
+    for page in doc_pages() + SPEC_PAGES + ([tomlc_readme] if tomlc_readme.is_file() else []):
+        text = read(page)
+        for match in NATIVE_COUNT_RE.finditer(text):
+            count = int(match.group(1))
+            if count != len(targets):
+                line_no = text.count("\n", 0, match.start()) + 1
+                fail(f"{page_label(page, line_no)}: says {count} native test binaries; "
+                     f"the Makefile's TEST_TARGETS has {len(targets)}")
     state = read(ROOT / ".specs" / "project" / "STATE.md")
     tests_line = next((line for line in state.splitlines() if line.startswith("- Tests:")), "")
     for target in targets:
@@ -574,18 +599,59 @@ def check_constant_locations() -> None:
 
 def workflow_triggers(name: str) -> tuple[bool, bool, bool]:
     """(runs on every pull request, runs on main pushes, has a paths filter)."""
-    text = read(ROOT / ".github" / "workflows" / name)
-    block = text.split("\non:", 1)[1].split("\n\n", 1)[0] if "\non:" in text else ""
-    triggers = re.split(r"\n  (?=[a-z_]+:)", "\n" + block)
-    pull = next((part for part in triggers if part.startswith("pull_request:")), None)
-    push = next((part for part in triggers if part.startswith("push:")), None)
-    filtered = pull is not None and "paths:" in pull
-    return pull is not None and not filtered, push is not None and "main" in push, filtered
+    lines = read(ROOT / ".github" / "workflows" / name).splitlines()
+    on_lines: list[str] = []
+    in_on = False
+    for line in lines:
+        stripped = line.strip()
+        if not in_on:
+            if re.match(r"^on:\s*(?:#.*)?$", line):
+                in_on = True
+            continue
+        if stripped and not stripped.startswith("#") and not line[0].isspace():
+            break
+        on_lines.append(line)
+
+    indents = [
+        len(line) - len(line.lstrip(" "))
+        for line in on_lines
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    child_indent = min(indents) if indents else 2
+    triggers: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in on_lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == child_indent and ":" in stripped:
+            key, rest = stripped.split(":", 1)
+            current = key.strip()
+            triggers[current] = [rest.strip()]
+        elif current is not None and indent > child_indent:
+            triggers[current].append(line)
+
+    pull_lines = triggers.get("pull_request")
+    push_lines = triggers.get("push")
+    pull_blob = "\n".join(pull_lines) if pull_lines is not None else ""
+    push_blob = "\n".join(push_lines) if push_lines is not None else ""
+    filtered = pull_lines is not None and bool(re.search(r"^\s*paths:\s*(?:#.*)?$", pull_blob, re.M))
+    return pull_lines is not None and not filtered, push_lines is not None and "main" in push_blob, filtered
 
 
 def check_workflow_claims() -> None:
     """The README's trigger summary and every "docs.yml runs drift" claim match the workflows."""
     readme = read(ROOT / "README.md")
+    workflows = sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml"))
+    cicd_section = readme.split("## CI/CD", 1)[1].split("\n## ", 1)[0] if "## CI/CD" in readme else readme
+    for wf_name in workflows:
+        if wf_name not in cicd_section:
+            fail(f"README.md: CI/CD section must list workflow `{wf_name}`")
+    build_doc = read(DOCS / "build-system.md")
+    for wf_name in workflows:
+        if wf_name not in build_doc:
+            fail(f"docs/wiki/build-system.md: workflow docs missing `{wf_name}`")
     claim = re.search(r"((?:`\w+\.yml`(?:,|\s+and)?\s*)+)run on every pull request and every push to\s+`main`",
                       readme)
     if not claim:
@@ -612,12 +678,26 @@ def check_workflow_claims() -> None:
 # "raylib 6.2", "raylib **6.2**", the README table's "| raylib | 6.2". Renovate
 # rewrites only vendor/raylib/manifest.json, so every other mention is held to
 # that pin here. vendor/raylib/README.md is left out: it narrates past releases.
+# docs/src/ (site UI pills like Hero.astro's "raylib 6.2") also flags major-only
+# "raylib 6", whereas wiki prose may say "raylib 6 pans..." for the series API.
 RAYLIB_MENTION_RE = re.compile(r"\braylib(?: \*{0,2}| \| )v?(\d+\.\d+(?:\.\d+)?)\b")
+RAYLIB_SRC_MENTION_RE = re.compile(r"\braylib(?: \*{0,2}| \| )v?(\d+(?:\.\d+)*)\b")
+
+
+def raylib_docs_src_pages() -> list[Path]:
+    return [
+        p
+        for p in sorted((ROOT / "docs" / "src").rglob("*"))
+        if p.is_file() and p.suffix in {".astro", ".ts", ".tsx", ".js", ".mjs", ".md"}
+    ]
 
 
 def raylib_mention_pages() -> list[Path]:
-    return doc_pages() + SPEC_PAGES + [ROOT / name for name in
-                                       ("THIRD_PARTY_NOTICES.md", "PRODUCT.md", "docs/README.md")]
+    return (
+        doc_pages()
+        + SPEC_PAGES
+        + [ROOT / name for name in ("THIRD_PARTY_NOTICES.md", "PRODUCT.md", "docs/README.md")]
+    )
 
 
 def check_state_stack_claims() -> None:
@@ -627,6 +707,12 @@ def check_state_stack_claims() -> None:
     for page in raylib_mention_pages():
         for line_no, line in enumerate(read(page).splitlines(), start=1):
             for found in RAYLIB_MENTION_RE.findall(line):
+                if found != pin:
+                    fail(f"{page_label(page, line_no)}: says raylib {found}; "
+                         f"vendor/raylib/manifest.json pins {pin}")
+    for page in raylib_docs_src_pages():
+        for line_no, line in enumerate(read(page).splitlines(), start=1):
+            for found in RAYLIB_SRC_MENTION_RE.findall(line):
                 if found != pin:
                     fail(f"{page_label(page, line_no)}: says raylib {found}; "
                          f"vendor/raylib/manifest.json pins {pin}")
@@ -668,32 +754,35 @@ FRONTEND_PACKAGE_WORDS = {
     "@astrojs/sitemap": r"`@astrojs/sitemap`",
     "@astrojs/check": r"`@astrojs/check`|Astro Check",
     "typescript": r"TypeScript",
-    "tailwindcss": r"Tailwind CSS(?: and its Vite\s+plugin)?",
 }
 
 
-def major_minor(version: str) -> str | None:
-    """`7.4` from `7.4` or `7.4.2`. Anything else is not a release line."""
-    match = re.fullmatch(r"(\d+)\.(\d+)(?:\.(\d+))?", version)
+def check_bun_pins() -> None:
+    """Workflow setup-bun steps match docs/package.json's packageManager bun pin."""
+    pkg = json.loads(read(ROOT / "docs" / "package.json"))
+    pm = str(pkg.get("packageManager", ""))
+    match = re.fullmatch(r"bun@([0-9][0-9A-Za-z.+-]*)", pm)
     if not match:
-        return None
-    return f"{match.group(1)}.{match.group(2)}"
+        fail(f"docs/package.json: missing valid `packageManager` bun pin (got {pm!r})")
+        return
+    pin = match.group(1)
+    for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        text = read(workflow)
+        if "oven-sh/setup-bun" not in text and "bun-version:" not in text:
+            continue
+        versions = re.findall(r"^\s*bun-version:\s*(\S+)", text, re.M)
+        setup_count = len(re.findall(r"oven-sh/setup-bun@", text))
+        if len(versions) != setup_count:
+            fail(f".github/workflows/{workflow.name}: every setup-bun step must pin bun-version")
+        for version in versions:
+            if version.strip("\"'") != pin:
+                fail(f".github/workflows/{workflow.name}: bun-version {version} differs from docs/package.json ({pin})")
 
 
 def check_frontend_versions() -> None:
-    """bun.lock keeps Tailwind and its Vite plugin together; the pages quote no versions.
-
-    The pages used to quote the major.minor line bun.lock resolved, so every
-    minor Astro or Tailwind lock bump and every major (TypeScript 7) failed
-    this gate until someone edited prose. Now a quoted version for one of the
-    docs site's packages is the failure, and the lock is the only record.
-    """
-    locked = locked_frontend_versions()
-    vite = locked.get("@tailwindcss/vite")
-    tailwind = locked.get("tailwindcss")
-    if vite and tailwind and major_minor(vite) != major_minor(tailwind):
-        fail(f"docs/bun.lock: tailwindcss {tailwind} and @tailwindcss/vite {vite} "
-             "are on different major.minor lines; they must move together")
+    """Docs toolchain pages name the packages without quoting versions."""
+    locked_frontend_versions()
+    check_bun_pins()
     for rel in FRONTEND_PAGES:
         text = read(ROOT / rel)
         for package, words in FRONTEND_PACKAGE_WORDS.items():
@@ -1121,8 +1210,8 @@ def source_defines() -> dict[str, list[str]]:
         rel = path.relative_to(ROOT).as_posix()
         if any(rel.startswith(prefix) for prefix in ignored_src_prefixes()):
             continue
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            match = re.match(r"^\s*#\s*define\s+(\w+)(?!\()\s+(.+?)\s*(?:/\*.*|//.*)?$", line)
+        for line in code_mask(read(path), mask_strings=False, mask_preproc=False).splitlines():
+            match = re.match(r"^\s*#\s*define\s+(\w+)(?!\()\s+(.+?)\s*$", line)
             if match:
                 defines.setdefault(match.group(1), []).append(match.group(2))
     return defines
@@ -1242,14 +1331,13 @@ def check_inspector_keys_doc() -> None:
             fail(f"src/core/game_inspector.c: key {key} is handled but missing from the F5 help list")
 
 
-C_COMMENT_RE = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 C_FUNCTION_RE = re.compile(r"^[A-Za-z_][\w \t*]*?\b(\w+)\s*\([^;{)]*\)\s*\{", re.M)
 
 
 def c_function_bodies(source: str) -> dict[str, str]:
     """Map each function defined in a C file to its body text (comments
-    removed), found by matching braces from the definition's opening {."""
-    source = C_COMMENT_RE.sub(" ", source)
+    and literals removed), found by matching braces from the definition's opening {."""
+    source = code_mask(source, mask_strings=True, mask_preproc=True)
     bodies: dict[str, str] = {}
     for match in C_FUNCTION_RE.finditer(source):
         depth, end = 0, match.end() - 1
@@ -1283,8 +1371,8 @@ def expanded_body(bodies: dict[str, str], name: str) -> str:
 def c_table_rows(source: str, table: str) -> list[list[str]]:
     """The rows of a `static const T table[] = { {a, b}, ... };` initializer:
     each row's fields, in order, with the quotes taken off strings. Comments
-    are ignored, so the section comments between rows do not count."""
-    source = C_COMMENT_RE.sub(" ", source)
+    are ignored via the string-aware C lexer so string literals keep their text."""
+    source = code_mask(source, mask_strings=False, mask_preproc=False)
     found = re.search(rf"\b{table}\s*\[\s*\]\s*=\s*\{{(.*?)\n\}};", source, re.S)
     if not found:
         return []
@@ -1460,7 +1548,7 @@ GENERATED_SOUND_RE = re.compile(
 
 def check_generated_sound_format() -> None:
     """Pages that name the format (and count) of the generated sounds match assets/sounds."""
-    files = [p for p in (ROOT / "assets" / "sounds").rglob("*") if p.is_file() and p.suffix]
+    files = [p for p in active_asset_paths(ROOT, ROOT / "assets" / "sounds") if p.suffix]
     formats = {p.suffix[1:].upper() for p in files}
     for page in doc_pages() + SPEC_PAGES + [ROOT / "PRODUCT.md"]:
         for line_no, line in enumerate(read(page).splitlines(), start=1):

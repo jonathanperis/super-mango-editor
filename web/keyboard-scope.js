@@ -14,7 +14,10 @@
             canvas.addEventListener(type, handler, {capture: true});
         }
         canvas.addEventListener('blur', backend.onBlur, {capture: true});
+        let cleared = false;
         return function clear() {
+            if (cleared) return;
+            cleared = true;
             backend.onBlur();
             for (const [type, handler] of handlers)
                 canvas.removeEventListener(type, handler, {capture: true});

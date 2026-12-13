@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import optimize_pngs  # noqa: E402
+import render_snapshots  # noqa: E402
 import snes_budget  # noqa: E402
 
 FAILURES: list[str] = []
@@ -149,14 +150,59 @@ def test_refuses_semi_alpha_and_checks_repo_drift() -> None:
 
 
 def test_real_repository_passes() -> None:
+    expected = sum(
+        1 for p in (ROOT / "assets").rglob("*.png")
+        if p.is_file() and "unused" not in p.parts and not any(part.startswith(".") for part in p.relative_to(ROOT).parts)
+    )
     summary = optimize_pngs.optimize_repository(ROOT, write=False)
     expect(not summary["violations"], f"repository has unoptimized PNGs: {summary['violations']}")
-    expect(summary["count"] == 72, f"expected 72 active PNGs, got {summary['count']}")
+    expect(summary["count"] == expected, f"expected {expected} active PNGs, got {summary['count']}")
+
+
+def test_render_snapshots_bounds_and_plte() -> None:
+    # Indexed PNG recompression preserves PLTE + tRNS (TW-16).
+    plte = bytes([0, 0, 0, 255, 0, 0])
+    trns = bytes([0, 255])
+    idat = zlib.compress(bytes([0, 1]), 0)
+    def ck(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+    indexed_png = (
+        render_snapshots.SIGNATURE
+        + ck(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 3, 0, 0, 0))
+        + ck(b"PLTE", plte)
+        + ck(b"tRNS", trns)
+        + ck(b"IDAT", idat)
+        + ck(b"IEND", b"")
+    )
+    out_png = render_snapshots.recompress(indexed_png)
+    chunks = list(render_snapshots.chunks(out_png))
+    kinds = [k for k, _ in chunks]
+    expect(kinds == [b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"], f"lost PLTE/tRNS in recompress: {kinds}")
+
+    no_plte = (
+        render_snapshots.SIGNATURE
+        + ck(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 3, 0, 0, 0))
+        + ck(b"IDAT", idat)
+        + ck(b"IEND", b"")
+    )
+    for label, bad in (
+        ("bad sig", b"notpng"),
+        ("truncated chunk", indexed_png[:-3]),
+        ("missing IEND", indexed_png[:-12]),
+        ("indexed without PLTE", no_plte),
+    ):
+        try:
+            render_snapshots.recompress(bad)
+        except ValueError:
+            pass
+        else:
+            FAILURES.append(f"render_snapshots.recompress accepted {label}")
 
 
 def main() -> int:
     test_bit_depths_and_round_trip()
     test_refuses_semi_alpha_and_checks_repo_drift()
+    test_render_snapshots_bounds_and_plte()
     test_real_repository_passes()
     for failure in FAILURES:
         print(f"optimize_pngs_test: {failure}", file=sys.stderr)

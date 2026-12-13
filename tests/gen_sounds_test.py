@@ -81,6 +81,23 @@ def check_write_skips_unchanged(pcm, rendered):
             "assets/sounds/player/player_jump.wav is not produced by tools/gen_sounds.py"]
 
 
+def check_qoa_bounds(valid_qoa: bytes) -> None:
+    for label, bad in (
+        ("short header", valid_qoa[:12]),
+        ("bad magic", b"NOPE" + valid_qoa[4:]),
+        ("zero samples", valid_qoa[:4] + b"\x00\x00\x00\x00" + valid_qoa[8:]),
+        ("two channels", valid_qoa[:8] + bytes([2]) + valid_qoa[9:]),
+        ("truncated payload", valid_qoa[:-4]),
+        ("trailing bytes", valid_qoa + b"\x00\x01"),
+    ):
+        try:
+            qoa.decode(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"qoa.decode accepted malformed input: {label}")
+
+
 def main():
     pcm = gen_sounds.render_all_pcm()
     assert pcm == gen_sounds.render_all_pcm(), "generation must be deterministic"
@@ -88,6 +105,7 @@ def main():
     check_reference_vector()
     check_tolerance(pcm["player/player_hit.qoa"])
     check_write_skips_unchanged(pcm, rendered)
+    check_qoa_bounds(rendered["player/player_jump.qoa"])
     # The C code loads these exact paths; the generator owns all of them.
     committed = sorted(p.relative_to(gen_sounds.SOUND_DIR).as_posix()
                        for p in gen_sounds.SOUND_DIR.rglob("*.qoa"))

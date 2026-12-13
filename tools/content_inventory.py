@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from generate_level_catalog import COUNT_GROUPS, total_for
-from validate_levels import campaign_manifest_entries
+from validate_levels import active_asset_paths, campaign_manifest_entries
 
 ROOT = Path(__file__).resolve().parents[1]
 KIB = 1024
@@ -21,9 +22,7 @@ SOUND_BUDGET = 120 * KIB
 
 
 def asset_files(root: Path = ROOT) -> list[Path]:
-    return sorted(p for p in (root / "assets").rglob("*")
-                  if p.is_file() and "unused" not in p.parts
-                  and not any(part.startswith(".") for part in p.relative_to(root).parts))
+    return active_asset_paths(root)
 
 
 def inventory() -> tuple[dict, str]:
@@ -60,17 +59,22 @@ def inventory() -> tuple[dict, str]:
     return facts, "\n".join(text) + "\n"
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
-    args = parser.parse_args()
-    facts, markdown = inventory()
+    args = parser.parse_args(argv)
+    try:
+        facts, markdown = inventory()
+    except ValueError as exc:
+        print(f"content inventory: {exc}", file=sys.stderr)
+        return 1
     outputs = {ROOT / "docs/src/generated/project.json": json.dumps(facts, indent=2) + "\n",
                ROOT / "docs/wiki/asset-inventory.md": markdown}
     for path, text in outputs.items():
         if args.check:
             if not path.is_file() or path.read_text(encoding="utf-8") != text:
-                raise SystemExit(f"stale {path.relative_to(ROOT)}; run make content-inventory")
+                print(f"stale {path.relative_to(ROOT)}; run make content-inventory", file=sys.stderr)
+                return 1
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")

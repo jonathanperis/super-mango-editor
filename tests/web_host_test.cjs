@@ -26,7 +26,16 @@ function host(file, pattern, options = {}) {
             scrollIntoView(options) { this.scrollOptions = options; },
             querySelector(selector) { return nodes.get(selector); },
             getAttribute(name) { return name === 'data-start-game' ? (id === 'debug-btn' ? 'debug' : 'play') : null; },
-            requestFullscreen() { this.fullscreenRequests = (this.fullscreenRequests || 0) + 1; return Promise.resolve(); },
+            querySelectorAll(selector) {
+                if (selector.includes('rel="preload"')) {
+                    return this.children.filter(child => child.rel === 'preload');
+                }
+                return [];
+            },
+            requestFullscreen() {
+                this.fullscreenRequests = (this.fullscreenRequests || 0) + 1;
+                return options.fullscreenReject ? Promise.reject(new Error('denied')) : Promise.resolve();
+            },
         };
         Object.defineProperty(node, 'innerHTML', {
             set() { this.children = []; }, get() { return ''; },
@@ -75,7 +84,8 @@ function host(file, pattern, options = {}) {
 }
 
 const page = host('docs/src/components/home/Dashboard.astro', /<script is:inline>([\s\S]*?)<\/script>/);
-vm.runInContext('startGame(false)', page.context);
+// Clicking the DOM [data-start-game] Play button starts a normal run.
+page.nodes.get('play-btn').handlers.get('click')({ preventDefault() {} });
 assert(page.nodes.get('game-status').children.includes(page.nodes.get('play-btn')), 'boot removed retry controls');
 let prevented = false;
 const event = { code: 'ArrowDown', preventDefault() { prevented = true; } };
@@ -117,9 +127,15 @@ page.window.Module.onGameEnded(0, 1);
 assert.equal(page.touch.enabled, false);
 assert.match(page.nodes.get('canvas')['aria-label'], /not running/);
 assert.match(page.nodes.get('.cabinet-standby').textContent, /not saved/);
-vm.runInContext('startGame(false)', page.context);
+// Clicking Play again after game ended triggers a page reload retry.
+page.nodes.get('play-btn').handlers.get('click')({ preventDefault() {} });
 assert.equal(page.reloads(), 1, 'ended runtime should restart via reload');
 assert.equal(page.storageReads(), 0, 'Dashboard read a replay boot intent');
+
+// Clicking [data-start-game="debug"] starts in debug mode and handles rejected requestFullscreen.
+const debugClick = host('docs/src/components/home/Dashboard.astro', /<script is:inline>([\s\S]*?)<\/script>/);
+debugClick.nodes.get('debug-btn').handlers.get('click')({ preventDefault() {} });
+assert(debugClick.window.Module.arguments.includes('--debug'), 'clicking debug button omitted --debug');
 
 // A lost WebGL context on the home page stops the game and asks for a reload.
 const lost = host('docs/src/components/home/Dashboard.astro', /<script is:inline>([\s\S]*?)<\/script>/);
@@ -189,6 +205,9 @@ button.handlers.get('click')();
 assert.equal(shell.nodes.get('canvas-container').fullscreenRequests, 1);
 assert.equal(shell.nodes.get('canvas').fullscreenRequests, undefined, 'canvas went fullscreen without its container');
 assert.equal(shell.document.activeElement, shell.nodes.get('canvas'), 'keyboard stayed on the button');
+const fsReject = host('web/shell.html', /<script>([\s\S]*?)<\/script\b[^>]*>/i, { fullscreenReject: true });
+fsReject.nodes.get('fullscreen-btn').handlers.get('click')();
+assert.equal(fsReject.nodes.get('canvas-container').fullscreenRequests, 1);
 const noFullscreen = host('web/shell.html', /<script>([\s\S]*?)<\/script\b[^>]*>/i, { fullscreen: false });
 assert.equal(noFullscreen.nodes.get('fullscreen-btn').hidden, true, 'fullscreen button shown where it cannot work');
 // The game keeps room for the button only where the button is shown.
@@ -199,9 +218,12 @@ assert(!noFullscreen.nodes.get('canvas-container').classes.has('with-fullscreen-
 const shellHtml = fs.readFileSync(path.join(__dirname, '../web/shell.html'), 'utf8');
 const shellCss = shellHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 // Accessibility and search metadata of the standalone page.
+assert.match(shellHtml, /<link rel="icon" href="data:,">/, 'standalone page missing empty favicon link');
 assert.match(shellHtml, /id="status-text" role="status" aria-live="polite"/, 'status text is not a live region');
 assert.match(shellCss, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.spinner\s*\{\s*animation:\s*none/,
     'the spinner ignores prefers-reduced-motion');
+assert.match(shellCss, /#touch-controls \.mango-touch-controls button[\s\S]*overflow-wrap:\s*anywhere/,
+    'standalone page missing narrow-screen touch label wrap rule');
 assert.match(shellHtml, /<meta name="description" content="[^"]{50,}">/, 'standalone page has no description');
 assert.match(shellHtml, /<meta name="robots" content="noindex">/, 'standalone page should not be indexed');
 const dashboardHtml = fs.readFileSync(path.join(__dirname, '../docs/src/components/home/Dashboard.astro'), 'utf8');

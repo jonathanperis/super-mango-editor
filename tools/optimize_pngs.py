@@ -19,6 +19,7 @@ import zlib
 from pathlib import Path
 
 from snes_budget import _paeth, decode_png_bytes
+from validate_levels import active_asset_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -172,12 +173,7 @@ def encode_indexed_png(
 
 def active_png_paths(root: Path = ROOT) -> list[Path]:
     """Return sorted active PNG files under assets/ (excluding unused/ and dotfiles)."""
-    return sorted(
-        p for p in (root / "assets").rglob("*.png")
-        if p.is_file()
-        and "unused" not in p.parts
-        and not any(part.startswith(".") for part in p.relative_to(root).parts)
-    )
+    return [p for p in active_asset_paths(root) if p.suffix == ".png"]
 
 
 def optimize_png_file(path: Path, write: bool = True, root: Path = ROOT) -> dict:

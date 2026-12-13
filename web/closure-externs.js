@@ -27,7 +27,8 @@ var __superMangoWebLocks = {locks: null, request: null, signal: null};
  * game_web_input.c), and what the game keeps on Module between calls. */
 /** @type {?} */
 var __superMangoModule = {onGameEnded: null, clearTouchInput: null, __superMangoDebug: null,
-                          __mangoKeyboardCleanup: null, __mangoProfileWrite: null};
+                          __mangoKeyboardCleanup: null, __mangoProfileWrite: null,
+                          __superMangoMainStarted: null, _game_web_input_touch: null};
 
 /* The --pre-js host objects (web/touch-controls.js, web/keyboard-scope.js,
  * web/audio-unlock.js) on window, and their methods. */

@@ -156,7 +156,7 @@ def cxx_install_hint(family: str) -> str:
 
 
 def check_c_compiler(host: Host) -> Finding:
-    name = os.environ.get("CC") or ("clang" if host.system() != "Windows" else "clang")
+    name = os.environ.get("CC") or "clang"
     path = host.which(name)
     if path is None and name != "cc":
         path = host.which("cc")
@@ -212,11 +212,12 @@ def check_python(host: Host) -> Finding:
 
 
 def check_node(host: Host) -> Finding:
-    path = host.which("node")
+    node = os.environ.get("NODE") or "node"
+    path = host.which(node)
     if path is None:
         return Finding(
             "Node.js", "fail",
-            "node is not on PATH. make test runs the JavaScript host-contract tests "
+            f"{node} is not on PATH. make test runs the JavaScript host-contract tests "
             f"and needs Node.js {NODE_MIN[0]}.{NODE_MIN[1]} or newer.",
         )
     code, text = host.run([path, "--version"])

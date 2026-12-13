@@ -59,6 +59,16 @@
         return String(text || '').replace(/\s*\(\d+\/\d+\)\s*$/, '');
     }
 
+    function hasPreloadLink(head, href) {
+        var links = head.querySelectorAll('link[rel="preload"]');
+        for (var j = 0; j < links.length; j++) {
+            var existing = links[j];
+            var attrHref = existing.getAttribute ? existing.getAttribute('href') : null;
+            if (attrHref === href || existing.href === href) return true;
+        }
+        return false;
+    }
+
     /* Adds a preload link for the .wasm and .data files. Emscripten
        fetches both in CORS mode with same-origin credentials, which is what
        crossorigin gives a preload, so it reuses these responses instead of
@@ -66,7 +76,7 @@
     function preload(doc, base, query) {
         for (var i = 0; i < PRELOADED_FILES.length; i++) {
             var href = assetUrl(base, PRELOADED_FILES[i], query);
-            if (doc.head.querySelector('link[rel="preload"][href="' + href + '"]')) continue;
+            if (hasPreloadLink(doc.head, href)) continue;
             var link = doc.createElement('link');
             link.rel = 'preload';
             link.as = 'fetch';
@@ -204,7 +214,6 @@
                    web/debug-boot.js); the home page passes options.debug. */
                 if (moduleConfig.__superMangoDebug && moduleConfig.arguments.indexOf('--debug') < 0)
                     moduleConfig.arguments.push('--debug');
-                setStatus('');
                 /* main() runs on the next turn of the event loop, once
                    Emscripten has finished its own start-up, and only once
                    even if this callback is ever delivered twice. */
@@ -222,6 +231,7 @@
                         fail('Game startup failed. Reload to retry.', true);
                         return;
                     }
+                    setStatus('');
                     touchControls.setEnabled(true);
                     canvas.setAttribute('aria-label', LABEL_RUNNING);
                     report('onRunning');

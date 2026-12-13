@@ -24,43 +24,97 @@ Usage: filter_codeql_sarif.py SARIF_FILE [SARIF_FILE ...]   (edited in place)
 from __future__ import annotations
 
 import json
+import posixpath
 import sys
 from pathlib import Path
 
 IGNORED_PREFIXES = ("out/", "vendor/")
 
 
-def rule_is_security(rule: dict) -> bool:
-    properties = rule.get("properties", {})
-    tags = properties.get("tags", [])
+def rule_is_security(rule: dict | None) -> bool:
+    if not isinstance(rule, dict):
+        return False
+    properties = rule.get("properties") or {}
+    tags = properties.get("tags") or []
     return "security-severity" in properties or "security" in tags
+
+
+def _rule_tables(run: dict) -> tuple[set[str], list[dict], list[list[dict]]]:
+    """Collect security rule ids and index-addressable driver/extension rule lists."""
+    tool = run.get("tool") or {}
+    driver = tool.get("driver") or {}
+    extensions = tool.get("extensions") or []
+    driver_rules = driver.get("rules") or []
+    extension_rules = [(ext or {}).get("rules") or [] for ext in extensions]
+    ids: set[str] = set()
+    for rules in [driver_rules, *extension_rules]:
+        for rule in rules:
+            if isinstance(rule, dict) and rule.get("id") and rule_is_security(rule):
+                ids.add(rule["id"])
+    return ids, driver_rules, extension_rules
 
 
 def security_rules(run: dict) -> set[str]:
     """Collect the ids of security rules from the tool and its extensions."""
-    tool = run.get("tool", {})
-    components = [tool.get("driver", {})] + tool.get("extensions", [])
-    return {rule["id"] for component in components
-            for rule in component.get("rules", [])
-            if "id" in rule and rule_is_security(rule)}
+    return _rule_tables(run)[0]
+
+
+def normalize_uri(uri: str | None) -> str:
+    if not uri:
+        return ""
+    cleaned = uri.replace("\\", "/")
+    if cleaned.startswith("file://"):
+        cleaned = cleaned.removeprefix("file://")
+    norm = posixpath.normpath(cleaned)
+    return "" if norm == "." else norm
 
 
 def result_path(result: dict) -> str:
-    """Repository-relative path of the result's primary location, or ''."""
+    """Normalized repository-relative path of the result's primary location, or ''."""
     locations = result.get("locations") or [{}]
-    artifact = locations[0].get("physicalLocation", {}).get("artifactLocation", {})
-    return artifact.get("uri", "")
+    first = locations[0] or {}
+    physical = first.get("physicalLocation") or {}
+    artifact = physical.get("artifactLocation") or {}
+    return normalize_uri(artifact.get("uri"))
+
+
+def _result_is_security(
+    result: dict,
+    security_ids: set[str],
+    driver_rules: list[dict],
+    extension_rules: list[list[dict]],
+) -> bool:
+    rule_obj = result.get("rule") or {}
+    rule_id = result.get("ruleId") or rule_obj.get("id")
+    if rule_id in security_ids:
+        return True
+    comp_idx = (rule_obj.get("toolComponent") or {}).get("index")
+    rule_idx = result.get("ruleIndex")
+    if rule_idx is None:
+        rule_idx = rule_obj.get("index")
+    if isinstance(rule_idx, int) and not isinstance(rule_idx, bool) and rule_idx >= 0:
+        if comp_idx is None or comp_idx == -1:
+            rules = driver_rules
+        elif isinstance(comp_idx, int) and not isinstance(comp_idx, bool) and 0 <= comp_idx < len(extension_rules):
+            rules = extension_rules[comp_idx]
+        else:
+            rules = []
+        if rule_idx < len(rules) and rule_is_security(rules[rule_idx]):
+            return True
+    return False
 
 
 def filter_sarif(sarif: dict) -> int:
     """Remove ignorable results in place and return how many were removed."""
     removed = 0
-    for run in sarif.get("runs", []):
-        security = security_rules(run)
+    for run in sarif.get("runs") or []:
+        if not isinstance(run, dict):
+            continue
+        security_ids, driver_rules, extension_rules = _rule_tables(run)
         kept = []
-        for result in run.get("results", []):
+        for result in run.get("results") or []:
             third_party = result_path(result).startswith(IGNORED_PREFIXES)
-            if third_party and result.get("ruleId") not in security:
+            if third_party and not _result_is_security(result, security_ids, driver_rules, extension_rules):
                 removed += 1
                 continue
             kept.append(result)

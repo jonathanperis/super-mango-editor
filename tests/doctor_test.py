@@ -7,6 +7,7 @@ import importlib.util
 import os
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("doctor", ROOT / "tools" / "doctor.py")
@@ -85,9 +86,7 @@ def statuses(findings):
     return {finding.name: finding.status for finding in findings}
 
 
-def main() -> None:
-    os.environ.pop("CC", None)
-    os.environ.pop("CXX", None)
+def run_checks() -> None:
     pin = doctor.emscripten_pin("note\nEMSCRIPTEN_VERSION ?= 1.2.3\nEMSCRIPTEN_VERSION = 9\n")
     assert pin == "1.2.3", pin
 
@@ -134,6 +133,12 @@ def main() -> None:
     old_node.node_version = "v18.19.0"
     node = by_name(doctor.collect(old_node))["Node.js"]
     assert node.status == "fail" and "22.12" in node.detail, node.detail
+
+    custom_node = FakeHost()
+    custom_node.bins["/opt/custom/node"] = "/opt/custom/node"
+    custom_node.bins.pop("node")
+    with patch.dict(os.environ, {"NODE": "/opt/custom/node"}):
+        assert by_name(doctor.collect(custom_node))["Node.js"].status == "ok"
 
     optional = FakeHost()
     optional.bins.pop("zenity")
@@ -188,6 +193,14 @@ def main() -> None:
     assert "required check" in failed and "FAIL" in failed
 
     print("doctor_test: ok")
+
+
+def main() -> None:
+    with patch.dict(os.environ, clear=False):
+        os.environ.pop("CC", None)
+        os.environ.pop("CXX", None)
+        os.environ.pop("NODE", None)
+        run_checks()
 
 
 if __name__ == "__main__":

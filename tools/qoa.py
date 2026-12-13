@@ -178,15 +178,27 @@ def decode(data):
     if len(data) < 16 or int.from_bytes(data[:4], "big") != MAGIC:
         raise ValueError("not a QOA file")
     count = int.from_bytes(data[4:8], "big")
+    if count == 0:
+        raise ValueError("QOA file has no samples")
     out = []
     samplerate = None
     p = 8
     while len(out) < count:
+        if p + 24 > len(data):
+            raise ValueError("truncated QOA frame header")
         header = int.from_bytes(data[p:p + 8], "big")
         channels, rate = header >> 56, (header >> 32) & 0xFFFFFF
         frame_len, frame_size = (header >> 16) & 0xFFFF, header & 0xFFFF
-        if channels != 1 or (samplerate is not None and rate != samplerate):
-            raise ValueError("only mono QOA files with one sample rate are supported")
+        if channels != 1 or rate == 0 or (samplerate is not None and rate != samplerate):
+            raise ValueError("only mono QOA files with one positive sample rate are supported")
+        if frame_len == 0 or frame_len > FRAME_LEN:
+            raise ValueError("invalid QOA frame length")
+        slices = (frame_len + SLICE_LEN - 1) // SLICE_LEN
+        expected_size = 8 + LMS_LEN * 4 + 8 * slices
+        if frame_size != expected_size or p + frame_size > len(data):
+            raise ValueError("truncated or malformed QOA frame")
+        if len(out) + frame_len > count:
+            raise ValueError("QOA frame exceeds declared sample count")
         samplerate = rate
         packed_history = int.from_bytes(data[p + 8:p + 16], "big")
         packed_weights = int.from_bytes(data[p + 16:p + 24], "big")
@@ -198,6 +210,8 @@ def decode(data):
         w0, w1, w2, w3 = (s16(packed_weights, i) for i in range(LMS_LEN))
         q = p + 24
         for start in range(0, frame_len, SLICE_LEN):
+            if q + 8 > len(data):
+                raise ValueError("truncated QOA slice")
             bits = int.from_bytes(data[q:q + 8], "big")
             q += 8
             dequant = DEQUANT_TAB[bits >> 60]
@@ -216,4 +230,6 @@ def decode(data):
         if q - p != frame_size:
             raise ValueError("QOA frame size does not match its slices")
         p = q
+    if p != len(data):
+        raise ValueError("trailing bytes after QOA frames")
     return samplerate, out

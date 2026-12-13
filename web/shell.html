@@ -9,6 +9,7 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-MANGO_INLINE_SCRIPT_HASHES'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Super Mango</title>
+    <link rel="icon" href="data:,">
     <meta name="description" content="Super Mango, a 2D platformer written in C, running in your browser as WebAssembly. Keyboard, gamepad and touch controls.">
     <!-- This bare page shows the same game as the website's home page. Search
          engines should list that page, which explains what the game is, and
@@ -111,10 +112,24 @@
             top: 50%;
             left: 50%;
             transform: translate(-50%, -50%);
+            max-width: calc(100% - 16px);
+            box-sizing: border-box;
+            overflow-wrap: break-word;
             color: #fff;
             font-size: 18px;
             text-align: center;
             pointer-events: none;
+        }
+        #touch-controls .mango-touch-controls button {
+            min-width: 0;
+            padding: 4px 2px;
+            line-height: 1.15;
+            overflow-wrap: anywhere;
+        }
+        @media (max-width: 420px) {
+            #touch-controls .mango-touch-controls button {
+                font-size: 11px;
+            }
         }
         .spinner {
             width: 40px;

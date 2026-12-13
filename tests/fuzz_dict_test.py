@@ -10,6 +10,7 @@ reads the key names out of the C table and fails for any that is missing.
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -26,7 +27,30 @@ SCHEMA_ROW_RE = re.compile(
 DICT_TOKEN_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
 
 
+def dump_schema_keys(binary: Path) -> set[str]:
+    proc = subprocess.run(
+        [str(binary), "--dump-schema"],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    keys: set[str] = set()
+    for line in proc.stdout.splitlines():
+        words = line.split()
+        if not words:
+            continue
+        if words[0] in {"value", "integers", "table", "tables"}:
+            keys.add(words[1])
+        elif words[0] == "field":
+            keys.add(words[2])
+    return keys
+
+
 def schema_keys() -> set[str]:
+    for candidate in (ROOT / "out" / "level-check", ROOT / "out" / "headless" / "level-check"):
+        if candidate.is_file():
+            return dump_schema_keys(candidate)
     return set(SCHEMA_ROW_RE.findall(SCHEMA.read_text(encoding="utf-8")))
 
 

@@ -7,6 +7,43 @@ const source = fs.readFileSync(path.join(__dirname, '../src/core/game_profile.c'
 const currentKey = 'super-mango-profile-v2';
 const legacyKey = 'super-mango-profile-v1';
 
+function extractEmJs(sourceText, name) {
+    const sig = new RegExp(`EM_JS\\s*\\([^,]+,\\s*${name}\\s*,\\s*\\([^)]*\\)\\s*,\\s*\\{`);
+    const match = sig.exec(sourceText);
+    assert.ok(match, `EM_JS ${name} not found`);
+    let i = match.index + match[0].length;
+    let depth = 1;
+    const start = i;
+    while (i < sourceText.length && depth > 0) {
+        const ch = sourceText[i];
+        if (sourceText.startsWith('//', i)) {
+            const nl = sourceText.indexOf('\n', i);
+            i = nl < 0 ? sourceText.length : nl + 1;
+            continue;
+        }
+        if (sourceText.startsWith('/*', i)) {
+            const end = sourceText.indexOf('*/', i + 2);
+            i = end < 0 ? sourceText.length : end + 2;
+            continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') {
+            i++;
+            while (i < sourceText.length && sourceText[i] !== ch) {
+                i += sourceText[i] === '\\' ? 2 : 1;
+            }
+            i++;
+            continue;
+        }
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+            depth--;
+            if (depth === 0) return sourceText.slice(start, i);
+        }
+        i++;
+    }
+    throw new Error(`unterminated EM_JS body for ${name}`);
+}
+
 /* localStorage double: getItem/setItem/removeItem/key/length, and an
  * optional quota in characters (keys plus values), as browsers count it. */
 function makeStorage(values, quota = Infinity) {
@@ -61,7 +98,7 @@ function environment(initial = {}, quota = Infinity) {
                 setTimeout: (callback, delay) => { assert.equal(delay, 5000); timers.set(++nextTimer, callback); return nextTimer; },
                 clearTimeout: id => timers.delete(id) });
             function method(name, args) {
-                const body = source.match(new RegExp(`EM_JS\\((?:int|void), ${name},[\\s\\S]*?\\{([\\s\\S]*?)\\n\\}\\);`))[1];
+                const body = extractEmJs(source, name);
                 return vm.runInContext(`(function(${args}) {${body}})`, context);
             }
             return { Module, context,
@@ -86,7 +123,7 @@ function ghostStorage() {
         lengthBytesUTF8: text => Buffer.byteLength(text),
         stringToUTF8: (text, out) => { out.text = text; } });
     const method = (name, args) => {
-        const body = ghostSource.match(new RegExp(`EM_JS\\((?:int|void), ${name},[\\s\\S]*?\\{([\\s\\S]*?)\\n\\}\\);`))[1];
+        const body = extractEmJs(ghostSource, name);
         return vm.runInContext(`(function(${args}) {${body}})`, context);
     };
     const read = method('ghost_browser_read', 'key, out, capacity');
@@ -122,7 +159,7 @@ function ghostBudget() {
         const storage = makeStorage(values, quota);
         const context = vm.createContext({ localStorage: storage,
             UTF8ToString: value => typeof value === 'string' ? value : value.text });
-        const body = ghostSource.match(/EM_JS\(int, ghost_browser_write,[\s\S]*?\{([\s\S]*?)\n\}\);/)[1];
+        const body = extractEmJs(ghostSource, 'ghost_browser_write');
         return { values, storage, write: vm.runInContext(`(function(key, text, budget) {${body}})`, context) };
     };
     const ghost = 'g'.repeat(50);
@@ -156,6 +193,12 @@ function ghostBudget() {
     assert.equal(full.write(c, ghost, 1e6), 1);
     assert.ok(full.values.has(prefix + c), 'quota full: new ghost not written');
     assert.equal(full.values.get('other-site').length, 100);
+    /* Corrupt order JSON falls back cleanly without breaking ghost writes. */
+    for (const badOrder of ['{not-json', '123', '[123, null]']) {
+        const corrupt = setup({ [prefix + a]: ghost, [prefix + b]: ghost, [order]: badOrder });
+        assert.equal(corrupt.write(c, ghost, budget), 1);
+        assert.equal(corrupt.values.has(prefix + c), true);
+    }
 }
 
 /* A profile save that meets a full storage deletes ghosts (oldest first)
@@ -185,6 +228,14 @@ async function profileBeatsGhosts() {
     await settle();
     assert.equal(lone.poll(), -1);
     assert.equal(bare.values.has(currentKey), false);
+    /* Corrupt ghost order JSON during profile eviction does not break profile save. */
+    const corrupt = environment({ [prefix + 'levels/old.toml']: ghost, [order]: '{broken' }, quota);
+    const corruptTab = corrupt.context();
+    assert.equal(corruptTab.begin(profile, null), 1);
+    corrupt.run();
+    await settle();
+    assert.equal(corruptTab.poll(), 2);
+    assert.equal(corrupt.values.get(currentKey), profile);
 }
 async function main() {
     const shared = environment({ [legacyKey]: 'café' });
@@ -228,6 +279,9 @@ async function main() {
 
     const restarted = environment(), tab = restarted.context();
     tab.begin('cancelled', null);
+    // Concurrent begin_write on the same tab while a write is pending fails immediately.
+    assert.equal(tab.begin('second-while-pending', null), -1);
+    assert.equal(tab.poll(), 1, 'failed concurrent begin overwrote pending write');
     tab.cancel();
     tab.begin('replacement', null);
     restarted.run();
@@ -235,6 +289,19 @@ async function main() {
     assert.equal(tab.poll(), 2, 'old cancellation affected a new request');
     assert.equal(restarted.values.get(currentKey), 'replacement');
     assert.equal(restarted.timers.size, 0);
+
+    // navigator.locks.request throwing synchronously or rejecting returns cleanly and clears timer.
+    const lockThrows = environment(), throwTab = lockThrows.context();
+    lockThrows.locks.request = () => { throw new Error('lock-throw'); };
+    assert.equal(throwTab.begin('x', null), -1);
+    assert.equal(lockThrows.timers.size, 0);
+
+    const lockRejects = environment(), rejectTab = lockRejects.context();
+    lockRejects.locks.request = () => Promise.reject(new Error('lock-reject'));
+    assert.equal(rejectTab.begin('x', null), 1);
+    await settle();
+    assert.equal(rejectTab.poll(), -1);
+    assert.equal(lockRejects.timers.size, 0);
     const invalid = environment({ [currentKey]: 'valid-prefix\0hidden-suffix' });
     assert.equal(invalid.context().read({}, 100), -1, 'embedded NUL was accepted');
     invalid.storage.getItem = () => { throw Error('storage denied'); };

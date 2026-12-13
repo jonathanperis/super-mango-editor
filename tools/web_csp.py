@@ -15,6 +15,7 @@ import base64
 import hashlib
 import re
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 PLACEHOLDER = "'sha256-MANGO_INLINE_SCRIPT_HASHES'"
@@ -25,7 +26,40 @@ PLACEHOLDER = "'sha256-MANGO_INLINE_SCRIPT_HASHES'"
 INLINE_SCRIPT = re.compile(r"<script((?![^>]*\bsrc\s*=)[^>]*)>(.*?)</script\b[^>]*>", re.S | re.I)
 SCRIPT_TYPE = re.compile(r"\btype\s*=\s*[\"']?([^\"'\s>]+)", re.I)
 JS_TYPES = {"module", "text/javascript", "application/javascript"}
-CSP_META = re.compile(r"<meta\b[^>]*\bhttp-equiv\s*=\s*\"?Content-Security-Policy\"?[^>]*>", re.I)
+CSP_META = re.compile(r"<meta\b[^>]*\bhttp-equiv\s*=\s*[\"']?Content-Security-Policy[\"']?[^>]*>", re.I)
+
+
+class _MetaAttrParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.content: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() == "meta" and self.content is None:
+            for key, value in attrs:
+                if key.lower() == "content" and value is not None:
+                    self.content = value
+
+
+def extract_csp_content(meta_tag: str) -> str | None:
+    """Return the decoded content attribute from a <meta ...> tag."""
+    parser = _MetaAttrParser()
+    parser.feed(meta_tag)
+    parser.close()
+    return parser.content
+
+
+def parse_csp_directives(policy: str) -> dict[str, list[str]]:
+    """Parse a CSP header/meta string into {directive_name: [source_tokens]}."""
+    directives: dict[str, list[str]] = {}
+    for raw_part in policy.split(";"):
+        tokens = raw_part.split()
+        if not tokens:
+            continue
+        name = tokens[0].lower()
+        # CSP specifies that duplicate directives are ignored after the first.
+        directives.setdefault(name, tokens[1:])
+    return directives
 
 
 def inline_script_hashes(html: str) -> list[str]:
@@ -40,19 +74,51 @@ def inline_script_hashes(html: str) -> list[str]:
     return hashes
 
 
-def problems(html: str) -> list[str]:
+def problems(
+    html: str,
+    *,
+    allow_wasm: bool = True,
+    extra_script_sources: set[str] | None = None,
+) -> list[str]:
     """Describe why a built page's CSP does not exactly cover its inline scripts."""
     metas = CSP_META.findall(html)
     if len(metas) != 1:
         return [f"expected one Content-Security-Policy meta tag, found {len(metas)}"]
     if PLACEHOLDER in html:
         return ["CSP placeholder hash was not replaced"]
-    errors = []
-    for expected in inline_script_hashes(html):
-        if expected not in metas[0]:
-            errors.append(f"CSP does not allow inline script {expected}")
-    if "unsafe-eval'" in metas[0].replace("wasm-unsafe-eval'", ""):
+    policy = extract_csp_content(metas[0])
+    if policy is None:
+        return ["Content-Security-Policy meta tag has no content attribute"]
+
+    directives = parse_csp_directives(policy)
+    errors: list[str] = []
+    script_tokens = directives.get("script-src")
+    if script_tokens is None:
+        errors.append("CSP is missing script-src directive")
+        return errors
+
+    script_set = set(script_tokens)
+    if "'unsafe-eval'" in script_set or "unsafe-eval'" in policy.replace("wasm-unsafe-eval'", ""):
         errors.append("CSP must not allow JavaScript eval")
+    if "'unsafe-inline'" in script_set:
+        errors.append("CSP script-src must not allow 'unsafe-inline'")
+    if "'self'" not in script_set:
+        errors.append("CSP script-src must include 'self'")
+
+    expected_hashes = inline_script_hashes(html)
+    for expected in expected_hashes:
+        if expected not in script_set:
+            errors.append(f"CSP does not allow inline script {expected}")
+
+    allowed_script_src = {"'self'"} | set(expected_hashes)
+    if allow_wasm:
+        allowed_script_src.add("'wasm-unsafe-eval'")
+    if extra_script_sources:
+        allowed_script_src |= extra_script_sources
+
+    unexpected = sorted(script_set - allowed_script_src)
+    if unexpected:
+        errors.append(f"CSP script-src contains unexpected source(s): {' '.join(unexpected)}")
     return errors
 
 
