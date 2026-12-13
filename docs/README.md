@@ -11,11 +11,10 @@ repository's `.node-version` file) and Bun **1.4.4** (also `packageManager` in
 refuse or rewrite `bun.lock`). Restore dependencies with `bun install --frozen-lockfile` in this directory.
 
 The frontend versions (Astro, `@astrojs/markdown-satteri`, `@astrojs/sitemap`,
-`@astrojs/check`, Tailwind CSS with its Vite plugin, and TypeScript) are the
+`@astrojs/check`, and TypeScript) are the
 ones `package.json` declares and `bun.lock` resolves. This page does not repeat
 the numbers, so a Renovate bump never needs a docs edit to pass `make
-docs-drift`; that check only requires `bun.lock` to keep Tailwind CSS and its
-Vite plugin on one major.minor line. Before accepting a major bump, read the
+docs-drift`. Before accepting a major bump, read the
 peer ranges the lock records (for example `@astrojs/check`'s `typescript` range)
 and keep peer constraints enforced. After dependency updates,
 run frozen install, `bun audit`, lint, build and `check-site`.
@@ -61,7 +60,7 @@ contract; do not generate an npm lockfile.
 | Production origin/base | `astro.config.mjs`; keep `public/robots.txt` consistent |
 | Favicons | `public/favicon.ico`, `favicon.png`, `favicon-32x32.png`, `apple-touch-icon.png`, all cut from the game's sprites by `python3 tools/generate_favicon.py` (needs Pillow); edit the script and rerun it rather than the images |
 | Link preview image | `public/og-image.png` (1200x630), a screenshot of `tools/og-image.html` taken by `python3 tools/render_og_image.py` (needs Google Chrome); edit the template and rerun it rather than the image |
-| Landing-page Content-Security-Policy | `integrations/home-csp.mjs` (hashes inline scripts after build; see `SECURITY.md`) |
+| Content-Security-Policy | `integrations/home-csp.mjs` (hashes inline scripts on `index.html`, `/docs/`, and `404.html` after build; see `SECURITY.md`) |
 
 Add a manual page in `wiki/`, register its ID/metadata/category in `docsSidebar.ts`,
 then build and check it. The collection's glob loader picks up every `wiki/*.md`;
@@ -101,7 +100,7 @@ make web
 cd docs
 bun run build
 cd ..
-cp out/super-mango{,-debug}.{html,js,wasm,data} docs/out/
+cp out/super-mango.{html,js,wasm,data} out/super-mango-debug.html docs/out/
 cd docs
 bun run preview
 ```

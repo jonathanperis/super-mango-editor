@@ -610,7 +610,7 @@ make docs-drift
 The public GitHub Pages documentation site lives under `docs/` and builds with **Astro 7**. The upgrade keeps the site fully static for GitHub Pages while taking the parts of Astro 7 that fit this repo:
 
 - Astro's Rust `.astro` compiler is now the default compiler, so malformed templates fail during `astro check`/`astro build` instead of being silently corrected.
-- Vite 8 and Rolldown are pulled in through Astro 7; the docs site keeps the existing Tailwind Vite plugin and does not depend on Vite internals.
+- Vite 8 and Rolldown are pulled in through Astro 7; the docs site uses plain CSS stylesheets and does not depend on Vite internals.
 - The site already uses the Sätteri Markdown processor via `markdown.processor: satteri()`, so Markdown pages are rendered through the Rust-backed pipeline.
 - Queued rendering is enabled by Astro 7 by default and does not require config.
 
@@ -622,7 +622,7 @@ The manual is an Astro content collection: `docs/src/content.config.ts` uses the
 pages with `getCollection('docs')` and `render()`, and fails the build when a
 page and the `SECTION_ORDER` list in `docs/src/lib/docsSidebar.ts` disagree.
 `docs/integrations/home-csp.mjs` adds a hash-pinned Content-Security-Policy to
-the home page that hosts the game after the build. The site's three fonts
+`index.html`, `/docs/`, and `404.html` after the build. The site's three fonts
 (Pixelify Sans, Atkinson Hyperlegible, DM Mono) are self-hosted from the
 `@fontsource/*` packages **5.3.0**, which `BaseLayout.astro` imports so Astro
 bundles the font files; that policy allows styles and fonts only from the site
@@ -659,11 +659,10 @@ every workflow reads (`node-version-file`); the Bun version is also recorded as
 `packageManager` in `docs/package.json`, and `make doctor` warns when the local
 Bun is a different release. The
 frontend versions (Astro, `@astrojs/markdown-satteri`, `@astrojs/sitemap`,
-`@astrojs/check`, Tailwind CSS with its Vite plugin, and TypeScript) are the
+`@astrojs/check`, and TypeScript) are the
 ones `docs/package.json` declares and `docs/bun.lock` resolves; the manual does
 not repeat the numbers, so a dependency pull request never fails `make
-docs-drift` on prose. The drift check only requires `bun.lock` to keep Tailwind
-CSS and its Vite plugin on one major.minor line. Check the peer ranges the lock
+docs-drift` on prose. Check the peer ranges the lock
 records (such as `@astrojs/check`'s `typescript` range) before accepting a major
 bump.
 Locked transitive dependencies respect their upstream version constraints.
@@ -752,7 +751,7 @@ make
 
 ## CI/CD Pipelines
 
-Six workflow files handle automated builds, docs checks, analysis, fuzzing and mutation testing; GitHub Pages publishing is part of `build.yml`:
+Seven workflow files handle automated builds, docs checks, analysis, fuzzing, mutation testing and benchmarking; GitHub Pages publishing is part of `build.yml`:
 
 | Workflow | File | Trigger | Purpose |
 |----------|------|---------|---------|
@@ -762,6 +761,7 @@ Six workflow files handle automated builds, docs checks, analysis, fuzzing and m
 | Fuzz | `fuzz.yml` | Weekly, manual | Coverage-guided libFuzzer (`make fuzz`, 300 seconds per harness) on the level loader, the editor's save → load round trip, the profile and ghost decoders, the campaign manifest loader and experiment capture decoder, the `--replay-script` parser and the key/button bindings. After a successful search `make fuzz-merge` minimises each corpus (`-merge=1`); the result is kept in the Actions cache for the next run and uploaded as the `fuzz-corpus` artifact (90 days), and a run that finds no cache entry downloads the newest such artifact with `gh run download` instead of starting from the seeds. `make fuzz-corpus-export` then picks out the inputs that reach code the committed seeds do not; they are uploaded as the `fuzz-corpus-new` artifact and listed in the job summary, to be committed into `tests/fuzz/corpus/` by hand (the job has read-only access). Not a required check. Every pull request still replays the fuzz seed corpus, plus 50 blind mutations of each seed, under `make sanitize` |
 | Mutation | `mutation.yml` | Weekly, manual (optional `max` sample size) | `make mutate` on Linux: `tools/mutate.py` flips one comparison, operator or constant at a time in `src/collision/` and the serializer's parsing code, rebuilds and reruns the tests that exercise the file, and writes the kill rate and every surviving mutant to the job summary and the `mutation-report` artifact. Informational: it fails only when the unmutated code does not build or pass, never because mutants survived. Not a required check |
 | Static analysis | `static-analysis.yml` | Pull requests (not documentation-only ones), manual | `clang-tidy (informational)`: builds the pinned raylib for its headers, writes `compile_commands.json` and runs `tools/run_clang_tidy.py` with the checks in `.clang-tidy` (Clang static analyzer, `bugprone-*`, a few CERT C rules) over `src/` and `tools/` only. Findings go to the job summary; the job never fails on them and is not a required check |
+| Bench | `bench.yml` | Push to `main`, pull requests (except docs-only), manual | `make bench BENCH_CHECK=1` on Linux: per-level CPU time of update and drawing on the headless Memory backend compared against `tools/bench_budget.json`, with numbers posted to the job summary. Informational: not a required check |
 | Pages | `build.yml` jobs `pages-build` → `pages-deploy` → `live-site-check` | Main push/manual run on main, after `Docs drift`, the build matrix and `Sanitizers (Linux x86_64)` pass | Lints, builds and checks docs at the run's commit with read-only permissions, adds the same run's WASM artifact, HTTP-smokes the assembly; a separate job with only Pages/OIDC permissions deploys `docs/out/`. Keeping both in one workflow avoids a `workflow_run` trust boundary (no artifact from another run is consumed). `Live site check` then loads the published game in headless Chromium (`tools/live-check/check_live_site.mjs`, see [Testing](../testing/)) and reports without blocking anything |
 
 Every job sets `timeout-minutes`. The build legs and the sanitizers take 1 to

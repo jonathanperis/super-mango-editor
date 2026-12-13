@@ -106,10 +106,10 @@ const jsonLd = pageType === 'docs' ? {
 
         <title>{title}</title>
         {/* Third-party analytics never runs in the document hosting the game,
-            whose profile lives in this origin's localStorage. Docs pages only. */}
-        {pageType !== 'game' && <Analytics />}
+            whose profile lives in this origin's localStorage, or on noindex/404 pages. */}
+        {pageType !== 'game' && !noindex && <Analytics />}
 
-        {!noindex && <script is:inline type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}
+        {!noindex && <script is:inline type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
     </head>
     <body>
         <slot />

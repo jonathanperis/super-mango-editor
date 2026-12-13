@@ -230,11 +230,18 @@
     font: 700 1.25rem/1.25 var(--font-display);
     scroll-margin-top: 24px;
 }
-.doc-page h4 { margin-top: 1.5em; color: var(--ink); font: 700 1.05rem/1.3 var(--font-display); }
+.doc-page h4 {
+    margin-top: 1.5em;
+    color: var(--ink);
+    font: 700 1.05rem/1.3 var(--font-display);
+    scroll-margin-top: 24px;
+}
 .doc-page strong { color: var(--ink); }
 .doc-page a { color: var(--gold); text-underline-offset: 3px; }
 .doc-page a:hover { color: #ffd77a; }
 .doc-page ul, .doc-page ol { padding-left: 1.4em; }
+.doc-page ul { list-style: disc; }
+.doc-page ol { list-style: decimal; }
 .doc-page li + li { margin-top: 0.35em; }
 .doc-page li::marker { color: var(--leaf); }
 
@@ -323,19 +330,29 @@
     }
     .menu-toggle {
         display: grid;
-        gap: 4px;
-        width: 40px;
-        height: 36px;
-        padding: 7px 8px;
+        align-content: center;
+        gap: 5px;
+        width: 44px;
+        height: 44px;
+        padding: 10px 9px;
         border: 3px solid #000;
         background: var(--night-panel);
         cursor: pointer;
     }
     .menu-toggle span { display: block; height: 3px; background: var(--ink); }
-    .sidebar { translate: -100% 0; transition: translate 160ms ease; }
-    .sidebar.open { translate: 0 0; }
+    .sidebar {
+        translate: -100% 0;
+        visibility: hidden;
+        transition: translate 160ms ease, visibility 0s linear 160ms;
+    }
+    .sidebar.open {
+        translate: 0 0;
+        visibility: visible;
+        transition: translate 160ms ease, visibility 0s linear 0s;
+    }
     .overlay.open { display: block; position: fixed; inset: 0; z-index: 35; background: rgba(0, 0, 0, 0.6); }
     .manual-toc { grid-template-columns: minmax(0, 1fr); }
+    .doc-page h2, .doc-page h3, .doc-page h4 { scroll-margin-top: 76px; }
 }
 @media (max-width: 600px) {
     .manual-cover { grid-template-columns: 1fr; }

@@ -36,7 +36,7 @@ const currentPage = entriesBySlug.get(requestedKey);
 // The navigation checks above guarantee every listed route has an entry;
 // anything else is not a manual page.
 if (!currentPage) {
-    return Astro.redirect('/404');
+    throw new Error(`No manual page entry found for slug "${requestedKey}"`);
 }
 
 export function getStaticPaths() {
@@ -86,6 +86,7 @@ const coverStyle = [
 ---
 
 <BaseLayout title={isRoot ? pageTitle : `${pageTitle} — Super Mango manual`} description={pageDescription} pageType="docs">
+    <a class="skip-link" href="#mainContent">Skip to main content</a>
     <div class="mobile-header">
         <button class="menu-toggle" id="menuToggle" aria-label="Open the page list" aria-controls="sidebar" aria-expanded="false">
             <span></span><span></span><span></span>
@@ -134,7 +135,7 @@ const coverStyle = [
     </aside>
 
     <div class="content-wrapper">
-        <main class:list={['content', { 'content-hub': isRoot }]} id="mainContent">
+        <main class:list={['content', { 'content-hub': isRoot }]} id="mainContent" tabindex="-1">
             {isRoot ? (
                 <>
                     <section class="manual-cover" style={coverStyle} aria-labelledby="manual-title">
@@ -162,7 +163,7 @@ const coverStyle = [
                                 <p>{cat.description}</p>
                                 <ul>
                                     {cat.pages.map((page) => (
-                                        <li>
+                                        <li data-search-text={`${page.label} ${page.description} ${cat.label}`}>
                                             <a href={pageHref(page.id)}>
                                                 <strong>{page.label}</strong>
                                                 <span>{page.description}</span>
@@ -220,17 +221,50 @@ const coverStyle = [
             const navItems = Array.from(document.querySelectorAll('.nav-item'));
             const docCards = Array.from(document.querySelectorAll('[data-doc-card]'));
             const categoryGroups = Array.from(document.querySelectorAll('[data-category]'));
+            const overview = document.getElementById('overview');
+            const mobileQuery = window.matchMedia('(max-width: 900px)');
 
-            function setMenu(open) {
+            function syncSidebarInert() {
+                if (!sidebar) return;
+                if (mobileQuery.matches && !sidebar.classList.contains('open')) {
+                    sidebar.setAttribute('inert', '');
+                } else {
+                    sidebar.removeAttribute('inert');
+                }
+            }
+
+            function setMenu(open, restoreFocus = false) {
                 sidebar?.classList.toggle('open', open);
                 overlay?.classList.toggle('open', open);
                 menuToggle?.setAttribute('aria-expanded', String(open));
+                menuToggle?.setAttribute('aria-label', open ? 'Close the page list' : 'Open the page list');
+                syncSidebarInert();
+                if (open) {
+                    const firstFocus = sidebar?.querySelector('a, input, button');
+                    if (firstFocus instanceof HTMLElement) firstFocus.focus();
+                } else if (restoreFocus) {
+                    menuToggle?.focus();
+                }
             }
 
-            menuToggle?.addEventListener('click', () => setMenu(!sidebar?.classList.contains('open')));
-            overlay?.addEventListener('click', () => setMenu(false));
+            syncSidebarInert();
+            mobileQuery.addEventListener('change', (event) => {
+                if (!event.matches && sidebar?.classList.contains('open')) {
+                    setMenu(false, false);
+                } else {
+                    syncSidebarInert();
+                }
+            });
+
+            menuToggle?.addEventListener('click', () => setMenu(!sidebar?.classList.contains('open'), true));
+            overlay?.addEventListener('click', () => setMenu(false, true));
+            document.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape' && sidebar?.classList.contains('open')) {
+                    setMenu(false, true);
+                }
+            });
             navItems.forEach(item => item.addEventListener('click', () => {
-                if (window.innerWidth <= 900) setMenu(false);
+                if (mobileQuery.matches) setMenu(false, false);
             }));
 
             searchInput?.addEventListener('input', (event) => {
@@ -244,13 +278,23 @@ const coverStyle = [
                     group.style.display = visible ? '' : 'none';
                 });
                 docCards.forEach(card => {
-                    const match = !query || card.dataset.searchText?.toLowerCase().includes(query);
-                    card.style.display = match ? '' : 'none';
+                    const items = Array.from(card.querySelectorAll('li'));
+                    items.forEach(li => {
+                        const match = !query || li.dataset.searchText?.toLowerCase().includes(query);
+                        li.style.display = match ? '' : 'none';
+                    });
+                    const visible = items.some(li => li.style.display !== 'none');
+                    card.style.display = visible ? '' : 'none';
                 });
+                if (overview) {
+                    overview.style.display = query ? 'none' : '';
+                }
                 const visibleRoutes = navItems.filter(item => item.parentElement.style.display !== 'none').length;
                 if (searchStatus) {
                     searchStatus.textContent = query
-                        ? (visibleRoutes ? `${visibleRoutes} matching pages` : 'Nothing matches')
+                        ? (visibleRoutes
+                            ? `${visibleRoutes} matching ${visibleRoutes === 1 ? 'page' : 'pages'}`
+                            : 'Nothing matches')
                         : `${navItems.length} pages`;
                 }
             });

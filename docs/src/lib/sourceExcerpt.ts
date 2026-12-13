@@ -14,6 +14,9 @@ export function sourceExcerpt(file: string, source: string, startMarker: string,
     }
     const start = source.lastIndexOf('\n', marker) + 1;   /* include the indent */
     const lines = source.slice(start, end).replace(/\s+$/, '').split('\n');
-    const indent = Math.min(...lines.filter(l => l.trim()).map(l => l.match(/^ */)![0].length));
+    const nonEmpty = lines.filter(l => l.trim());
+    const indent = nonEmpty.length
+        ? Math.min(...nonEmpty.map(l => l.match(/^[ \t]*/)![0].length))
+        : 0;
     return lines.map(l => l.slice(indent)).join('\n');
 }
