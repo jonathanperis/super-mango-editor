@@ -395,11 +395,11 @@ Current test binaries (18):
 - `out/gameplay-mechanics-test`
 - `out/editor-ui-test`
 
-`make test` also runs the Python tests in the Makefile's `PYTHON_TESTS` list: `tests/validate_levels_test.py`, `tests/gen_sounds_test.py`, `tests/fuzz_dict_test.py`, `tests/coverage_baseline_test.py`, `tests/clang_tidy_report_test.py`, `tests/doctor_test.py`, `tests/build_raylib_test.py`, `tests/gen_compile_commands_test.py`, `tests/roadmap_quality_test.py`, `tests/import_raygui_icons_test.py`, `tests/bench_test.py`, `tests/snes_budget_test.py` and `tests/optimize_pngs_test.py`.
+`make test` also runs the Python tests in the Makefile's `PYTHON_TESTS` list: `tests/validate_levels_test.py`, `tests/gen_sounds_test.py`, `tests/fuzz_dict_test.py`, `tests/coverage_baseline_test.py`, `tests/clang_tidy_report_test.py`, `tests/doctor_test.py`, `tests/build_raylib_test.py`, `tests/gen_compile_commands_test.py`, `tests/roadmap_quality_test.py`, `tests/import_raygui_icons_test.py`, `tests/bench_test.py`, `tests/snes_budget_test.py`, `tests/optimize_pngs_test.py`, `tests/analyze_sprite_test.py`, `tests/mutate_test.py` and `tests/run_scripted_smoke_test.py`.
 Its `web-host-contract` prerequisite runs `tools/check_web_boot_contract.py`, the
-six Node tests in `NODE_TESTS` (`tests/boot_test.cjs`, `tests/web_host_test.cjs`,
+seven Node tests in `NODE_TESTS` (`tests/boot_test.cjs`, `tests/web_host_test.cjs`,
 `tests/profile_storage_test.cjs`, `tests/touch_controls_test.cjs`,
-`tests/keyboard_scope_test.cjs` and `tests/audio_unlock_test.cjs`), then the
+`tests/keyboard_scope_test.cjs`, `tests/audio_unlock_test.cjs` and `tests/live_check_test.cjs`), then the
 Python tests in `WEB_PYTHON_TESTS` (`tests/web_boot_contract_test.py`,
 `tests/web_shell_test.py`, `tests/web_debug_page_test.py`,
 `tests/wasm_artifacts_test.py`, `tests/package_release_test.py` and

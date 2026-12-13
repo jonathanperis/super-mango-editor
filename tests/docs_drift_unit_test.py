@@ -267,9 +267,9 @@ class DocsDriftUnitTest(unittest.TestCase):
 
         cases = [
             # The drift this check was written for: the README's count.
-            ([("README.md", "its six JavaScript host-contract tests", "its four JavaScript host-contract tests")],
+            ([("README.md", "its seven JavaScript host-contract tests", "its four JavaScript host-contract tests")],
              f"says four Node tests; the Makefile runs {len(node)}"),
-            ([(".specs/project/STATE.md", "six Node tests", "5 Node tests")],
+            ([(".specs/project/STATE.md", "seven Node tests", "5 Node tests")],
              f"says 5 Node tests; the Makefile runs {len(node)}"),
             # A test file that exists but that no target runs.
             ([("Makefile", "tests/audio_unlock_test.cjs", "")],

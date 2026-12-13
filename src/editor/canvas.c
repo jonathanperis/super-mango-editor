@@ -711,35 +711,6 @@ static void render_water(EditorState *es)
 /* ---- Rails ------------------------------------------------------- */
 
 /*
- * render_rails — Draw rail paths as coloured outlines.
- *
- * For RECT rails: draw a rectangle at (rail.x, rail.y, rail.w*16, rail.h*16).
- * For HORIZ rails: draw a horizontal line at (rail.x, rail.y) spanning
- *   rail.w * 16 pixels.
- * Both use green (#00AA00) with 2-pixel width for visibility.
- */
-/* Map a rail connection bitmask to its 16x16 sub-tile in Rails.png (matches rail.c). */
-static IntRect rail_tile_src(uint8_t conn)
-{
-    int col, row;
-    switch (conn & (RAIL_N | RAIL_E | RAIL_S | RAIL_W)) {
-        case RAIL_E | RAIL_S:  col = 1; row = 0; break;  /* top-left  corner */
-        case RAIL_W | RAIL_S:  col = 3; row = 0; break;  /* top-right corner */
-        case RAIL_E | RAIL_N:  col = 1; row = 2; break;  /* bot-left  corner */
-        case RAIL_W | RAIL_N:  col = 3; row = 2; break;  /* bot-right corner */
-        case RAIL_E | RAIL_W:  col = 2; row = 0; break;  /* H-straight       */
-        case RAIL_N | RAIL_S:  col = 0; row = 1; break;  /* V-straight       */
-        case RAIL_E:           col = 1; row = 3; break;  /* H left  end cap  */
-        case RAIL_W:           col = 3; row = 3; break;  /* H right end cap  */
-        case RAIL_S:           col = 0; row = 0; break;  /* V top   end cap  */
-        case RAIL_N:           col = 2; row = 0; break;  /* V bot   end cap  */
-        default:               col = 1; row = 3; break;  /* fallback: H left */
-    }
-    return (IntRect){ col * RAIL_TILE_W, row * RAIL_TILE_H,
-                      RAIL_TILE_W, RAIL_TILE_H };
-}
-
-/*
  * render_rails — Draw rail paths as coloured outlines and 16x16 sub-tiles.
  */
 static void render_rails(EditorState *es)
@@ -777,15 +748,15 @@ static void render_rails(EditorState *es)
             if (rp->layout == RAIL_LAYOUT_RECT) {
                 int tw = rp->w;
                 int th = rp->h;
-                IntRect vert_src = rail_tile_src(RAIL_N | RAIL_S);
+                IntRect vert_src = rail_connection_src(RAIL_N | RAIL_S);
                 /* Top and bottom rows */
                 for (int t = 0; t < tw; t++) {
                     uint8_t top_conn = t == 0 ? (RAIL_E | RAIL_S)
                                      : (t == tw - 1 ? (RAIL_W | RAIL_S) : (RAIL_E | RAIL_W));
                     uint8_t bot_conn = t == 0 ? (RAIL_E | RAIL_N)
                                      : (t == tw - 1 ? (RAIL_W | RAIL_N) : (RAIL_E | RAIL_W));
-                    IntRect top_src = rail_tile_src(top_conn);
-                    IntRect bot_src = rail_tile_src(bot_conn);
+                    IntRect top_src = rail_connection_src(top_conn);
+                    IntRect bot_src = rail_connection_src(bot_conn);
                     draw_tex(es, es->textures.rail, &top_src,
                              rx + (float)(t * RAIL_TILE_W), ry,
                              RAIL_TILE_W, RAIL_TILE_H);
@@ -812,7 +783,7 @@ static void render_rails(EditorState *es)
                     if (t == 0) conn = RAIL_E;
                     else if (t == tw - 1) conn = rp->end_cap ? RAIL_W : (RAIL_E | RAIL_W);
                     else conn = RAIL_E | RAIL_W;
-                    IntRect src = rail_tile_src(conn);
+                    IntRect src = rail_connection_src(conn);
                     draw_tex(es, es->textures.rail, &src,
                              rx + (float)(t * RAIL_TILE_W), ry,
                              RAIL_TILE_W, RAIL_TILE_H);

@@ -1,12 +1,10 @@
 /*
  * fuzz_replay_script.c — Fuzz the `--replay-script` parser.
  *
- * game_replay_load() (input/game_replay.c) reads a replay script: one event
- * per line, "<frame> <action> <key>", frames in order. A script is a file on
- * disk, written by tools/run_scripted_smoke.py or by hand, so the parser
- * must refuse anything malformed without crashing and without keeping half
- * of it. The input bytes are written as the script file and loaded the way
- * `--replay-dir DIR --replay-script jump-right` would.
+ * game_replay_load_text() (input/game_replay.c) parses a replay script: one
+ * event per line, "<frame> <action> <key>", frames in order, sharing the exact
+ * line parser used by game_replay_load(). The parser must refuse anything
+ * malformed without crashing and without keeping half of it.
  *
  * What must hold for an accepted script:
  *   - 1 to 4096 events, frames never negative and never going backwards,
@@ -18,71 +16,26 @@
  *     mask only ever holds the movement bits a key can set.
  * And for a refused one: no events are left behind.
  *
- * See fuzz_replay_main.c for the standalone driver.  POSIX only.
+ * See fuzz_replay_main.c for the standalone driver.
  */
-
-#ifndef _WIN32
-#define _POSIX_C_SOURCE 200809L
-#endif
 
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>  /* mkdir */
-#include <unistd.h>    /* getpid */
 
 #include "game.h"
 #include "input/game_replay.h"
 #include "input/input_backend.h"
 #include "player/player.h"  /* PLAYER_INPUT_* */
 
-#define SCRIPT_NAME "jump-right"   /* one of the names the game accepts */
 #define MAX_EVENTS  4096
-
-static char folder[512];
-static char script_path[600];
-
-static void remove_files(void)
-{
-    remove(script_path);
-    rmdir(folder);
-}
-
-static void init_paths(void)
-{
-    const char *tmp;
-    if (folder[0]) return;
-    tmp = getenv("TMPDIR");
-    if (!tmp || !tmp[0]) tmp = "/tmp";
-    snprintf(folder, sizeof(folder), "%s/mango-fuzz-replay-%ld", tmp, (long)getpid());
-    snprintf(script_path, sizeof(script_path), "%s/" SCRIPT_NAME ".replay", folder);
-    mkdir(folder, 0700);
-    atexit(remove_files);
-}
 
 static void fail(const char *what)
 {
     fprintf(stderr, "fuzz_replay_script: %s\n", what);
     abort();
-}
-
-static int write_file(const uint8_t *data, size_t size)
-{
-    FILE *fp = fopen(script_path, "wb");
-    if (!fp) return -1;
-    size_t put = size ? fwrite(data, 1, size, fp) : 0;
-    return fclose(fp) == 0 && put == size ? 0 : -1;
-}
-
-static int load(GameState *gs)
-{
-    memset(&gs->screen, 0, sizeof(gs->screen));
-    snprintf(gs->screen.replay_script_path, sizeof(gs->screen.replay_script_path),
-             "%s", SCRIPT_NAME);
-    snprintf(gs->screen.replay_dir, sizeof(gs->screen.replay_dir), "%s", folder);
-    return game_replay_load(gs);
 }
 
 /* The parser's own spelling of each key it maps to (left, right, ...). */
@@ -111,17 +64,16 @@ static int known_action(const char *action)
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-    /* GameState is large; keep both copies off the stack. */
+    /* GameState is large; keep both copies and canonical buffer off the stack. */
     static GameState first, second;
+    static char canonical[MAX_EVENTS * 32];
     const unsigned int movement = PLAYER_INPUT_LEFT | PLAYER_INPUT_RIGHT | PLAYER_INPUT_UP |
                                   PLAYER_INPUT_DOWN | PLAYER_INPUT_JUMP | PLAYER_INPUT_RUN;
 
     memset(&first, 0, sizeof(first));
     memset(&second, 0, sizeof(second));
 
-    init_paths();
-    if (write_file(data, size) != 0) return 0;
-    if (load(&first) != 0) {
+    if (game_replay_load_text(&first, (const char *)data, size) != 0) {
         if (first.screen.replay_events || first.screen.replay_event_count)
             fail("a refused script left events behind");
         return 0;
@@ -138,13 +90,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             !known_action(events[i].action)) fail("unknown action accepted");
     }
 
-    /* Canonical form back to the file, and load it again. */
-    FILE *fp = fopen(script_path, "wb");
-    if (!fp) fail("cannot rewrite the script");
-    for (int i = 0; i < count; i++)
-        fprintf(fp, "%d %s %s\n", events[i].frame, events[i].action, key_name(events[i].key));
-    if (fclose(fp) != 0) fail("cannot rewrite the script");
-    if (load(&second) != 0) fail("canonical form of an accepted script was refused");
+    /* Canonical form back into memory, and load it again. */
+    size_t pos = 0;
+    for (int i = 0; i < count; i++) {
+        int n = snprintf(canonical + pos, sizeof(canonical) - pos, "%d %s %s\n",
+                         events[i].frame, events[i].action, key_name(events[i].key));
+        if (n <= 0 || (size_t)n >= sizeof(canonical) - pos) fail("cannot format canonical script");
+        pos += (size_t)n;
+    }
+    if (game_replay_load_text(&second, canonical, pos) != 0)
+        fail("canonical form of an accepted script was refused");
     if (second.screen.replay_event_count != count) fail("canonical form has another length");
     for (int i = 0; i < count; i++) {
         const GameReplayEvent *a = &events[i], *b = &second.screen.replay_events[i];

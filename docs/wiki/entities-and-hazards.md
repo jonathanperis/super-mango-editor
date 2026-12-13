@@ -231,8 +231,8 @@ tile_count = 3
 | `SAW_FRAME_W/H` | 32 | Sprite dimensions in px |
 | `SAW_SPIN_DEG_PER_SEC` | 720.0 | Rotation speed (2 full rotations/s) |
 | `SAW_PATROL_SPEED` | 180.0 | Horizontal patrol speed in px/s |
-| `SAW_PUSH_SPEED` | 220.0 | Push impulse magnitude on contact |
-| `SAW_PUSH_VY` | −150.0 | Upward component of push |
+| `SPIKE_PUSH_SPEED` | 220.0 | Shared knockback push impulse magnitude on contact |
+| `SPIKE_PUSH_VY` | −150.0 | Shared upward component of push on contact |
 
 ```toml
 [[circular_saws]]
@@ -281,7 +281,7 @@ mode     = "PENDULUM"   # or "SPIN"
 | Phase | Duration | Description |
 |-------|----------|-------------|
 | `WAITING` | 1.5 s | Hidden below the floor, counting down |
-| `RISING` | Until apex (y = 60) | Launches at −550 px/s, decelerates at 800 px/s² |
+| `RISING` | Until `vy >= 0` (apex, `y ≈ 60`) | Launches at −550 px/s, decelerates at 800 px/s² |
 | `FLIPPING` | 0.12 s | Rotates 180° at the apex |
 | `FALLING` | Until below floor | Descends upside-down, accelerating with gravity |
 
@@ -295,7 +295,7 @@ x = 192.0   # left edge of the sea gap
 | Constant | Value | Description |
 |----------|-------|-------------|
 | `BLUE_FLAME_LAUNCH_VY` | −550.0 | Initial upward impulse in px/s |
-| `BLUE_FLAME_APEX_Y` | 60.0 | Highest point in logical pixels |
+| `BLUE_FLAME_RISE_DECEL` | 800.0 | Deceleration during rise in px/s² (apex reached when `vy >= 0`) |
 | `BLUE_FLAME_FLIP_DURATION` | 0.12 s | Time to rotate 180° at apex |
 | `BLUE_FLAME_WAIT_DURATION` | 1.5 s | Idle time between eruptions |
 | `MAX_BLUE_FLAMES` | 16 | Maximum blue flame instances per level |

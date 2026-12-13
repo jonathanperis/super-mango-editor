@@ -52,7 +52,7 @@ has the full feature list, and each feature has its own page there.
 
 A C11 compiler (`clang` or `gcc`), `make`, CMake, Python 3 (3.12+
 recommended) and Node.js 22.12+ (CI uses Node 26.9.0), which `make test` needs for
-its six JavaScript host-contract tests. The first build downloads and verifies
+its seven JavaScript host-contract tests. The first build downloads and verifies
 the pinned raylib 6.2 source; no system raylib is needed. See [dependency provenance](vendor/raylib/README.md).
 
 **macOS:**

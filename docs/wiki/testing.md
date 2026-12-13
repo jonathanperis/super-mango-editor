@@ -68,14 +68,17 @@ It also runs the Python tests of the build and docs tools:
 `tests/roadmap_quality_test.py`, `tests/import_raygui_icons_test.py`,
 `tests/bench_test.py` (the `make bench` budget check),
 `tests/snes_budget_test.py` (the `make snes-budget` audit check),
-`tests/optimize_pngs_test.py` (lossless indexed PNG encoding and `--check`), and the
+`tests/optimize_pngs_test.py` (lossless indexed PNG encoding and `--check`),
+`tests/analyze_sprite_test.py`, `tests/mutate_test.py`,
+`tests/run_scripted_smoke_test.py`, and the
 parser encoding probe `tests/parser_validator_test.py`. (`make validate-levels`
 runs one more, `tests/schema_parity_test.py`, which compares the level schema in
 `tools/validate_levels.py` with the C table that `level-check --dump-schema` prints.) The
-`web-host-contract` prerequisite adds `tools/check_web_boot_contract.py`, six
+`web-host-contract` prerequisite adds `tools/check_web_boot_contract.py`, seven
 Node tests (`tests/boot_test.cjs`, `tests/web_host_test.cjs`,
 `tests/profile_storage_test.cjs`, `tests/touch_controls_test.cjs`,
-`tests/keyboard_scope_test.cjs`, `tests/audio_unlock_test.cjs`) and
+`tests/keyboard_scope_test.cjs`, `tests/audio_unlock_test.cjs`,
+`tests/live_check_test.cjs`) and
 `tests/web_boot_contract_test.py`, `tests/web_shell_test.py`,
 `tests/web_debug_page_test.py`, `tests/wasm_artifacts_test.py`,
 `tests/package_release_test.py` and `tests/filter_codeql_sarif_test.py`. These
@@ -390,8 +393,9 @@ Six harnesses feed untrusted text to the parsers the game and editor use
   profile must encode, decode and encode again to identical text.
 - `tests/fuzz_campaign_experiment.c` loads campaign manifests and experiment
   captures.
-- `tests/fuzz_replay_script.c` writes the input as a `--replay-script` file and
-  loads it with `game_replay_load()`. A refused script must leave no events
+- `tests/fuzz_replay_script.c` feeds the input directly into
+  `game_replay_load_text()` (which shares the line parser with
+  `game_replay_load()`). A refused script must leave no events
   behind; an accepted one must hold 1 to 4096 events whose frames never go
   backwards, written back in canonical form must load to the same events, and
   played back every event must fire at its own frame. Words for libFuzzer are

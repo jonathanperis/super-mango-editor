@@ -308,7 +308,6 @@ static void load_jumping_spiders(GameWorld *world, const LevelDef *def)
         s->vy            = 0.0f;
         s->patrol_x0     = p->patrol_x0;
         s->patrol_x1     = p->patrol_x1;
-        s->jump_timer    = 0.0f;
         s->on_ground     = 1;
         s->frame_index   = 0;
         s->anim_timer_ms = 0;
