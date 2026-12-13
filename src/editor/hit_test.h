@@ -12,6 +12,7 @@
 #pragma once
 
 #include "editor.h"  /* EntityType, Selection, LevelDef */
+#include "undo.h"    /* PlacementData */
 
 /*
  * EditorRect — an axis-aligned box in world pixels.
@@ -37,6 +38,8 @@ typedef struct {
  * Returns 1 and fills *out when the entity exists and has a position;
  * returns 0 for an invalid index or a rail rider whose rail is missing.
  */
+int editor_placement_bounds(const LevelDef *level, EntityType type,
+                            const PlacementData *pd, EditorRect *out);
 int editor_entity_bounds(const LevelDef *level, EntityType type, int index,
                          EditorRect *out);
 

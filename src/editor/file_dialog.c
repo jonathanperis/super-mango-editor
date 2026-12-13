@@ -16,12 +16,14 @@
 #endif
 
 #include <stdio.h>   /* popen, pclose, fgets, fprintf */
-#include <string.h>  /* strlen, strchr */
+#include <stdlib.h>  /* malloc, free */
+#include <string.h>  /* strlen, strchr, memcpy */
 #include <ctype.h>   /* tolower */
 #if defined(__APPLE__) || defined(__unix__)
 #include <sys/wait.h> /* WIFEXITED, WEXITSTATUS */
 #endif
 #include "file_dialog.h"
+#include "../shared/platform.h" /* path_copy_checked */
 
 #define FILE_DIALOG_TEST_PATH_MAX 4096
 
@@ -31,34 +33,58 @@ static int file_dialog_or_prompt(int result, char *buf, int buf_size,
 
 static int file_dialog_test_open_result = -1;
 static int file_dialog_test_save_result = -1;
+static int file_dialog_test_open_overflow;
+static int file_dialog_test_save_overflow;
 static char file_dialog_test_open_path[FILE_DIALOG_TEST_PATH_MAX];
 static char file_dialog_test_save_path[FILE_DIALOG_TEST_PATH_MAX];
 
 #ifdef MANGO_TESTING
+static void set_test_dialog_path(char *dst, size_t cap, int *overflow, const char *path)
+{
+    *overflow = 0;
+    if (!path) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t len = strlen(path);
+    if (len >= cap) {
+        *overflow = 1;
+        dst[0] = '\0';
+        return;
+    }
+    memcpy(dst, path, len + 1);
+}
+
 void file_dialog_test_set_open_result(int result, const char *path)
 {
     file_dialog_test_open_result = result;
-    if (path) {
-        strncpy(file_dialog_test_open_path, path,
-                sizeof(file_dialog_test_open_path) - 1);
-        file_dialog_test_open_path[sizeof(file_dialog_test_open_path) - 1] = '\0';
-    } else {
-        file_dialog_test_open_path[0] = '\0';
-    }
+    set_test_dialog_path(file_dialog_test_open_path,
+                         sizeof(file_dialog_test_open_path),
+                         &file_dialog_test_open_overflow, path);
 }
 
 void file_dialog_test_set_save_result(int result, const char *path)
 {
     file_dialog_test_save_result = result;
-    if (path) {
-        strncpy(file_dialog_test_save_path, path,
-                sizeof(file_dialog_test_save_path) - 1);
-        file_dialog_test_save_path[sizeof(file_dialog_test_save_path) - 1] = '\0';
-    } else {
-        file_dialog_test_save_path[0] = '\0';
-    }
+    set_test_dialog_path(file_dialog_test_save_path,
+                         sizeof(file_dialog_test_save_path),
+                         &file_dialog_test_save_overflow, path);
 }
 #endif /* MANGO_TESTING */
+
+static int copy_checked_dialog_path(char *dst, int dst_size, const char *src, int overflow)
+{
+    if (!dst || dst_size < 2) return FILE_DIALOG_ERROR;
+    dst[0] = '\0';
+    if (overflow) return FILE_DIALOG_TOO_LONG;
+    if (!src) return FILE_DIALOG_ERROR;
+    if (strlen(src) >= (size_t)dst_size) return FILE_DIALOG_TOO_LONG;
+    if (path_copy_checked(dst, src, (size_t)dst_size) != 0) {
+        dst[0] = '\0';
+        return FILE_DIALOG_INVALID_PATH;
+    }
+    return FILE_DIALOG_SELECTED;
+}
 /* ------------------------------------------------------------------ */
 
 /*
@@ -82,10 +108,12 @@ int file_dialog_open(char *buf, int buf_size)
     if (!buf || buf_size < 2) return FILE_DIALOG_ERROR;
     if (file_dialog_test_open_result != -1) {  /* -1 = no injected result */
         int result = file_dialog_test_open_result;
+        int overflow = file_dialog_test_open_overflow;
         file_dialog_test_open_result = -1;
+        file_dialog_test_open_overflow = 0;
         if (result == FILE_DIALOG_SELECTED) {
-            strncpy(buf, file_dialog_test_open_path, (size_t)buf_size - 1);
-            buf[buf_size - 1] = '\0';
+            return copy_checked_dialog_path(buf, buf_size,
+                                            file_dialog_test_open_path, overflow);
         }
         return result;
     }
@@ -210,13 +238,38 @@ int file_dialog_read_path(FILE *fp, char *buf, int buf_size)
      */
     if (fgetc(fp) != EOF) {
         while (fgetc(fp) != EOF) { }
-        return ended ? FILE_DIALOG_INVALID_PATH : FILE_DIALOG_ERROR;
+        buf[0] = '\0';
+        return ended ? FILE_DIALOG_INVALID_PATH : FILE_DIALOG_TOO_LONG;
     }
-    if (!ended && length == (size_t)buf_size - 1) return FILE_DIALOG_ERROR;
-    if (strchr(buf, '\r')) return FILE_DIALOG_INVALID_PATH;
+    if (!ended && length == (size_t)buf_size - 1) {
+        buf[0] = '\0';
+        return FILE_DIALOG_TOO_LONG;
+    }
 
     /* Empty string means no selection */
     if (buf[0] == '\0') return FILE_DIALOG_CANCELLED;
+    {
+        char stack_tmp[FILE_DIALOG_TEST_PATH_MAX];
+        char *tmp = stack_tmp;
+        int heap_tmp = 0;
+        int ok;
+
+        if (length + 1 > sizeof(stack_tmp)) {
+            tmp = (char *)malloc(length + 1);
+            if (!tmp) {
+                buf[0] = '\0';
+                return FILE_DIALOG_ERROR;
+            }
+            heap_tmp = 1;
+        }
+        memcpy(tmp, buf, length + 1);
+        ok = path_copy_checked(buf, tmp, (size_t)buf_size) == 0;
+        if (heap_tmp) free(tmp);
+        if (!ok) {
+            buf[0] = '\0';
+            return FILE_DIALOG_INVALID_PATH;
+        }
+    }
     return FILE_DIALOG_SELECTED;
 }
 
@@ -280,10 +333,16 @@ static int file_dialog_or_prompt(int result, char *buf, int buf_size,
     int typed;
 
     if (result == FILE_DIALOG_UNAVAILABLE) {
+#if !defined(__APPLE__) && !defined(_WIN32)
         fprintf(stderr, "Warning: no file picker found (zenity or kdialog); "
                         "asking for the path in the editor window\n");
         snprintf(message, sizeof(message), "No file picker was found (install "
                  "zenity or kdialog to browse). %s", request);
+#else
+        fprintf(stderr, "Warning: no file picker found; "
+                        "asking for the path in the editor window\n");
+        snprintf(message, sizeof(message), "No file picker was found. %s", request);
+#endif
     } else if (result == FILE_DIALOG_ERROR) {
         fprintf(stderr, "Warning: the file picker failed; "
                         "asking for the path in the editor window\n");
@@ -328,10 +387,14 @@ int file_dialog_save(char *buf, int buf_size)
     if (!buf || buf_size < 2) return FILE_DIALOG_ERROR;
     if (file_dialog_test_save_result != -1) {  /* -1 = no injected result */
         int result = file_dialog_test_save_result;
+        int overflow = file_dialog_test_save_overflow;
         file_dialog_test_save_result = -1;
+        file_dialog_test_save_overflow = 0;
         if (result == FILE_DIALOG_SELECTED) {
-            strncpy(buf, file_dialog_test_save_path, (size_t)buf_size - 1);
-            buf[buf_size - 1] = '\0';
+            result = copy_checked_dialog_path(buf, buf_size,
+                                              file_dialog_test_save_path, overflow);
+            if (result != FILE_DIALOG_SELECTED) return result;
+            if (!file_dialog_add_toml_extension(buf, buf_size)) return FILE_DIALOG_TOO_LONG;
         }
         return result;
     }
@@ -381,6 +444,6 @@ int file_dialog_save(char *buf, int buf_size)
     result = file_dialog_or_prompt(result, buf, buf_size, "Save Level As",
                                    "Type the path to save the level to:");
     if (result != FILE_DIALOG_SELECTED) return result;
-    if (!file_dialog_add_toml_extension(buf, buf_size)) return FILE_DIALOG_ERROR;
+    if (!file_dialog_add_toml_extension(buf, buf_size)) return FILE_DIALOG_TOO_LONG;
     return FILE_DIALOG_SELECTED;
 }

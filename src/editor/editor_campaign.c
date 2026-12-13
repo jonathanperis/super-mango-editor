@@ -27,173 +27,8 @@
 #include "../levels/campaign_catalog.h"
 #include "../levels/level_path.h"   /* level_resolve_path */
 #include "../shared/serializer.h"   /* level_save_toml_checked */
+#include "editor_campaign_internal.h"
 #include "../shared/ui.h"
-
-/* What one entry's level file held when the view read or last wrote it. */
-typedef struct {
-    char disk_name[LEVEL_NAME_CAPACITY];
-    char disk_next[sizeof(((LevelDef *)0)->next_phase)];
-    SerializerFileFingerprint fingerprint;
-} CampaignDisk;
-
-/* One line of the manifest file as the view read or last wrote it. */
-typedef struct {
-    char path[CAMPAIGN_LEVEL_PATH_SIZE];
-} CampaignListed;
-
-/*
- * What "Link in order" did to one row, kept so the relink can be undone and
- * redone.  The link it wrote is kept too, not worked out again from the row
- * below: once a row has left the history for good (see skip_blocked_step),
- * the row below is no longer the one this row was pointed at.
- */
-typedef struct {
-    char next[sizeof(((LevelDef *)0)->next_phase)];  /* its next_phase before */
-    char to[sizeof(((LevelDef *)0)->next_phase)];    /* ...and after          */
-    int relinked;                                    /* 1 when it was changed */
-} CampaignOldLink;
-
-/* The edits the view can undo.  s_step_kinds below is indexed by these. */
-typedef enum {
-    STEP_ADD,      /* a level was appended to the list              */
-    STEP_REMOVE,   /* a row was taken out                           */
-    STEP_MOVE,     /* a row changed places with its neighbour       */
-    STEP_RENAME,   /* a level's name was changed                    */
-    STEP_LINK,     /* "Link in order" rewrote the next_phase chain  */
-    STEP_KIND_COUNT
-} CampaignStepKind;
-
-/*
- * CampaignStep — one undoable edit, small enough to keep
- * CAMPAIGN_HISTORY_MAX of them inside the view.
- *
- * Undo replays the newest step backwards and redo replays it forwards, so
- * whenever a step is replayed the list is exactly as the edit left (or
- * found) it, and `row` still names the same row.  A row that left the list
- * (an undone Add, a Remove) comes back by reading its level file again
- * from `path`.  What the designer had changed in that row without saving
- * is not in the file, so a Remove keeps it here to put back on top.
- *
- * The one thing that rewrites a recorded step is skipping a Remove that can
- * no longer be undone (skip_blocked_step): the older steps then get the row
- * numbers they would have had if that row had never been listed, which
- * keeps the sentence above true for the list as it is from then on.
- */
-typedef struct {
-    CampaignStepKind kind;
-    int row;                 /* the row the edit acted on                  */
-    int to_row;              /* STEP_MOVE: where that row went             */
-    char path[CAMPAIGN_LEVEL_PATH_SIZE];   /* the row's level file ("" for */
-                                           /* a relink, which has no row)  */
-    int loaded;              /* add, remove: did the file load back then?  */
-
-    /* STEP_RENAME: the name before and after.  STEP_REMOVE: old_name and
-     * `next` are the name and next_phase the row showed, and the two flags
-     * say which of them differed from its file (were not saved yet). */
-    char old_name[LEVEL_NAME_CAPACITY];
-    char new_name[LEVEL_NAME_CAPACITY];
-    char next[sizeof(((LevelDef *)0)->next_phase)];
-    int renamed;
-    int relinked;
-
-    /* STEP_LINK: what the relink did, one per row of the list, and how
-     * many rows that was.  The step owns this block; it is NULL for every
-     * other kind. */
-    CampaignOldLink *old_links;
-    int rows;
-} CampaignStep;
-
-/*
- * CampaignHistory — the steps, oldest first.  steps[0 .. applied) are in
- * effect and can be undone; steps[applied .. count) were undone and can be
- * redone.  Undo and redo only move `applied`, so neither needs memory.
- */
-typedef struct {
-    CampaignStep steps[CAMPAIGN_HISTORY_MAX];
-    int count;
-    int applied;
-} CampaignHistory;
-
-struct EditorCampaign {
-    char manifest_path[EDITOR_PATH_MAX];
-    SerializerFileFingerprint manifest_fingerprint;  /* as read or saved  */
-    CampaignCatalog catalog;   /* the entries, in the order shown        */
-    CampaignDisk *disk;        /* disk[i] belongs to catalog.levels[i]   */
-    CampaignListed *listed;    /* the manifest file's own list           */
-    size_t listed_count;
-    size_t capacity;           /* room in all three arrays               */
-    CampaignHistory history;   /* the edits Undo and Redo replay         */
-    int undo_blocked;          /* Undo refused the newest step: its level */
-                               /* file did not load (see undo_refused)    */
-    int selected;              /* highlighted row, -1 for none           */
-    UIScroll scroll;           /* rows; offset is the first row shown    */
-    int close_armed;           /* Close was refused once for unsaved work */
-    int revert_armed;          /* Revert was refused once, likewise       */
-    char problem[160];         /* campaign-wide problem, "" when none    */
-};
-
-/* ------------------------------------------------------------------ */
-/* Entries                                                             */
-/* ------------------------------------------------------------------ */
-
-/*
- * Make room for `count` entries in all three arrays.  `listed` is only
- * written by a Save, but it grows with the others so that a Save always
- * has room to note the list it wrote: it must not run out of memory after
- * the files are already on disk.
- */
-static int reserve(EditorCampaign *c, size_t count)
-{
-    CampaignLevel *levels;
-    CampaignDisk *disk;
-    CampaignListed *listed;
-    size_t capacity = c->capacity ? c->capacity : 8;
-
-    if (count <= c->capacity) return 0;
-    while (capacity < count) capacity *= 2;
-    levels = realloc(c->catalog.levels, capacity * sizeof(*levels));
-    if (!levels) return -1;
-    c->catalog.levels = levels;
-    disk = realloc(c->disk, capacity * sizeof(*disk));
-    if (!disk) return -1;
-    c->disk = disk;
-    listed = realloc(c->listed, capacity * sizeof(*listed));
-    if (!listed) return -1;
-    c->listed = listed;
-    c->capacity = capacity;
-    return 0;
-}
-
-/* Note what entry's file holds now: after reading it, or after Save. */
-static void remember_disk(const CampaignLevel *entry, CampaignDisk *disk)
-{
-    char resolved[EDITOR_PATH_MAX];
-
-    memset(disk, 0, sizeof(*disk));
-    if (!entry->loaded) return;
-    memcpy(disk->disk_name, entry->level.name, sizeof(disk->disk_name));
-    memcpy(disk->disk_next, entry->level.next_phase, sizeof(disk->disk_next));
-    if (level_resolve_path(entry->path, resolved, sizeof(resolved)) == 0)
-        (void)serializer_fingerprint_utf8(resolved, &disk->fingerprint);
-}
-
-/* Does entry i's level differ from its file (a renamed or relinked level)? */
-static int level_changed(const EditorCampaign *c, size_t i)
-{
-    const CampaignLevel *entry = &c->catalog.levels[i];
-    return entry->loaded &&
-           (strcmp(entry->level.name, c->disk[i].disk_name) != 0 ||
-            strcmp(entry->level.next_phase, c->disk[i].disk_next) != 0);
-}
-
-/* Note the list the manifest file holds now: after reading it, or after
- * Save wrote it.  The array always has the room (see reserve). */
-static void remember_list(EditorCampaign *c)
-{
-    for (size_t i = 0; i < c->catalog.count; i++)
-        memcpy(c->listed[i].path, c->catalog.levels[i].path, sizeof(c->listed[i].path));
-    c->listed_count = c->catalog.count;
-}
 
 /*
  * Does the list (which levels, in which order) differ from the manifest
@@ -1177,7 +1012,12 @@ static int install_temps(EditorState *es, EditorCampaign *c, CampaignSavePlan *p
         }
         /* Written: this file now matches the view, whatever happens next. */
         if (file->entry >= 0) {
-            remember_disk(&c->catalog.levels[file->entry], &c->disk[file->entry]);
+            CampaignLevel *entry = &c->catalog.levels[file->entry];
+            if (entry->level.name[0] == '\0') {
+                snprintf(entry->level.name, sizeof(entry->level.name), "%s",
+                         LEVEL_UNTITLED_NAME);
+            }
+            remember_disk(entry, &c->disk[file->entry]);
             levels++;
         } else {
             remember_list(c);
@@ -1268,7 +1108,8 @@ int editor_campaign_save(EditorState *es)
         if (reload_entry >= 0 && !level_changed(c, (size_t)reload_entry)) {
             char failure[sizeof(es->status_message)];
             memcpy(failure, es->status_message, sizeof(failure));
-            (void)editor_load_level(es, reload);
+            if (editor_refresh_saved_level(es) != 0)
+                (void)editor_load_level(es, reload);
             editor_set_status(es, "%s", failure);
         }
         return -1;
@@ -1327,7 +1168,9 @@ static void draw_row(EditorState *es, EditorCampaign *c, int i, int y)
                       CAMPAIGN_ROW_H, ui_color(&es->ui, UI_COLOR_HOT));
 
     snprintf(text, sizeof(text), "%d. %s", i + 1, entry->path);
-    ui_label(&es->ui, CAMPAIGN_VIEW_X, y + 2, text);
+    (void)ui_label_fit(&es->ui, CAMPAIGN_VIEW_X, y + 2,
+                       CAMPAIGN_NAME_X - CAMPAIGN_VIEW_X - 8, text,
+                       ui_color(&es->ui, UI_COLOR_TEXT));
     if (entry->loaded) {
         /* The field stores a new name itself (Enter, Tab); the name it
          * replaces is kept here for the history.  Typing is not an edit

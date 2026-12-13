@@ -291,7 +291,7 @@ typedef struct {
  * tile is drawn with that tile, as the game draws it. texture is NULL for
  * a path that did not load; the canvas then draws the default grass.
  */
-#define EDITOR_TILE_CACHE_SIZE 16
+#define EDITOR_TILE_CACHE_SIZE MAX_PLATFORMS
 typedef struct {
     char       path[64];   /* same capacity as PlatformPlacement.tile_path */
     Texture2D *texture;    /* owned; NULL = the file does not load         */
@@ -312,7 +312,6 @@ typedef struct {
 typedef struct {
     Texture2D *sky;
     Texture2D *floor_tile;
-    Texture2D *water;
     Texture2D *platform;       /* the default grass tile */
     Texture2D *spider;
     Texture2D *jumping_spider;
@@ -627,7 +626,6 @@ typedef struct {
     EditorTileTexture tile_cache[EDITOR_TILE_CACHE_SIZE];
     int            tile_cache_count;
     int            tile_cache_next;
-    char           preview_water_path[64];
     /* The other background layers (textures.sky is layer 0) and the fog
      * layers, loaded the same way so the canvas can draw them as the game
      * does; slot 0 of preview_layers is unused. */
@@ -826,6 +824,7 @@ typedef struct {
     int            palette_open;  /* 1 = palette panel expanded, 0 = collapsed      */
     EditorPaletteView palette_view; /* its open categories (palette.c)        */
     int            debug_play;   /* 1 = launch game with --debug when playing      */
+    int            pending_action; /* EditorPendingAction queued by chrome buttons  */
 
     /* ---- Mouse state (updated every frame from input commands) -------- */
     EditorMouse    mouse;

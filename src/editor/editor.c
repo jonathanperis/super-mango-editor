@@ -31,6 +31,7 @@ int editor_init(EditorState *es, int hidden)
     /* Prompts show the last frame behind them (dialog_choice.c). */
     es->prompt_backdrop = LoadRenderTexture(EDITOR_W, EDITOR_H);
     if (!IsRenderTextureValid(es->prompt_backdrop)) goto fail;
+    SetTextureFilter(es->prompt_backdrop.texture, TEXTURE_FILTER_POINT);
     es->font = font_load();
     if (!es->font) goto fail;
 

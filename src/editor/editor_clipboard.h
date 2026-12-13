@@ -8,6 +8,9 @@
 /* Snapshot every selected entity into the editor clipboard. */
 void editor_copy_selected(EditorState *es);
 
+/* Cut: delete the selection first, updating the clipboard only for deleted items. */
+void editor_cut_selected(EditorState *es);
+
 /* Another document was opened: the clipboard's rail riders can no longer
  * name a rail by position here (their rail shapes still match). */
 void editor_clipboard_forget_rails(EditorState *es);

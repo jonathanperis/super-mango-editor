@@ -8,24 +8,22 @@
 enum {
     CFG_H_HEADER          = 28,
     CFG_H_MARGIN_TOP      = 8,
-    CFG_H_VALIDATION_BASE = 24,
+    CFG_H_VALIDATION_BASE = 28,
     CFG_H_VALIDATION_ROW  = 18,
-    CFG_H_RECENT_HEADER   = 20,
+    CFG_H_RECENT_HEADER   = 26,
     CFG_H_RECENT_ROW      = 18,
     CFG_H_METADATA        = 72,
     CFG_H_SCREENS         = 24,
     CFG_H_NEXT_PHASE      = 24,
-    CFG_H_MUSIC_LABEL     = 24,
-    CFG_H_MUSIC_DROPDOWN  = 22,
-    CFG_H_MUSIC_VOLUME    = 24,
+    CFG_H_MUSIC_SECTION   = 52,
     CFG_H_FLOOR_TILE      = 30,
     CFG_H_HEARTS_SPACER   = 6,
     CFG_H_HEARTS_ROW      = 22,
     CFG_H_SCORE_ROW       = 24,
-    CFG_H_PHYS_HEADER     = 24,
+    CFG_H_PHYS_HEADER     = 26,
     CFG_H_BG_HEADER       = 24,
     CFG_H_FG_HEADER       = 24,
-    CFG_H_FOG_HEADER      = 24,
+    CFG_H_FOG_HEADER      = 18,
     CFG_H_MARGIN_BOTTOM   = 10,
     CFG_H_LAYER_ROW       = 20,
     CFG_H_LAYER_ACTIONS   = 24,
@@ -54,7 +52,7 @@ int editor_config_total_height(const EditorState *es)
                  : 0;
     int total = CFG_H_HEADER + validation_h + recent_h + CFG_H_MARGIN_TOP
               + CFG_H_METADATA + CFG_H_SCREENS + CFG_H_NEXT_PHASE
-              + CFG_H_MUSIC_LABEL + CFG_H_MUSIC_DROPDOWN + CFG_H_MUSIC_VOLUME
+              + CFG_H_MUSIC_SECTION
               + CFG_H_FLOOR_TILE + CFG_H_HEARTS_SPACER + CFG_H_HEARTS_ROW
               + CFG_H_SCORE_ROW + CFG_H_PHYS_HEADER + CFG_H_BG_HEADER
               + CFG_H_FG_HEADER + CFG_H_FOG_HEADER + CFG_H_MARGIN_BOTTOM;

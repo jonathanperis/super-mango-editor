@@ -66,6 +66,7 @@
 #include <rlgl.h>  /* rlGetActiveFramebuffer: which target draws land in */
 
 #include "check.h"  /* CHECK, test_run_cases */
+#include "editor_test_helpers.h"
 #include "render_snapshot.h"
 
 /* A spot in the status bar: drawn every frame, but nothing there to click. */
@@ -168,6 +169,10 @@ static void clear_dialog_seams(void)
     skip_step_answer = EDITOR_SKIP_STEP_KEEP;
     editor_test_set_skip_step_choice(-1);
     editor_test_set_finish_field_choice(-1);
+    editor_test_set_discard_choice(-1);
+    editor_test_set_overwrite_choice(-1);
+    editor_test_set_external_choice((EditorExternalChoice)-1); /* NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange) */
+    editor_test_set_recovery_choice(-1);
     file_dialog_test_set_open_result(-1, NULL);
     file_dialog_test_set_save_result(-1, NULL);
 }
@@ -221,6 +226,7 @@ static void ui_frame(EditorState *es, int mx, int my)
     EndTextureMode();
     es->drawing_target = NULL;
     EndDrawing();
+    editor_run_pending_action(es);
 }
 
 /* Click at (x, y) and run the frame that sees it. */
@@ -330,6 +336,10 @@ static int settle_probe(EditorState *es, int x, int y, uint64_t before,
 static void editor_ui_after_each(void)
 {
     input_clear();
+    clear_dialog_seams();
+    editor_test_set_load_hook(NULL);
+    editor_test_set_clipboard("");
+    editor_test_set_play_launcher(NULL);
 }
 
 int main(int argc, char **argv)
@@ -431,6 +441,12 @@ int main(int argc, char **argv)
         CASE(platform_fallback_and_multi_checkpoints_draw_correctly),
         CASE(entity_list_parsed_filter_and_overflow),
         CASE(canvas_fallback_hash_and_viewport_culling),
+        CASE(toolbar_modal_defers_and_space_releases_in_prompt),
+        CASE(toolbar_level_buttons_locked_during_campaign),
+        CASE(canvas_zoom_cmd_wheel_handles_and_props_scroll),
+#ifndef _WIN32
+        CASE(playtest_fork_failure_retires_temp_and_reports_status),
+#endif
 #undef CASE
     };
     TestHooks hooks = {.after_each = editor_ui_after_each};

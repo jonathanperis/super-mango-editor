@@ -33,6 +33,8 @@
 #include "entity_meta.h" /* shared palette names/categories                    */
 #include "../shared/ui.h" /* UIState and shared widgets */
 #include "../shared/graphics.h" /* sprite_draw for the thumbnails */
+#include "editor_panels.h" /* editor_draw_collapsible_header */
+#include "editor_session.h" /* editor_finish_field_edit */
 #include "editor_textures.h" /* editor_texture_path */
 
 /* ------------------------------------------------------------------ */
@@ -166,7 +168,9 @@ static void palette_title_bar(EditorState *es, int panel_x, int panel_y, int fol
                        ui->mouse_y < panel_y + TITLE_H);
     /* Folded for a selection, a click brings the palette back by taking
      * up the Place tool; otherwise it opens or closes the palette. */
-    if (hdr_hovered && ui->mouse_clicked) {
+    if (editor_draw_collapsible_header(es, panel_x, panel_y, PAD_X, 6, hdr_hovered,
+                                       shown, " PALETTE",
+                                       ui_color(ui, UI_COLOR_TEXT_DIM))) {
         if (folded) {
             es->tool = TOOL_PLACE;
             es->palette_open = 1;
@@ -174,37 +178,25 @@ static void palette_title_bar(EditorState *es, int panel_x, int panel_y, int fol
             es->palette_open = !es->palette_open;
         }
     }
-
-    const char *pal_sym = shown ? "v" : ">";
-    int pal_sym_w = ui_text_width(ui, pal_sym);
-    ui_label_color(ui, panel_x + PAD_X, panel_y + 6, pal_sym, ui_color(ui, UI_COLOR_ACCENT));
-    ui_label_color(ui, panel_x + PAD_X + pal_sym_w, panel_y + 6,
-                   " PALETTE",
-                   hdr_hovered ? ui_color(ui, UI_COLOR_TEXT) : ui_color(ui, UI_COLOR_TEXT_DIM));
 }
 
 /*
  * palette_category_header — One category header at row_y ("> Enemies").
  * Clicking it opens or closes that category.
  */
-static void palette_category_header(UIState *ui, EditorPaletteView *view, int cat,
+static void palette_category_header(EditorState *es, EditorPaletteView *view, int cat,
                                     int panel_x, int row_y)
 {
+    UIState *ui = &es->ui;
     int hdr_hovered = point_in_rect(ui->mouse_x, ui->mouse_y,
                                     panel_x, row_y,
                                     PANEL_W, CATEGORY_H);
-    if (hdr_hovered && ui->mouse_clicked) {
+    if (editor_draw_collapsible_header(
+            es, panel_x, row_y, PAD_X, 7, hdr_hovered, view->category_open[cat],
+            editor_entity_category_name((EditorEntityCategory)cat),
+            ui_color(ui, UI_COLOR_TEXT_DIM))) {
         view->category_open[cat] = !view->category_open[cat];
     }
-
-    /* Draw expand/collapse indicator and category name */
-    const char *cat_sym = view->category_open[cat] ? "v" : ">";
-    int cat_sym_w = ui_text_width(ui, cat_sym);
-    ui_label_color(ui, panel_x + PAD_X, row_y + 7,
-                   cat_sym, ui_color(ui, UI_COLOR_ACCENT));
-    ui_label_color(ui, panel_x + PAD_X + cat_sym_w, row_y + 7,
-                   editor_entity_category_name((EditorEntityCategory)cat),
-                   hdr_hovered ? ui_color(ui, UI_COLOR_TEXT) : ui_color(ui, UI_COLOR_TEXT_DIM));
 
     ui_separator(ui,
                  panel_x + PAD_X,
@@ -327,8 +319,11 @@ static void palette_entry_row(EditorState *es, EntityType type,
      * held), so one press changes the selection once.
      */
     if (hovered && ui->mouse_clicked) {
-        es->palette_type = type;
-        es->tool         = TOOL_PLACE;
+        ui->mouse_clicked = 0;
+        if (editor_finish_field_edit(es)) {
+            es->palette_type = type;
+            es->tool         = TOOL_PLACE;
+        }
     }
 }
 
@@ -433,7 +428,7 @@ void palette_render(EditorState *es, int start_y, int available_h)
         /* A header or row is drawn (and clickable) only if some of it
          * overlaps the visible band [content_top, clip_bottom). */
         if (cursor_y + CATEGORY_H > content_top && cursor_y < clip_bottom)
-            palette_category_header(&es->ui, &es->palette_view, cat, panel_x, cursor_y);
+            palette_category_header(es, &es->palette_view, cat, panel_x, cursor_y);
         cursor_y += CATEGORY_H;
 
         if (!es->palette_view.category_open[cat]) continue;

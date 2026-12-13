@@ -170,9 +170,28 @@ static void select_and_arm_drag(EditorState *es, float world_x, float world_y)
 
     if (!shift && !alt && editor_resize_begin(es, world_x, world_y)) return;
 
-    if (shift && !alt) {
+    if (shift) {
+        Selection target = top;
+        if (alt) {
+            Selection hits[EDITOR_MAX_SELECTION];
+            int n = editor_hit_test_all(&es->level, world_x, world_y, hits,
+                                        EDITOR_MAX_SELECTION);
+            target = (Selection){ 0, -1 };
+            if (n > 0) {
+                int found = 0;
+                target = hits[0];
+                for (int i = 0; i < n && n > 1; i++) {
+                    if (editor_is_selected(es, hits[i].type, hits[i].index)) {
+                        target = hits[(i + 1) % n];
+                        found = 1;
+                        break;
+                    }
+                }
+                if (!found && n > 1) target = hits[1];
+            }
+        }
         es->last_click_valid = 0;
-        if (top.index >= 0) (void)editor_selection_toggle(es, top.type, top.index);
+        if (target.index >= 0) (void)editor_selection_toggle(es, target.type, target.index);
         else start_box(es, world_x, world_y, 1);
         return;
     }

@@ -13,12 +13,12 @@ static int save_and_load_resets_editor_session(void)
     memset(&es, 0, sizeof(es));
     memset(&cmd, 0, sizeof(cmd));
     if (make_test_preference_root(root, sizeof(root)) != 0 ||
-        editor_set_preference_root(&es, root) != 0) return 1;
+        editor_set_preference_root(&es, root) != 0) goto cleanup;
 
     es.undo = undo_create();
     if (!es.undo) {
         fprintf(stderr, "editor_validation_test: undo_create failed\n");
-        return 1;
+        goto cleanup;
     }
 
     editor_level_init_defaults(&es.level);
@@ -28,8 +28,6 @@ static int save_and_load_resets_editor_session(void)
     es.level.coins[0].y = 96.0f;
     strncpy(es.file_path, EDITOR_WORKFLOW_LEVEL_PATH,
             sizeof(es.file_path) - 1);
-    strncpy(es.recent_path, EDITOR_WORKFLOW_RECENT_PATH,
-            sizeof(es.recent_path) - 1);
     es.source_state = EDITOR_SOURCE_EXPECTED_MISSING;
     es.modified = 1;
     if (editor_init_persistence_paths(&es) != 0) goto cleanup;

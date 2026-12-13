@@ -16,17 +16,20 @@
 #include "editor_validation.h"
 #include "editor_session.h"
 #include "editor_shortcuts.h"
+#include "../levels/level_loader.h" /* level_validate_runtime */
 
 /* How often unchanged asset files are checked for again (see above). */
 #define EDITOR_VALIDATION_RECHECK_MS 1000u
 
 void editor_update_cursor(EditorState *es)
 {
+    int blocked = es->playtest.running || es->shortcut_sheet_open || es->campaign != NULL;
+    if (es->shortcut_sheet_open) ui_set_cursor(&es->ui, MOUSE_CURSOR_DEFAULT);
     /* Moving entities: the four-way arrows, whatever is under them. */
-    if (es->drag.active && !es->playtest.running) ui_set_cursor(&es->ui, MOUSE_CURSOR_RESIZE_ALL);
+    if (es->drag.active && !blocked) ui_set_cursor(&es->ui, MOUSE_CURSOR_RESIZE_ALL);
     /* A resize handle, grabbed or under the pointer: arrows along the way
      * it moves (a rail's corner moves both ways). */
-    if (!es->playtest.running) {
+    if (!blocked) {
         float world_x, world_y;
         EditorHandleKind handle = EDITOR_HANDLE_NONE;
         canvas_screen_to_world(es, es->mouse.x, es->mouse.y, &world_x, &world_y);
@@ -42,7 +45,7 @@ void editor_update_cursor(EditorState *es)
     }
     /* Sliding the view, or ready to (Space over the canvas): the same. */
     if ((es->mouse.panning || (es->mouse.space_held && canvas_contains(es->mouse.x, es->mouse.y))) &&
-        !es->playtest.running)
+        !blocked)
         ui_set_cursor(&es->ui, MOUSE_CURSOR_RESIZE_ALL);
     ui_apply_cursor(&es->ui);
 }
@@ -92,7 +95,8 @@ void editor_run_frame(EditorState *es)
         es->validation_cache_valid = 1;
         /* Keep the newest valid version for autosave to fall back on if
          * a later edit leaves the level invalid. */
-        if (es->validation_report.error_count == 0)
+        if (es->validation_report.error_count == 0 ||
+            level_validate_runtime(&es->level, NULL, 0) == 0)
             editor_remember_valid_level(es);
     }
     editor_maybe_autosave(es);
@@ -130,4 +134,5 @@ void editor_run_frame(EditorState *es)
     /* Keep this complete frame for a prompt to show behind it: the two
      * targets trade places, so the next frame draws into the other one. */
     dialog_choice_keep_frame(es);
+    editor_run_pending_action(es);
 }

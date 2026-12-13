@@ -288,7 +288,7 @@ void editor_stop_play(EditorState *es)
 {
     int stopped = 1;
 
-    if (!es->playtest.running) return;
+    if (!es || !es->playtest.running) return;
 
 #ifndef _WIN32
     if (es->playtest.pid > 0) {
@@ -334,6 +334,7 @@ void editor_stop_play(EditorState *es)
 
 void editor_check_play_status(EditorState *es)
 {
+    if (!es) return;
 #ifndef _WIN32
     if (es->playtest.pid > 0) {
         int status;

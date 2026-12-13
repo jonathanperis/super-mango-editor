@@ -791,6 +791,7 @@ int editor_select_items(EditorState *es, const Selection *items, int count)
     editor_select_none(es);
     if (!es || !items) return 0;
     for (int i = 0; i < count; i++) {
+        if (!entity_exists(es, items[i])) continue;
         if (editor_is_selected(es, items[i].type, items[i].index)) continue;
         if (es->selection.index < 0) {
             es->selection = items[i];

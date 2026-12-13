@@ -266,38 +266,52 @@ static int delete_before(Selection a, Selection b)
  * them all).  An entity that cannot go (a rail still ridden by something
  * outside the selection, say) stays, and the status bar says why.
  */
-void tools_delete_selected(EditorState *es)
+int tools_delete_selected_report(EditorState *es, uint8_t *out_deleted, int cap)
 {
     static Selection items[EDITOR_MAX_SELECTION];
+    static int orig_idx[EDITOR_MAX_SELECTION];
     int count;
     int deleted = 0;
 
-    if (!es) return;
+    if (out_deleted && cap > 0) memset(out_deleted, 0, (size_t)cap);
+    if (!es) return 0;
     editor_selection_reconcile(es);
     count = editor_selection_items(es, items, EDITOR_MAX_SELECTION);
-    if (count == 0) return;
+    if (count == 0) return 0;
     if (count == 1) {
-        (void)delete_entity(es, items[0].type, items[0].index);
-        return;
+        if (delete_entity(es, items[0].type, items[0].index) == 0) {
+            if (out_deleted && cap > 0) out_deleted[0] = 1;
+            return 1;
+        }
+        return 0;
     }
+
+    for (int i = 0; i < count; i++) orig_idx[i] = i;
 
     /* Insertion sort into delete order: the list is short. */
     for (int i = 1; i < count; i++) {
         Selection item = items[i];
+        int orig = orig_idx[i];
         int j = i;
         while (j > 0 && delete_before(item, items[j - 1])) {
             items[j] = items[j - 1];
+            orig_idx[j] = orig_idx[j - 1];
             j--;
         }
         items[j] = item;
+        orig_idx[j] = orig;
     }
 
     if (undo_group_begin(es->undo, count) == 0) {
         editor_set_status(es, "Delete cancelled: cannot allocate undo history");
-        return;
+        return 0;
     }
-    for (int i = 0; i < count; i++)
-        if (delete_entity(es, items[i].type, items[i].index) == 0) deleted++;
+    for (int i = 0; i < count; i++) {
+        if (delete_entity(es, items[i].type, items[i].index) == 0) {
+            deleted++;
+            if (out_deleted && orig_idx[i] < cap) out_deleted[orig_idx[i]] = 1;
+        }
+    }
     undo_group_end(es->undo);
     editor_select_none(es);
     if (deleted == count)
@@ -305,6 +319,12 @@ void tools_delete_selected(EditorState *es)
     else if (deleted > 0)
         editor_set_status(es, "Deleted %d of %d entities; the rest could not go",
                           deleted, count);
+    return deleted;
+}
+
+void tools_delete_selected(EditorState *es)
+{
+    (void)tools_delete_selected_report(es, NULL, 0);
 }
 
 /*

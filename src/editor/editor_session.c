@@ -83,6 +83,18 @@ static void editor_hash_string(uint64_t *hash, const char *value)
     editor_hash_bytes(hash, value, length);
 }
 
+static void editor_hash_layers(uint64_t *hash, const LevelLayer *layers,
+                               int count, int maximum)
+{
+    if (count < 0) count = 0;
+    if (count > maximum) count = maximum;
+    editor_hash_bytes(hash, &count, sizeof(count));
+    for (int i = 0; i < count; i++) {
+        editor_hash_string(hash, layers[i].path);
+        editor_hash_bytes(hash, &layers[i].speed, sizeof(layers[i].speed));
+    }
+}
+
 #define EDITOR_HASH_SCALAR(hash, value) \
     editor_hash_bytes((hash), &(value), sizeof(value))
 
@@ -98,7 +110,7 @@ static void editor_hash_string(uint64_t *hash, const char *value)
 
 uint64_t editor_document_hash(const LevelDef *level)
 {
-    uint64_t hash = UINT64_C(1469598103934665603);
+    uint64_t hash = UINT64_C(14695981039346656037);
 
     if (!level) return hash;
 
@@ -109,7 +121,18 @@ uint64_t editor_document_hash(const LevelDef *level)
     EDITOR_HASH_ARRAY(&hash, level, floor_gaps, floor_gap_count, MAX_FLOOR_GAPS);
     EDITOR_HASH_ARRAY(&hash, level, checkpoints, checkpoint_count, MAX_CHECKPOINTS);
     EDITOR_HASH_ARRAY(&hash, level, rails, rail_count, MAX_RAILS);
-    EDITOR_HASH_ARRAY(&hash, level, platforms, platform_count, MAX_PLATFORMS);
+    {
+        int n = level->platform_count;
+        if (n < 0) n = 0;
+        if (n > MAX_PLATFORMS) n = MAX_PLATFORMS;
+        editor_hash_bytes(&hash, &n, sizeof(n));
+        for (int i = 0; i < n; i++) {
+            EDITOR_HASH_SCALAR(&hash, level->platforms[i].x);
+            EDITOR_HASH_SCALAR(&hash, level->platforms[i].tile_height);
+            EDITOR_HASH_SCALAR(&hash, level->platforms[i].tile_width);
+            editor_hash_string(&hash, level->platforms[i].tile_path);
+        }
+    }
     EDITOR_HASH_ARRAY(&hash, level, coins, coin_count, MAX_COINS);
     EDITOR_HASH_ARRAY(&hash, level, star_yellows, star_yellow_count, MAX_STAR_YELLOWS);
     EDITOR_HASH_ARRAY(&hash, level, star_greens, star_green_count, MAX_STAR_GREENS);
@@ -144,11 +167,12 @@ uint64_t editor_document_hash(const LevelDef *level)
     EDITOR_HASH_ARRAY(&hash, level, ladders, ladder_count, MAX_LADDERS);
     EDITOR_HASH_ARRAY(&hash, level, ropes, rope_count, MAX_ROPES);
 
-    EDITOR_HASH_ARRAY(&hash, level, background_layers, background_layer_count,
-                      MAX_BACKGROUND_LAYERS);
-    EDITOR_HASH_ARRAY(&hash, level, foreground_layers, foreground_layer_count,
-                      MAX_BACKGROUND_LAYERS);
-    EDITOR_HASH_ARRAY(&hash, level, fog_layers, fog_layer_count, MAX_FOG_TEXTURES);
+    editor_hash_layers(&hash, level->background_layers,
+                       level->background_layer_count, MAX_BACKGROUND_LAYERS);
+    editor_hash_layers(&hash, level->foreground_layers,
+                       level->foreground_layer_count, MAX_BACKGROUND_LAYERS);
+    editor_hash_layers(&hash, level->fog_layers,
+                       level->fog_layer_count, MAX_FOG_TEXTURES);
     EDITOR_HASH_SCALAR(&hash, level->player_start_x);
     EDITOR_HASH_SCALAR(&hash, level->player_start_y);
     editor_hash_string(&hash, level->music_path);
@@ -390,6 +414,7 @@ void editor_reset_new_level(EditorState *es)
 
 int editor_can_persist(EditorState *es, const char *action)
 {
+    if (!es) return 0;
     editor_validate_level(&es->level, &es->validation_report);
     if (es->validation_report.error_count > 0) {
         const char *msg = es->validation_report.message_count > 0
@@ -435,7 +460,8 @@ int editor_confirm_discard_changes(EditorState *es, const char *action)
 int editor_confirm_overwrite(EditorState *es, const char *path)
 {
     const char *buttons[] = {"Cancel", "Replace"};
-    char message[256];
+    char shown[96];
+    char message[320];
     int button_id = 0;
 
     if (!es || !path) return 0;
@@ -446,7 +472,8 @@ int editor_confirm_overwrite(EditorState *es, const char *path)
         return result != 0;
     }
 
-    snprintf(message, sizeof(message), "Replace existing file?\n%s", path);
+    editor_path_for_display(path, shown, sizeof(shown));
+    snprintf(message, sizeof(message), "Replace existing file?\n%s", shown);
     if (dialog_choice("Replace Existing File?", message, buttons, 2, 1, 0, &button_id) != 0) {
         editor_set_status(es, "Save failed: confirmation failed");
         return 0;
@@ -552,11 +579,13 @@ int editor_frame_rate_for(int hidden, int focused, int idle)
 
 void editor_note_input(EditorState *es)
 {
+    if (!es) return;
     es->last_input_ms = (uint32_t)clock_millis();
 }
 
 void editor_pace_frames(EditorState *es)
 {
+    if (!es) return;
 #ifdef MANGO_RAYLIB_MEMORY
     /* The Memory backend's window never gains or loses focus for real. */
     (void)es;

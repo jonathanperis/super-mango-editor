@@ -888,3 +888,43 @@ static int validation_reports_every_runtime_error(void)
         return 1;
     return 0;
 }
+
+static int file_dialog_and_save_as_enforce_checked_paths(void)
+{
+    char buf[64];
+    char small[12];
+    EditorState es = {0};
+    const char *bad_save = TEST_OUT "bad\x07name.toml";
+    int result = 1;
+
+    ensure_out_dir();
+    /* EC-MED-03: read_path rejects control bytes and save reports FILE_DIALOG_TOO_LONG. */
+    if (expect_int("control char picked path",
+                   read_picker_output("/tmp/bad\x07path.toml\n", buf, (int)sizeof(buf)),
+                   FILE_DIALOG_INVALID_PATH) != 0)
+        goto cleanup;
+
+    file_dialog_test_set_save_result(FILE_DIALOG_SELECTED, "/tmp/too_long");
+    if (expect_int("too long save path", file_dialog_save(small, (int)sizeof(small)),
+                   FILE_DIALOG_TOO_LONG) != 0)
+        goto cleanup;
+
+    /* Save As also validates editor_checked_write_path on selected targets. */
+    es.undo = undo_create();
+    if (!es.undo) goto cleanup;
+    editor_level_init_defaults(&es.level);
+    file_dialog_test_set_save_result(FILE_DIALOG_SELECTED, bad_save);
+    if (expect_int("save as rejects control char",
+                   editor_save_current_level_as(&es), -1) != 0 ||
+        expect_prefix("save as control char status", es.status_message,
+                      "Save failed: file names with line breaks") != 0 ||
+        expect_int("no file created", editor_file_exists(bad_save), 0) != 0)
+        goto cleanup;
+
+    result = 0;
+
+cleanup:
+    file_dialog_test_set_save_result(-1, NULL);
+    undo_destroy(es.undo);
+    return result;
+}

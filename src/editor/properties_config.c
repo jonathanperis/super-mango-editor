@@ -75,13 +75,9 @@ static int config_row_hovered(const EditorState *es, int x, int y)
 static void config_subsection_header(EditorState *es, int x, int y,
                                      const char *label, int *open, int hovered)
 {
-    if (hovered && es->ui.mouse_clicked) *open = !*open;
-
-    const char *sym = *open ? "v" : ">";
-    int sym_w = ui_text_width(&es->ui, sym);
-    ui_label_color(&es->ui, x + 8, y, sym, ui_color(&es->ui, UI_COLOR_ACCENT));
-    ui_label_color(&es->ui, x + 8 + sym_w, y, label,
-                   hovered ? ui_color(&es->ui, UI_COLOR_TEXT) : ui_color(&es->ui, UI_COLOR_TEXT_DIM));
+    if (editor_draw_collapsible_header(es, x, y, 8, 0, hovered, *open, label,
+                                       ui_color(&es->ui, UI_COLOR_TEXT_DIM)))
+        *open = !*open;
 }
 
 /* Where the validation rows were drawn this frame, for the wheel; empty
@@ -199,7 +195,8 @@ static int config_load_problems(EditorState *es, int x, int y)
               es->ui.mouse_y >= y && es->ui.mouse_y < y + 18 &&
               es->ui.mouse_y >= cfg_clip_top && es->ui.mouse_y < cfg_clip_bottom;
     if (hovered) DrawRectangle(x + 4, y - 1, PROP_W - 8, 18, ui_color(&es->ui, UI_COLOR_HOT));
-    ui_label_color(&es->ui, x + 8, y, heading, ui_color(&es->ui, UI_COLOR_ERROR));
+    (void)ui_label_fit(&es->ui, x + 8, y, PROP_W - 16, heading,
+                       ui_color(&es->ui, UI_COLOR_ERROR));
     if (hovered && es->ui.mouse_clicked) {
         es->ui.mouse_clicked = 0;
         es->load_report.count = 0;
@@ -274,7 +271,7 @@ static int config_level_fields(EditorState *es, int x, int y)
     {
         char width_text[32];
         snprintf(width_text, sizeof(width_text), "= %lldpx",
-                 (long long)es->level.screen_count * GAME_W);
+                 (long long)level_screen_count(&es->level) * GAME_W);
         ui_label_color(&es->ui, x + 140, y, width_text, ui_color(&es->ui, UI_COLOR_TEXT_DIM));
     }
     y += 24;
@@ -500,6 +497,7 @@ static int config_layer_row(EditorState *es, int x, int y, int i, int count,
                              assets->names, assets->count, &sel,
                              editor_asset_unlisted_name(path))) {
         strncpy(path, assets->paths[sel], path_size - 1);
+        path[path_size - 1] = '\0';
         editor_commit_change(es);
     }
     ui_label_tip(&es->ui, x + 236, y, "Spd:", "How fast the layer scrolls with the view: 0 = still, 1 = with the level");
@@ -588,6 +586,7 @@ static int config_layer_buttons(EditorState *es, int x, int y,
         if (ui_button(&es->ui, x + 8, y, 80, 20, "+ Add")) {
             editor_capture_change_before(es, -1);
             strncpy(next_path, default_path, path_size - 1);
+            next_path[path_size - 1] = '\0';
             *next_speed = default_speed;
             (*count)++;
             editor_commit_change(es);

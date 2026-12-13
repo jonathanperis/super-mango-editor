@@ -17,8 +17,9 @@
 
 #include <stdio.h> /* FILE */
 
+#define FILE_DIALOG_TOO_LONG     (-4) /* path does not fit in the buffer      */
 #define FILE_DIALOG_UNAVAILABLE  (-3) /* no file picker program is installed   */
-#define FILE_DIALOG_INVALID_PATH (-2) /* picked name contains a line break */
+#define FILE_DIALOG_INVALID_PATH (-2) /* picked name contains control/newline  */
 #define FILE_DIALOG_ERROR     (-1)
 #define FILE_DIALOG_CANCELLED  0
 #define FILE_DIALOG_SELECTED   1
@@ -31,6 +32,7 @@
  *
  * Returns FILE_DIALOG_SELECTED if the user selected a file,
  *         FILE_DIALOG_CANCELLED if the user cancelled,
+ *         FILE_DIALOG_TOO_LONG if the picked path overflows buf,
  *         FILE_DIALOG_ERROR if the picker failed and the in-window
  *         prompt could not be shown either,
  *         FILE_DIALOG_UNAVAILABLE if there is no picker program and the
@@ -75,8 +77,9 @@ int dialog_path(const char *title, const char *message, char *buf, int buf_size)
  *
  * Stores the path without its line ending in buf.  Returns
  * FILE_DIALOG_SELECTED, FILE_DIALOG_CANCELLED (no output),
- * FILE_DIALOG_ERROR (longer than buf), or FILE_DIALOG_INVALID_PATH when the
- * file name itself contains a line break: the picker prints such a name
+ * FILE_DIALOG_TOO_LONG (longer than buf), FILE_DIALOG_ERROR (bad arguments),
+ * or FILE_DIALOG_INVALID_PATH when the name contains control characters or a
+ * line break: the picker prints such a name
  * across several lines, and keeping only the first would silently open or
  * overwrite a different file.  The line ending is "\n", or "\r\n" on
  * Windows only; any other '\r' counts as part of the name and is refused

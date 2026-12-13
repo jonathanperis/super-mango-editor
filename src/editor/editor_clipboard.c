@@ -102,6 +102,40 @@ void editor_copy_selected(EditorState *es)
     if (count > 1) editor_set_status(es, "Copied %d entities", count);
 }
 
+void editor_cut_selected(EditorState *es)
+{
+    static EditorClipboardItem candidates[EDITOR_MAX_SELECTION];
+    static uint8_t removed[EDITOR_MAX_SELECTION];
+    static int remap[EDITOR_MAX_SELECTION];
+    int count;
+    int deleted;
+    int kept = 0;
+
+    if (!es) return;
+    editor_selection_reconcile(es);
+    if (!editor_selection_is_valid(es)) return;
+    count = fill_items(es, candidates);
+    if (count <= 0) return;
+
+    deleted = tools_delete_selected_report(es, removed, EDITOR_MAX_SELECTION);
+    if (deleted <= 0) return;
+
+    for (int i = 0; i < count; i++) remap[i] = -1;
+    for (int i = 0; i < count; i++) {
+        if (!removed[i]) continue;
+        remap[i] = kept;
+        es->clipboard[kept] = candidates[i];
+        kept++;
+    }
+    for (int i = 0; i < kept; i++) {
+        if (es->clipboard[i].rail_item >= 0) {
+            int mapped = remap[es->clipboard[i].rail_item];
+            es->clipboard[i].rail_item = mapped;
+        }
+    }
+    es->clipboard_count = kept;
+}
+
 /* Forget which rails the clipboard's riders rode in this document (another
  * document is open now); their rail shapes still match a paste there. */
 void editor_clipboard_forget_rails(EditorState *es)
@@ -259,11 +293,11 @@ static int add_items(EditorState *es, const EditorClipboardItem *items, int coun
         return 0;
     }
     /* The same adds, in the same order, on the same level as the plan:
-     * each succeeds, and the copies get the indices the plan gave them. */
+     * plan_items already checked every insert on scratch, so skip duplicate
+     * batch re-validation per item here. */
     for (int k = 0; k < count; k++) {
         int i = order[k];
-        if (editor_add_placement(es, items[i].type, &planned[i], verb) != 0) {
-            /* editor_add_placement already said why. */
+        if (editor_commit_planned_placement(es, items[i].type, &planned[i]) != 0) {
             undo_group_end(es->undo);
             rollback_group(es, group);
             return 0;

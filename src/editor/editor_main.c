@@ -21,6 +21,10 @@ int main(int argc, char **argv)
     const char *path = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--smoke-test")) smoke = 1;
+        else if (argv[i][0] == '-') {
+            fprintf(stderr, "mango_editor: unknown option: %s\n", argv[i]);
+            return 1;
+        }
         else path = argv[i];
     }
     /* Palette art, level checks and Playtest all use paths such as

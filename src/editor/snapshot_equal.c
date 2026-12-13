@@ -24,7 +24,7 @@ static int f32_same(float a, float b)
 
 static int text_same(const char *a, const char *b, size_t n)
 {
-    return memcmp(a, b, n) == 0;
+    return strncmp(a, b, n) == 0;
 }
 
 static int layer_same(const LevelLayer *a, const LevelLayer *b)

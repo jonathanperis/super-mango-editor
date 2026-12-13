@@ -69,10 +69,16 @@ void tools_nudge_selection(EditorState *es, float dx, float dy)
     EditorIssueSnapshot issues_before;
     editor_level_issue_snapshot(&es->level, &issues_before);
 
-    /* Move every selected entity, exactly as a drag by (dx, dy) would. */
+    /* Move every selected entity, exactly as a drag by (dx, dy) would.
+     * Floor gaps step by a whole FLOOR_GAP_W on small arrow nudges. */
     for (int i = 0; i < count; i++) {
+        float item_dx = dx;
+        if (items[i].type == ENT_FLOOR_GAP && dx != 0.0f &&
+            fabsf(dx) < (float)FLOOR_GAP_W * 0.5f) {
+            item_dx = dx > 0.0f ? (float)FLOOR_GAP_W : -(float)FLOOR_GAP_W;
+        }
         before[i] = editor_snapshot_entity(&es->level, items[i].type, items[i].index);
-        after[i] = editor_move_placement(items[i].type, &before[i], dx, dy);
+        after[i] = editor_move_placement(items[i].type, &before[i], item_dx, dy);
         editor_clamp_placement(&es->level, items[i].type, &after[i]);
         (void)editor_entity_write(&es->level, items[i].type, items[i].index, &after[i]);
         if (!placement_same(items[i].type, &before[i], &after[i])) changed++;

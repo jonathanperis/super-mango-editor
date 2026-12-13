@@ -13,7 +13,19 @@
 #define STATUS_SUMMARY_X  380
 #define STATUS_ENTITIES_X 600
 
+/* Deferred toolbar/status-bar modal actions, executed after display_present(). */
+typedef enum {
+    EDITOR_PENDING_NONE = 0,
+    EDITOR_PENDING_NEW,
+    EDITOR_PENDING_OPEN,
+    EDITOR_PENDING_SAVE,
+    EDITOR_PENDING_SAVE_AS,
+    EDITOR_PENDING_CAMPAIGN_TOGGLE,
+    EDITOR_PENDING_RECOVERY_PICKER
+} EditorPendingAction;
+
 void editor_render_toolbar(EditorState *es);
+void editor_run_pending_action(EditorState *es);
 void editor_render_status_bar(EditorState *es);
 void editor_render_play_overlay(EditorState *es);
 /* The status bar's tool label: "Tool: Select", or "Place: Coin" while

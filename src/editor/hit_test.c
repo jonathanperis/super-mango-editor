@@ -26,200 +26,182 @@ static EditorRect rect(float x, float y, float w, float h)
     return r;
 }
 
-int editor_entity_bounds(const LevelDef *level, EntityType type, int index,
-                         EditorRect *out)
+int editor_placement_bounds(const LevelDef *level, EntityType type,
+                            const PlacementData *pd, EditorRect *out)
 {
     /* Fish swim in the water strip at the bottom of the screen, exactly
      * where the game puts them. */
     const float fish_y = level_fish_swim_y();
 
-    if (!level || !out || index < 0 || index >= editor_entity_count(level, type))
-        return 0;
+    if (!level || !pd || !out) return 0;
 
     switch (type) {
     /* ---- Enemies ---------------------------------------------------- */
     case ENT_SPIDER:  /* ground patrol: art sits on the floor */
-        *out = rect(level->spiders[index].x, (float)(FLOOR_Y - SPIDER_ART_H),
+        *out = rect(pd->spider.x, (float)(FLOOR_Y - SPIDER_ART_H),
                     SPIDER_FRAME_W, SPIDER_ART_H);
         return 1;
     case ENT_JUMPING_SPIDER:
-        *out = rect(level->jumping_spiders[index].x,
-                    (float)(FLOOR_Y - SPIDER_ART_H),
+        *out = rect(pd->jumping_spider.x, (float)(FLOOR_Y - SPIDER_ART_H),
                     SPIDER_FRAME_W, SPIDER_ART_H);
         return 1;
     case ENT_BIRD:  /* sine-wave patrol around base_y */
-        *out = rect(level->birds[index].x, level->birds[index].base_y,
-                    BIRD_FRAME_W, BIRD_ART_H);
-        return 1;
     case ENT_FASTER_BIRD:
-        *out = rect(level->faster_birds[index].x,
-                    level->faster_birds[index].base_y,
-                    BIRD_FRAME_W, BIRD_ART_H);
+        *out = rect(pd->bird.x, pd->bird.base_y, BIRD_FRAME_W, BIRD_ART_H);
         return 1;
     case ENT_FISH:
-        *out = rect(level->fish[index].x, fish_y, FISH_RENDER_W, FISH_RENDER_H);
-        return 1;
     case ENT_FASTER_FISH:
-        *out = rect(level->faster_fish[index].x, fish_y,
-                    FISH_RENDER_W, FISH_RENDER_H);
+        *out = rect(pd->fish.x, fish_y, FISH_RENDER_W, FISH_RENDER_H);
         return 1;
 
     /* ---- Hazards ---------------------------------------------------- */
-    case ENT_AXE_TRAP: {
-        const AxeTrapPlacement *at = &level->axe_traps[index];
-        *out = rect(at->pillar_x, level_axe_trap_y(at), AXE_DISPLAY_W, AXE_DISPLAY_H);
+    case ENT_AXE_TRAP:
+        *out = rect(pd->axe_trap.pillar_x, level_axe_trap_y(&pd->axe_trap),
+                    AXE_DISPLAY_W, AXE_DISPLAY_H);
         return 1;
-    }
-    case ENT_CIRCULAR_SAW: {
-        const CircularSawPlacement *cs = &level->circular_saws[index];
-        *out = rect(cs->x, level_circular_saw_y(cs), SAW_DISPLAY_W, SAW_DISPLAY_H);
+    case ENT_CIRCULAR_SAW:
+        *out = rect(pd->circular_saw.x, level_circular_saw_y(&pd->circular_saw),
+                    SAW_DISPLAY_W, SAW_DISPLAY_H);
         return 1;
-    }
-    case ENT_SPIKE_ROW: {
-        const SpikeRowPlacement *sr = &level->spike_rows[index];
-        *out = rect(sr->x, (float)(FLOOR_Y - SPIKE_TILE_H),
-                    (float)sr->count * SPIKE_TILE_W, SPIKE_TILE_H);
+    case ENT_SPIKE_ROW:
+        *out = rect(pd->spike_row.x, (float)(FLOOR_Y - SPIKE_TILE_H),
+                    (float)pd->spike_row.count * SPIKE_TILE_W, SPIKE_TILE_H);
         return 1;
-    }
-    case ENT_SPIKE_PLATFORM: {
-        const SpikePlatformPlacement *sp = &level->spike_platforms[index];
-        *out = rect(sp->x, sp->y, (float)sp->tile_count * SPIKE_PLAT_PIECE_W,
+    case ENT_SPIKE_PLATFORM:
+        *out = rect(pd->spike_platform.x, pd->spike_platform.y,
+                    (float)pd->spike_platform.tile_count * SPIKE_PLAT_PIECE_W,
                     SPIKE_PLAT_SRC_H);
         return 1;
-    }
     case ENT_SPIKE_BLOCK: {
         /* Rail rider: centred on its point along the rail. */
-        const SpikeBlockPlacement *sb = &level->spike_blocks[index];
         float cx, cy;
-        if (sb->rail_index < 0 || sb->rail_index >= level->rail_count) return 0;
-        editor_rail_placement_position_at(&level->rails[sb->rail_index],
-                                          sb->t_offset, &cx, &cy);
+        if (pd->spike_block.rail_index < 0 ||
+            pd->spike_block.rail_index >= level->rail_count)
+            return 0;
+        editor_rail_placement_position_at(&level->rails[pd->spike_block.rail_index],
+                                          pd->spike_block.t_offset, &cx, &cy);
         *out = rect(cx - SPIKE_DISPLAY_W / 2.0f, cy - SPIKE_DISPLAY_H / 2.0f,
                     SPIKE_DISPLAY_W, SPIKE_DISPLAY_H);
         return 1;
     }
     case ENT_BLUE_FLAME:  /* x is the gap; the flame is centred inside it */
-        *out = rect(level->blue_flames[index].x +
+        *out = rect(pd->blue_flame.x +
                         (float)(FLOOR_GAP_W - BLUE_FLAME_DISPLAY_W) / 2.0f,
-                    (float)(FLOOR_Y - BLUE_FLAME_DISPLAY_H), BLUE_FLAME_DISPLAY_W, BLUE_FLAME_DISPLAY_H);
+                    (float)(FLOOR_Y - BLUE_FLAME_DISPLAY_H),
+                    BLUE_FLAME_DISPLAY_W, BLUE_FLAME_DISPLAY_H);
         return 1;
     case ENT_FIRE_FLAME:
-        *out = rect(level->fire_flames[index].x +
+        *out = rect(pd->fire_flame.x +
                         (float)(FLOOR_GAP_W - BLUE_FLAME_DISPLAY_W) / 2.0f,
-                    (float)(FLOOR_Y - BLUE_FLAME_DISPLAY_H), BLUE_FLAME_DISPLAY_W, BLUE_FLAME_DISPLAY_H);
+                    (float)(FLOOR_Y - BLUE_FLAME_DISPLAY_H),
+                    BLUE_FLAME_DISPLAY_W, BLUE_FLAME_DISPLAY_H);
         return 1;
 
     /* ---- Collectibles ----------------------------------------------- */
     case ENT_COIN:
-        *out = rect(level->coins[index].x, level->coins[index].y,
-                    COIN_DISPLAY_W, COIN_DISPLAY_H);
+        *out = rect(pd->coin.x, pd->coin.y, COIN_DISPLAY_W, COIN_DISPLAY_H);
         return 1;
     case ENT_STAR_YELLOW:
-        *out = rect(level->star_yellows[index].x, level->star_yellows[index].y,
+        *out = rect(pd->star_yellow.x, pd->star_yellow.y,
                     HEALTH_STAR_DISPLAY_W, HEALTH_STAR_DISPLAY_H);
         return 1;
     case ENT_STAR_GREEN:
-        *out = rect(level->star_greens[index].x, level->star_greens[index].y,
+        *out = rect(pd->star_green.x, pd->star_green.y,
                     HEALTH_STAR_DISPLAY_W, HEALTH_STAR_DISPLAY_H);
         return 1;
     case ENT_STAR_RED:
-        *out = rect(level->star_reds[index].x, level->star_reds[index].y,
+        *out = rect(pd->star_red.x, pd->star_red.y,
                     HEALTH_STAR_DISPLAY_W, HEALTH_STAR_DISPLAY_H);
         return 1;
     case ENT_LAST_STAR:
-        *out = rect(level->last_star.x, level->last_star.y,
+        *out = rect(pd->last_star.x, pd->last_star.y,
                     LAST_STAR_DISPLAY_W, LAST_STAR_DISPLAY_H);
         return 1;
     case ENT_PLAYER_SPAWN:
-        *out = rect(level->player_start_x, level->player_start_y,
+        *out = rect(pd->last_star.x, pd->last_star.y,
                     PLAYER_FRAME_W, PLAYER_FRAME_H);
         return 1;
 
     /* ---- Surfaces --------------------------------------------------- */
     case ENT_BOUNCEPAD_SMALL:
-        *out = rect(level->bouncepads_small[index].x, (float)(FLOOR_Y - BOUNCEPAD_SRC_H),
-                    BOUNCEPAD_W, BOUNCEPAD_SRC_H);
-        return 1;
     case ENT_BOUNCEPAD_MEDIUM:
-        *out = rect(level->bouncepads_medium[index].x, (float)(FLOOR_Y - BOUNCEPAD_SRC_H),
-                    BOUNCEPAD_W, BOUNCEPAD_SRC_H);
-        return 1;
     case ENT_BOUNCEPAD_HIGH:
-        *out = rect(level->bouncepads_high[index].x, (float)(FLOOR_Y - BOUNCEPAD_SRC_H),
+        *out = rect(pd->bouncepad.x, (float)(FLOOR_Y - BOUNCEPAD_SRC_H),
                     BOUNCEPAD_W, BOUNCEPAD_SRC_H);
         return 1;
     case ENT_FLOAT_PLATFORM: {
-        const FloatPlatformPlacement *fp = &level->float_platforms[index];
-        float w = (float)fp->tile_count * FLOAT_PLATFORM_PIECE_W;
-        float x = fp->x;
-        float y = fp->y;
+        float w = (float)pd->float_platform.tile_count * FLOAT_PLATFORM_PIECE_W;
+        float x = pd->float_platform.x;
+        float y = pd->float_platform.y;
         /* RAIL mode ignores x/y: the platform is centred on its rail point,
          * exactly as canvas.c draws it. */
-        if (fp->mode == FLOAT_PLATFORM_RAIL &&
-            fp->rail_index >= 0 && fp->rail_index < level->rail_count) {
-            editor_rail_placement_position_at(&level->rails[fp->rail_index],
-                                              fp->t_offset, &x, &y);
+        if (pd->float_platform.mode == FLOAT_PLATFORM_RAIL &&
+            pd->float_platform.rail_index >= 0 &&
+            pd->float_platform.rail_index < level->rail_count) {
+            editor_rail_placement_position_at(&level->rails[pd->float_platform.rail_index],
+                                              pd->float_platform.t_offset, &x, &y);
             x -= w * 0.5f;
             y -= FLOAT_PLATFORM_H * 0.5f;
         }
         *out = rect(x, y, w, FLOAT_PLATFORM_H);
         return 1;
     }
-    case ENT_BRIDGE: {
-        const BridgePlacement *br = &level->bridges[index];
-        *out = rect(br->x, br->y, (float)br->brick_count * BRIDGE_TILE_W,
-                    BRIDGE_TILE_H);
+    case ENT_BRIDGE:
+        *out = rect(pd->bridge.x, pd->bridge.y,
+                    (float)pd->bridge.brick_count * BRIDGE_TILE_W, BRIDGE_TILE_H);
         return 1;
-    }
-    case ENT_VINE: {
-        const VinePlacement *v = &level->vines[index];
-        *out = rect(v->x, v->y, VINE_W,
-                    (float)(v->tile_count - 1) * VINE_STEP + VINE_H);
+    case ENT_VINE:
+        *out = rect(pd->vine.x, pd->vine.y, VINE_W,
+                    (float)(pd->vine.tile_count - 1) * VINE_STEP + VINE_H);
         return 1;
-    }
-    case ENT_LADDER: {
-        const LadderPlacement *ld = &level->ladders[index];
-        *out = rect(ld->x, ld->y, LADDER_W,
-                    (float)(ld->tile_count - 1) * LADDER_STEP + LADDER_H);
+    case ENT_LADDER:
+        *out = rect(pd->ladder.x, pd->ladder.y, LADDER_W,
+                    (float)(pd->ladder.tile_count - 1) * LADDER_STEP + LADDER_H);
         return 1;
-    }
-    case ENT_ROPE: {
-        const RopePlacement *rp = &level->ropes[index];
-        *out = rect(rp->x, rp->y, ROPE_W,
-                    (float)(rp->tile_count - 1) * ROPE_STEP + ROPE_H);
+    case ENT_ROPE:
+        *out = rect(pd->rope.x, pd->rope.y, ROPE_W,
+                    (float)(pd->rope.tile_count - 1) * ROPE_STEP + ROPE_H);
         return 1;
-    }
     case ENT_RAIL: {  /* 16-px tile paths: a rectangle loop or a line */
-        const RailPlacement *r = &level->rails[index];
-        float h = (r->layout == RAIL_LAYOUT_RECT) ? (float)r->h * RAIL_TILE_H
-                                                  : (float)RAIL_TILE_H;
-        *out = rect((float)r->x, (float)r->y, (float)r->w * RAIL_TILE_W, h);
+        float h = (pd->rail.layout == RAIL_LAYOUT_RECT) ? (float)pd->rail.h * RAIL_TILE_H
+                                                        : (float)RAIL_TILE_H;
+        *out = rect((float)pd->rail.x, (float)pd->rail.y,
+                    (float)pd->rail.w * RAIL_TILE_W, h);
         return 1;
     }
 
     /* ---- World geometry --------------------------------------------- */
     case ENT_PLATFORM: {  /* ground pillar growing up from the floor */
-        const PlatformPlacement *p = &level->platforms[index];
-        int tile_w = (p->tile_width > 0) ? p->tile_width : 1;
-        *out = rect(p->x, level_platform_top_y(p->tile_height),
-                    (float)tile_w * TILE_SIZE, (float)p->tile_height * TILE_SIZE);
+        int tile_w = (pd->platform.tile_width > 0) ? pd->platform.tile_width : 1;
+        *out = rect(pd->platform.x, level_platform_top_y(pd->platform.tile_height),
+                    (float)tile_w * TILE_SIZE, (float)pd->platform.tile_height * TILE_SIZE);
         return 1;
     }
     case ENT_FLOOR_GAP:
-        *out = rect((float)level->floor_gaps[index], (float)FLOOR_Y,
+        *out = rect((float)pd->floor_gap, (float)FLOOR_Y,
                     FLOOR_GAP_W, (float)(GAME_H - FLOOR_Y));
         return 1;
     case ENT_CHECKPOINT:
         /* Checkpoints are thin markers; keep a forgiving target around
          * the pole, which stands on (x, y) and rises 20 px above it. */
-        *out = rect(level->checkpoints[index].x - 4.0f,
-                    level->checkpoints[index].y - 20.0f, 9.0f, 24.0f);
+        *out = rect(pd->checkpoint.x - 4.0f, pd->checkpoint.y - 20.0f, 9.0f, 24.0f);
         return 1;
 
     case ENT_COUNT:
         break;
     }
     return 0;
+}
+
+int editor_entity_bounds(const LevelDef *level, EntityType type, int index,
+                         EditorRect *out)
+{
+    PlacementData pd;
+
+    if (!level || !out || index < 0 || index >= editor_entity_count(level, type))
+        return 0;
+    pd = editor_snapshot_entity(level, type, index);
+    return editor_placement_bounds(level, type, &pd, out);
 }
 
 /*

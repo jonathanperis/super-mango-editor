@@ -23,6 +23,9 @@ void editor_textures_cleanup(EditorState *es);
  */
 Texture2D *editor_platform_tile_texture(EditorState *es, const char *tile_path);
 
+/* Drop uncached/missing tile entries (texture == NULL) so they are retried. */
+void editor_textures_clear_missing_tiles(EditorState *es);
+
 /* The asset file a texture slot was loaded from, by its offset in
  * EntityTextures (EditorEntityPreview.texture), or NULL.  The palette reads
  * the image itself to trim its thumbnails. */

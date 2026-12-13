@@ -491,3 +491,60 @@ done:
     remove_campaign_limit_root();
     return result;
 }
+
+static int campaign_syncs_empty_name_and_refreshes_on_partial_save(void)
+{
+    EditorState es = {0};
+    char cwd[4096];
+    int moved = 0;
+    int result = 1;
+
+    if (make_campaign_root() != 0 ||
+        write_campaign_level(CAMPAIGN_ROOT "/levels/a.toml", "", "levels/b.toml") != 0 ||
+        test_working_folder(cwd, sizeof(cwd)) != 0 ||
+        test_change_folder(CAMPAIGN_ROOT) != 0)
+        return 1;
+    moved = 1;
+
+    es.undo = undo_create();
+    if (!es.undo || editor_load_level(&es, "levels/a.toml") != 0) goto done;
+
+    /* Create one clean redo entry so undo->redo_top verifies undo history survival. */
+    es.level.coins[0] = (CoinPlacement){80.0f, 80.0f};
+    {
+        Command cmd = {0};
+        cmd.type = CMD_PLACE;
+        cmd.entity_type = ENT_COIN;
+        cmd.entity_index = 0;
+        cmd.after.coin = es.level.coins[0];
+        undo_try_push(es.undo, &cmd);
+        if (!undo_pop(es.undo, &cmd)) goto done;
+    }
+
+    if (expect_int("campaign opens", editor_campaign_open(&es, NULL), 0) != 0 ||
+        editor_campaign_move(&es, 2, -1) != 0 ||
+        expect_int("relinked", editor_campaign_link_in_order(&es), 3) != 0)
+        goto done;
+
+    /* EC-MED-10: fail after updating a.toml (rename 1) -> refreshed without losing undo. */
+    serializer_test_set_failure_after(SERIALIZER_TEST_FAILURE_REPLACE, 1);
+    if (expect_int("partial save fails", editor_campaign_save(&es), -1) != 0 ||
+        expect_string("open level refreshed next_phase", es.level.next_phase,
+                      "levels/c.toml") != 0 ||
+        expect_int("undo redo stack preserved", es.undo->redo_top, 1) != 0)
+        goto done;
+
+    /* EC-MED-09: completing the save syncs empty level name and clears dirty. */
+    serializer_test_set_failure(SERIALIZER_TEST_FAILURE_NONE);
+    if (expect_int("second save succeeds", editor_campaign_save(&es), 0) != 0 ||
+        expect_int("campaign clean after save", editor_campaign_unsaved(&es), 0) != 0)
+        goto done;
+    result = 0;
+
+done:
+    serializer_test_set_failure(SERIALIZER_TEST_FAILURE_NONE);
+    editor_campaign_free(&es);
+    undo_destroy(es.undo);
+    if (moved && test_change_folder(cwd) != 0) result = 1;
+    return result;
+}
