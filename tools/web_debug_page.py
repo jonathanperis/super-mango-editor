@@ -2,7 +2,7 @@
 """Derive the debug Web page from the built normal page.
 
 The normal and debug pages run the same program; the debug page only sets
-Module.__superMangoDebug, which makes web/shell.html pass --debug at boot.
+Module.__superMangoDebug, which makes web/boot.js pass --debug at boot.
 Linking the program twice produced byte-identical .wasm and .data files, so
 the debug page now loads the normal page's super-mango.js (and through it
 super-mango.wasm and super-mango.data). This tool copies the built, CSP-pinned

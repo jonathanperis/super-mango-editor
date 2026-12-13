@@ -36,6 +36,10 @@ class DocsSiteChecksTest(unittest.TestCase):
              "CSP does not allow inline script"),
             ("index.html", "script-src 'self'", "script-src 'self' 'unsafe-inline'",
              "script-src must be 'self' plus inline script hashes only"),
+            ("404.html", 'content="noindex"', 'content="index"',
+             "404.html: missing noindex robots meta"),
+            ("404.html", "font-src 'self';", "font-src 'self'; script-src-elem https://www.googletagmanager.com;",
+             "404.html:"),
         ]
         original_read = Path.read_text
         for name, old, new, expected in cases:

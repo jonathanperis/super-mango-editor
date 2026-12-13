@@ -55,38 +55,12 @@ def fully_transparent_row(pixels, width, y):
 # ── Frame-size auto-detection ───────────────────────────────────────────
 
 
-def find_gutter_period(is_transparent, total):
-    """
-    Given a boolean list where True = fully transparent line, find the
-    smallest repeating period P such that every P-th line is transparent
-    and the interval contains at least some non-transparent lines.
-
-    This detects the frame grid by looking for transparent separators.
-    """
-    for p in range(8, total + 1):
-        if total % p != 0:
-            continue
-        # Does the interval between p boundaries contain any visible lines?
-        has_content = False
-        for i in range(total):
-            if i % p == 0:
-                # Boundary lines don't need to be transparent for edgeless sheets
-                pass
-            else:
-                if not is_transparent[i]:
-                    has_content = True
-        if has_content:
-            # Verify: does this period produce a sensible grid? (1-32 divisions)
-            divisions = total // p
-            if 1 <= divisions <= 32:
-                return p
-    return None
-
-
-def _frame_has_pixels(pixels, x0, y0, fw, fh):
+def _frame_has_pixels(pixels, x0, y0, fw, fh, img_w=None, img_h=None):
     """Return True if any pixel in the frame cell has alpha > 0."""
-    for dy in range(fh):
-        for dx in range(fw):
+    max_dx = fw if img_w is None else max(0, min(fw, img_w - x0))
+    max_dy = fh if img_h is None else max(0, min(fh, img_h - y0))
+    for dy in range(max_dy):
+        for dx in range(max_dx):
             if pixels[x0 + dx, y0 + dy][3] > 0:
                 return True
     return False
@@ -98,7 +72,7 @@ def _count_used_cells(pixels, w, h, fw, fh):
     used = 0
     for r in range(rows):
         for c in range(cols):
-            if _frame_has_pixels(pixels, c * fw, r * fh, fw, fh):
+            if _frame_has_pixels(pixels, c * fw, r * fh, fw, fh, w, h):
                 used += 1
     return used
 
@@ -269,7 +243,7 @@ def _detect_cluster_size(transparent_map, total):
 # ── Art bounding box (tight crop) ──────────────────────────────────────
 
 
-def get_art_bbox(pixels, x0, y0, fw, fh):
+def get_art_bbox(pixels, x0, y0, fw, fh, img_w=None, img_h=None):
     """
     Find the tightest bounding box around non-transparent pixels within
     a single frame cell starting at (x0, y0) with size fw x fh.
@@ -277,11 +251,13 @@ def get_art_bbox(pixels, x0, y0, fw, fh):
     Returns (art_x, art_y, art_w, art_h) relative to the frame's top-left,
     or None if the frame is fully transparent.
     """
-    min_x, min_y = fw, fh
+    max_dx = fw if img_w is None else max(0, min(fw, img_w - x0))
+    max_dy = fh if img_h is None else max(0, min(fh, img_h - y0))
+    min_x, min_y = max_dx, max_dy
     max_x, max_y = -1, -1
 
-    for dy in range(fh):
-        for dx in range(fw):
+    for dy in range(max_dy):
+        for dx in range(max_dx):
             if pixels[x0 + dx, y0 + dy][3] > 0:
                 if dx < min_x:
                     min_x = dx
@@ -298,14 +274,16 @@ def get_art_bbox(pixels, x0, y0, fw, fh):
     return (min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
 
 
-def get_frame_colors(pixels, x0, y0, fw, fh):
+def get_frame_colors(pixels, x0, y0, fw, fh, img_w=None, img_h=None):
     """
     Collect all unique non-transparent colors in a frame cell.
     Returns a set of (r, g, b, a) tuples.
     """
+    max_dx = fw if img_w is None else max(0, min(fw, img_w - x0))
+    max_dy = fh if img_h is None else max(0, min(fh, img_h - y0))
     colors = set()
-    for dy in range(fh):
-        for dx in range(fw):
+    for dy in range(max_dy):
+        for dx in range(max_dx):
             px = pixels[x0 + dx, y0 + dy]
             if px[3] > 0:
                 colors.add(px)
@@ -315,14 +293,14 @@ def get_frame_colors(pixels, x0, y0, fw, fh):
 # ── Per-row analysis ────────────────────────────────────────────────────
 
 
-def count_used_frames_in_row(pixels, row, cols, fw, fh, img_h):
+def count_used_frames_in_row(pixels, row, cols, fw, fh, img_h, img_w=None):
     """Return a list of booleans: True = frame has at least one opaque pixel."""
     used = []
     y_start = row * fh
     y_end = min(y_start + fh, img_h)
     for col in range(cols):
         x_start = col * fw
-        x_end = x_start + fw
+        x_end = x_start + fw if img_w is None else min(x_start + fw, img_w)
         has_pixel = False
         for y in range(y_start, y_end):
             for x in range(x_start, x_end):
@@ -389,8 +367,11 @@ def analyze(path, frame_w=None, frame_h=None):
     print(f"{'=' * 60}")
     print(f"  Sheet size : {w} x {h} px")
 
-    if frame_w and frame_h:
-        fw, fh = frame_w, frame_h
+    if frame_w is not None or frame_h is not None:
+        fw = frame_w if frame_w is not None else frame_h
+        fh = frame_h if frame_h is not None else frame_w
+        if not (fw > 0 and fh > 0):
+            raise ValueError(f"frame dimensions must be positive (got {fw}x{fh})")
         if w % fw != 0 or h % fh != 0:
             print(f"  WARNING: {w}x{h} is not evenly divisible by {fw}x{fh}")
         cols = max(w // fw, 1)
@@ -408,7 +389,7 @@ def analyze(path, frame_w=None, frame_h=None):
     print("  Per-row frame map  (# = has pixels, . = transparent/empty)")
     print(f"  {'Row':<5}  {'Frames':}")
     for row in range(rows):
-        used = count_used_frames_in_row(pixels, row, cols, fw, fh, h)
+        used = count_used_frames_in_row(pixels, row, cols, fw, fh, h, w)
         symbols = "  ".join("#" if u else "." for u in used)
         used_count = sum(used)
         print(f"  {row:<5}  {symbols}   ({used_count} used)")
@@ -427,8 +408,8 @@ def analyze(path, frame_w=None, frame_h=None):
         for col in range(cols):
             x0 = col * fw
             y0 = row * fh
-            bbox = get_art_bbox(pixels, x0, y0, fw, fh)
-            colors = get_frame_colors(pixels, x0, y0, fw, fh)
+            bbox = get_art_bbox(pixels, x0, y0, fw, fh, w, h)
+            colors = get_frame_colors(pixels, x0, y0, fw, fh, w, h)
             all_colors |= colors
 
             if bbox:
@@ -593,7 +574,10 @@ if __name__ == "__main__":
         sys.exit(0)
 
     sprite_path = sys.argv[1]
-    fw = int(sys.argv[2]) if len(sys.argv) >= 3 else None
-    fh = int(sys.argv[3]) if len(sys.argv) >= 4 else fw  # square default
-
-    analyze(sprite_path, fw, fh)
+    try:
+        fw = int(sys.argv[2]) if len(sys.argv) >= 3 else None
+        fh = int(sys.argv[3]) if len(sys.argv) >= 4 else fw  # square default
+        analyze(sprite_path, fw, fh)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(2)

@@ -88,10 +88,8 @@
             listen(button, 'keydown', event => {
                 if (!enabled || (event.code !== 'Space' && event.code !== 'Enter')) return;
                 event.preventDefault();
-                if (!event.repeat) {
-                    canvas.focus({preventScroll: true});
+                if (!event.repeat)
                     press('key:' + action, action, button, undefined, event.code);
-                }
             });
             listen(button, 'keyup', event => {
                 if (event.code !== 'Space' && event.code !== 'Enter') return;
@@ -104,7 +102,6 @@
                 // keyboard events. Pointer clicks already have a hold owner.
                 if (!enabled || event.detail !== 0) return;
                 event.preventDefault();
-                canvas.focus({preventScroll: true});
                 press('click:' + action, action, button);
                 release('click:' + action);
             });

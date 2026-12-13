@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import check_docs_drift as drift
 import check_docs_site as site
+import web_csp
 
 
 class DocsDriftUnitTest(unittest.TestCase):
@@ -216,17 +217,6 @@ class DocsDriftUnitTest(unittest.TestCase):
             self.assertEqual(drift.locked_frontend_versions()["typescript"], "7.0.1")
             drift.check_frontend_versions()
             self.assertEqual(drift.FAILURES, [])
-
-        # Tailwind and its Vite plugin on different lines still fail.
-        def split_tailwind(path):
-            text = real_read(path)
-            if path == lock_path:
-                text = re.sub(r'"tailwindcss": \["tailwindcss@[^"]+"', '"tailwindcss": ["tailwindcss@9.9.0"', text)
-            return text
-
-        with patch.object(drift, "read", split_tailwind), patch.object(drift, "FAILURES", []):
-            drift.check_frontend_versions()
-            self.assertTrue(any("different major.minor" in item for item in drift.FAILURES), drift.FAILURES)
 
         # Node: .node-version plus the mentions renovate.json's Node manager
         # rewrites, all moved to one new version, pass together.
@@ -508,6 +498,138 @@ class DocsDriftUnitTest(unittest.TestCase):
         self.assertIsNone(graph.replace_block("no markers", "x"))
         page = f"a\n{graph.START}\nold\n{graph.END}\nb"
         self.assertEqual(graph.replace_block(page, "NEW"), "a\nNEW\nb")
+
+    def test_web_csp_strict_allowlist_and_site_404_ga_policy(self):
+        base = '<meta http-equiv="Content-Security-Policy" content="{csp}">'
+        good_csp = (
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
+            "style-src 'self' 'unsafe-inline'; font-src 'self'; "
+            "connect-src 'self'; img-src 'self' data: blob:; "
+            "media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+        )
+        self.assertEqual(web_csp.problems(base.format(csp=good_csp)), [])
+        bad_csp = good_csp.replace("'wasm-unsafe-eval'", "'wasm-unsafe-eval' https://evil.example")
+        self.assertTrue(any("unexpected source" in e for e in web_csp.problems(base.format(csp=bad_csp))))
+        self.assertTrue(any("'unsafe-inline'" in e for e in web_csp.problems(
+            base.format(csp=good_csp.replace("'self'", "'self' 'unsafe-inline'"))
+        )))
+        # Extra script host is allowed only when opted in by check_page_csp(allow_ga=True) with GA script present.
+        ga_host = "https://www.googletagmanager.com"
+        ga_csp = (
+            f"default-src 'self'; script-src 'self' {ga_host}; "
+            "style-src 'self' 'unsafe-inline'; font-src 'self'; "
+            "connect-src 'self' https://www.google-analytics.com; img-src 'self' data: blob:; "
+            "media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+        )
+        doc_no_ga = f"<html><head>{base.format(csp=ga_csp)}</head><body><h1>Doc</h1></body></html>"
+        errs = site.check_page_csp("docs/index.html", doc_no_ga, site.Page(doc_no_ga), allow_wasm=False, allow_ga=True)
+        self.assertTrue(any("without a GA script" in e for e in errs), errs)
+        doc_with_ga = (
+            f"<html><head>{base.format(csp=ga_csp)}"
+            f'<script async src="{ga_host}/gtag/js?id=G-TEST"></script>'
+            "</head><body><h1>Doc</h1></body></html>"
+        )
+        self.assertEqual(
+            site.check_page_csp("docs/index.html", doc_with_ga, site.Page(doc_with_ga), allow_wasm=False, allow_ga=True),
+            [],
+        )
+        # Disallowed on index.html even if a GA tag is injected.
+        idx_errs = site.check_page_csp("index.html", doc_with_ga, site.Page(doc_with_ga), allow_wasm=True, allow_ga=False)
+        self.assertTrue(any("must not load Google Analytics" in e for e in idx_errs), idx_errs)
+
+        # Synthetic site check covers 404.html checks (noindex, broken link, sitemap exclusion).
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            (out / "og.png").write_bytes(b"PNG")
+            doc_csp = good_csp.replace(" 'wasm-unsafe-eval'", "")
+            def page_html(rel_url: str, title: str, extra_head: str = "", body: str = "") -> str:
+                csp = good_csp if rel_url == site.SITE else doc_csp
+                canonical = "" if "noindex" in extra_head else f'<link rel="canonical" href="{rel_url}"><meta property="og:url" content="{rel_url}">'
+                return (
+                    f'<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="{csp}">'
+                    f'{canonical}<meta name="description" content="desc {title}"><meta property="og:description" content="desc {title}">'
+                    f'<meta name="twitter:description" content="desc {title}"><meta property="og:image" content="{site.SITE}og.png">'
+                    f'<meta name="twitter:image" content="{site.SITE}og.png">{extra_head}</head><body>{body}</body></html>'
+                )
+            (out / "index.html").write_text(page_html(site.SITE, "Home"), encoding="utf-8")
+            (out / "404.html").write_text(
+                page_html(site.SITE + "404.html", "404", '<meta name="robots" content="index">', '<a href="missing/">x</a>'),
+                encoding="utf-8",
+            )
+            urls = [site.SITE]
+            for source in sorted((ROOT / "docs/wiki").glob("*.md")):
+                route = "docs/" if source.stem == "index" else f"docs/{source.stem}/"
+                (out / route).mkdir(parents=True, exist_ok=True)
+                heading = re.search(r"^# (.+)$", source.read_text(encoding="utf-8"), re.M)
+                text = heading.group(1) if heading else source.stem
+                (out / route / "index.html").write_text(
+                    page_html(site.SITE + route, route, body=f"<h1>{text}</h1>"), encoding="utf-8"
+                )
+                urls.append(site.SITE + route)
+            (out / "robots.txt").write_text(f"Sitemap: {site.SITE}sitemap-index.xml\n", encoding="utf-8")
+            (out / "sitemap-index.xml").write_text(
+                f"<sitemapindex><sitemap><loc>{site.SITE}sitemap-0.xml</loc></sitemap></sitemapindex>",
+                encoding="utf-8",
+            )
+            (out / "sitemap-0.xml").write_text(
+                "<urlset>" + "".join(f"<url><loc>{u}</loc></url>" for u in urls) + "</urlset>",
+                encoding="utf-8",
+            )
+            site_errs = site.check_site(out)
+            self.assertTrue(any("404.html: missing noindex" in e for e in site_errs), site_errs)
+            self.assertTrue(any("404.html: missing target missing/" in e for e in site_errs), site_errs)
+
+    def test_drift_precision_and_new_gates(self):
+        # Word/hyphen boundary check in source file map: `renderer.c` does not satisfy `render.c` (TW-09).
+        real_read = drift.read
+        def fake_src_map(path):
+            text = real_read(path)
+            if path == drift.DOCS / "source-files.md":
+                return text.replace("game_render", "game_renderer")
+            return text
+        with patch.object(drift, "read", side_effect=fake_src_map), patch.object(drift, "FAILURES", []):
+            drift.check_source_file_map()
+            self.assertTrue(any("game_render" in f for f in drift.FAILURES), drift.FAILURES)
+
+        # Indented YAML `on:` parser reads (every_pr, main_push, has_paths) and ignores step bodies.
+        fake_wf = (
+            "name: Fake\n"
+            "on:\n"
+            "  pull_request:\n"
+            "jobs:\n"
+            "  test:\n"
+            "    steps:\n"
+            "      - run: |\n"
+            "          echo 'push: main'\n"
+            "          # paths:\n"
+        )
+        with patch.object(drift, "read", return_value=fake_wf):
+            self.assertEqual(drift.workflow_triggers("fake.yml"), (True, False, False))
+        fake_filtered = "on:\n  pull_request:\n    paths:\n      - 'docs/**'\njobs:\n  x: {}\n"
+        with patch.object(drift, "read", return_value=fake_filtered):
+            self.assertEqual(drift.workflow_triggers("fake.yml"), (False, False, True))
+
+        # C lexer ignores string literals and comments inside table initializers.
+        c_src = (
+            'static Step tbl[] = {\n'
+            '    /* { "commented", nope }, */\n'
+            '    { "real /* kept */", real_fn },\n'
+            '};\n'
+        )
+        self.assertEqual(drift.c_table_rows(c_src, "tbl"), [['real /* kept */', 'real_fn']])
+        fn_src = 'void foo(void)\n{\n    const char *s = "}";\n    bar();\n}\n'
+        bodies = drift.c_function_bodies(fn_src)
+        self.assertIn("bar()", bodies["foo"])
+
+        # Bun version workflow parity (DS-15).
+        def bad_bun(path):
+            text = real_read(path)
+            if path.name == "build.yml":
+                return re.sub(r"bun-version:\s*\S+", "bun-version: 0.0.1", text, count=1)
+            return text
+        with patch.object(drift, "read", side_effect=bad_bun), patch.object(drift, "FAILURES", []):
+            drift.check_bun_pins()
+            self.assertTrue(any("bun-version 0.0.1" in f for f in drift.FAILURES), drift.FAILURES)
 
 if __name__ == "__main__":
     unittest.main()

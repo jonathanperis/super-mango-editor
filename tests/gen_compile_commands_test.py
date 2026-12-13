@@ -108,6 +108,10 @@ def check_fake_tree() -> None:
 
         # Without the Makefile's flags there is nothing truthful to write.
         assert gen.main(["--root", str(root), "--output", str(output)]) == 2
+
+    # Missing tests/ folder yields empty test_sources and no crash.
+    with tempfile.TemporaryDirectory() as empty_tmp:
+        assert gen.test_sources(Path(empty_tmp)) == []
     try:
         gen.parse_object_flags(["no-equals-sign"])
     except SystemExit:

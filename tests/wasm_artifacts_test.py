@@ -106,18 +106,41 @@ def main() -> None:
         assert check.check_asset_version(folder / "super-mango.html") == 0
         assert check.check_debug_page(folder / "super-mango-debug.html") == 0
 
-        # A release zip must hold the five files and the notices.
+        # A release zip must hold the five files (matching out_dir) and all non-empty notices (matching repo).
+        def make_zip(path: Path, overrides: dict[str, bytes] | None = None, skip: set[str] | None = None) -> None:
+            overrides = overrides or {}
+            skip = skip or set()
+            wasm_set = {f"super-mango-wasm/{w}": (folder / w).read_bytes() for w in check.WASM_FILES}
+            with zipfile.ZipFile(path, "w") as package:
+                for name in check.REQUIRED_ZIP:
+                    if name in skip:
+                        continue
+                    if name in overrides:
+                        payload = overrides[name]
+                    elif name in wasm_set:
+                        payload = wasm_set[name]
+                    elif name in check.REPO_ZIP_PARITY:
+                        payload = (ROOT / check.REPO_ZIP_PARITY[name]).read_bytes()
+                    else:
+                        payload = b"notice text\n"
+                    package.writestr(name, payload)
+
         archive = folder / "release.zip"
-        with zipfile.ZipFile(archive, "w") as package:
-            for name in check.REQUIRED_ZIP:
-                package.writestr(name, "x")
+        make_zip(archive)
         code, output = run(folder, "--zip", str(archive))
         assert code == 0, output
-        with zipfile.ZipFile(archive, "w") as package:
-            for name in check.REQUIRED_ZIP[:-1]:
-                package.writestr(name, "x")
+        make_zip(archive, skip={check.REQUIRED_ZIP[-1]})
         code, output = run(folder, "--zip", str(archive))
         assert code != 0 and "missing entries: " + check.REQUIRED_ZIP[-1] in output, output
+        make_zip(archive, overrides={"super-mango-wasm/licenses/raylib.txt": b""})
+        code, output = run(folder, "--zip", str(archive))
+        assert code != 0 and "has empty entry" in output, output
+        make_zip(archive, overrides={"super-mango-wasm/super-mango.wasm": b"wrong"})
+        code, output = run(folder, "--zip", str(archive))
+        assert code != 0 and "differs from" in output, output
+        make_zip(archive, overrides={"super-mango-wasm/licenses/raygui.txt": b"wrong"})
+        code, output = run(folder, "--zip", str(archive))
+        assert code != 0 and "differs from vendor/raygui/LICENSE" in output, output
         # An explicitly named zip that is absent is an error, not a skip;
         # the message shows the path as given because it is outside the repository.
         code, output = run(folder, "--zip", str(folder / "absent.zip"))

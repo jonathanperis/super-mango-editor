@@ -47,7 +47,7 @@ def replay_id(path: Path) -> str:
     return name
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="out/super-mango", help="game binary to execute")
     parser.add_argument("--editor", default="out/super-mango-editor", help="editor binary to smoke")
@@ -60,17 +60,21 @@ def parse_args() -> argparse.Namespace:
                         help="folder for generated replay scripts, passed to the game as --replay-dir")
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1),
                         help="scenarios to run at once (default: up to 4)")
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def run(cmd: list[str], env: dict[str, str], log=print) -> str:
     printable = " ".join(shlex.quote(part) for part in cmd)
     log(f"scripted-smoke: {printable}")
-    result = subprocess.run(cmd, cwd=ROOT, env=env, text=True,
-                            capture_output=True, timeout=30)
+    try:
+        result = subprocess.run(cmd, cwd=ROOT, env=env, text=True,
+                                capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"command timed out after {exc.timeout}s: {printable}") from None
     if result.returncode:
-        print(result.stdout, result.stderr, file=sys.stderr)
-        result.check_returncode()
+        if result.stdout or result.stderr:
+            print(result.stdout, result.stderr, file=sys.stderr)
+        raise RuntimeError(f"command failed ({result.returncode}): {printable}")
     return result.stdout
 
 
@@ -153,7 +157,8 @@ def selected_replays(args: argparse.Namespace, workdir: Path) -> list[Path]:
             if not full.exists():
                 raise SystemExit(f"replay script missing: {src}")
             dst = workdir / f"{replay_id(full)}.replay"
-            shutil.copyfile(full, dst)
+            if full.resolve() != dst.resolve():
+                shutil.copyfile(full, dst)
             paths.append(dst)
         return paths
     return default_replay_scripts(workdir)
@@ -167,93 +172,101 @@ def executable(path: Path) -> Path:
     return path
 
 
-def main() -> int:
-    args = parse_args()
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
     if args.frames <= 0:
-        raise SystemExit("--frames must be positive")
+        print("scripted-smoke: FAIL: --frames must be positive", file=sys.stderr)
+        return 2
 
     binary = executable(ROOT / args.binary)
     editor = executable(ROOT / args.editor)
-    if not binary.exists():
-        raise SystemExit(f"game binary missing: {repo_relative(binary)}")
-    if not args.skip_editor and not editor.exists():
-        raise SystemExit(f"editor binary missing: {repo_relative(editor)}")
+    if not binary.is_file():
+        print(f"scripted-smoke: FAIL: game binary missing: {repo_relative(binary)}", file=sys.stderr)
+        return 1
+    if not args.skip_editor and not editor.is_file():
+        print(f"scripted-smoke: FAIL: editor binary missing: {repo_relative(editor)}", file=sys.stderr)
+        return 1
 
     levels = [Path(item) for item in args.levels] if args.levels else default_levels()
     if not levels:
-        raise SystemExit("no levels selected for scripted smoke")
+        print("scripted-smoke: FAIL: no levels selected for scripted smoke", file=sys.stderr)
+        return 1
 
     env = os.environ.copy()
     env.setdefault("MANGO_TEST_WINDOW", "1")
 
-    # The game runs from ROOT, so a relative --replay-dir is passed through
-    # as given (short, like the default) and only Python resolves it.
-    replay_dir = ROOT / args.replay_dir
-    replays = selected_replays(args, replay_dir)
-    scenarios = []
-    for level in levels:
-        level_path = level if level.is_absolute() else ROOT / level
-        if not level_path.exists():
-            raise SystemExit(f"level missing: {level}")
-        start_x = level_start_x(level_path)
-        scenarios += [(repo_relative(level_path), start_x, seed, replay)
-                      for seed in args.seeds for replay in replays]
+    try:
+        # The game runs from ROOT, so a relative --replay-dir is passed through
+        # as given (short, like the default) and only Python resolves it.
+        replay_dir = ROOT / args.replay_dir
+        replays = selected_replays(args, replay_dir)
+        scenarios = []
+        for level in levels:
+            level_path = level if level.is_absolute() else ROOT / level
+            if not level_path.is_file():
+                raise RuntimeError(f"level missing: {level}")
+            start_x = level_start_x(level_path)
+            scenarios += [(repo_relative(level_path), start_x, seed, replay)
+                          for seed in args.seeds for replay in replays]
 
-    def run_scenario(scenario) -> list[str]:
-        """Play one scenario twice and check it; returns its log lines."""
-        rel_level, start_x, seed, replay = scenario
-        cmd = [
-            str(binary),
-            "--level",
-            rel_level,
-            "--smoke-test-frames",
-            str(args.frames),
-            "--seed",
-            str(seed),
-            "--replay-dir",
-            args.replay_dir,
-            "--replay-script",
-            replay_id(replay),
-        ]
-        log: list[str] = []
-        first = smoke_state(run(cmd, env, log.append), args.frames)
-        second = smoke_state(run(cmd, env, log.append), args.frames)
-        if first != second:
-            raise AssertionError(f"non-deterministic replay: {first} != {second}")
+        def run_scenario(scenario) -> list[str]:
+            """Play one scenario twice and check it; returns its log lines."""
+            rel_level, start_x, seed, replay = scenario
+            cmd = [
+                str(binary),
+                "--level",
+                rel_level,
+                "--smoke-test-frames",
+                str(args.frames),
+                "--seed",
+                str(seed),
+                "--replay-dir",
+                args.replay_dir,
+                "--replay-script",
+                replay_id(replay),
+            ]
+            log: list[str] = []
+            first = smoke_state(run(cmd, env, log.append), args.frames)
+            second = smoke_state(run(cmd, env, log.append), args.frames)
+            if first != second:
+                raise AssertionError(f"non-deterministic replay: {first} != {second}")
+            if not args.replays:
+                check_builtin_behavior(first, replay_id(replay), start_x, args.frames)
+            return log
+
+        # Each scenario only reads the replay scripts and never saves a profile,
+        # so several run at once. map() hands results (and the first failure)
+        # back in scenario order, which keeps the log in the same order as a
+        # one-at-a-time run. The checks below rewrite a replay script and a
+        # profile, so they wait until every scenario has finished.
+        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            for log in pool.map(run_scenario, scenarios):
+                for line in log:
+                    print(line)
+
+        scenario_count = len(levels) * len(args.seeds) * len(replays)
         if not args.replays:
-            check_builtin_behavior(first, replay_id(replay), start_x, args.frames)
-        return log
+            first_level = levels[0] if levels[0].is_absolute() else ROOT / levels[0]
+            check_replay_failures(binary, repo_relative(first_level), replays[0],
+                                  args.replay_dir, env)
+            # An explicit profile must still be ignored by smoke/replay. Use an
+            # intentionally invalid task-owned file to prove it is neither loaded nor overwritten.
+            profile = replay_dir / 'smoke-profile.toml'
+            contents = 'not a player profile\n'
+            profile.write_text(contents, encoding='utf-8')
+            try:
+                smoke_state(run([str(binary), '--level', repo_relative(first_level),
+                                          '--smoke-test-frames', '5', '--profile', str(profile)], env), 5)
+                if profile.read_text(encoding='utf-8') != contents:
+                    raise AssertionError('smoke modified a profile')
+            finally:
+                profile.unlink()
 
-    # Each scenario only reads the replay scripts and never saves a profile,
-    # so several run at once. map() hands results (and the first failure)
-    # back in scenario order, which keeps the log in the same order as a
-    # one-at-a-time run. The checks below rewrite a replay script and a
-    # profile, so they wait until every scenario has finished.
-    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        for log in pool.map(run_scenario, scenarios):
-            for line in log:
-                print(line)
-
-    scenario_count = len(levels) * len(args.seeds) * len(replays)
-    if not args.replays:
-        first_level = levels[0] if levels[0].is_absolute() else ROOT / levels[0]
-        check_replay_failures(binary, repo_relative(first_level), replays[0],
-                              args.replay_dir, env)
-        # An explicit profile must still be ignored by smoke/replay. Use an
-        # intentionally invalid task-owned file to prove it is neither loaded nor overwritten.
-        profile = replay_dir / 'smoke-profile.toml'
-        contents = 'not a player profile\n'
-        profile.write_text(contents, encoding='utf-8')
-        try:
-            smoke_state(run([str(binary), '--level', repo_relative(first_level),
-                                      '--smoke-test-frames', '5', '--profile', str(profile)], env), 5)
-            if profile.read_text(encoding='utf-8') != contents:
-                raise AssertionError('smoke modified a profile')
-        finally:
-            profile.unlink()
-
-    if not args.skip_editor:
-        run([str(editor), "--smoke-test"], env)
+        if not args.skip_editor:
+            run([str(editor), "--smoke-test"], env)
+    except (RuntimeError, OSError, AssertionError, ValueError) as exc:
+        print(f"scripted-smoke: FAIL: {exc}", file=sys.stderr)
+        return 1
 
     print(
         f"scripted-smoke: ok ({len(levels)} levels, {len(args.seeds)} seeds, "

@@ -6,6 +6,7 @@ from __future__ import annotations
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -29,8 +30,8 @@ def main() -> None:
         normal.write_text(built, encoding="utf-8")
         web_csp.pin(normal)
         before = normal.read_text(encoding="utf-8")
-        sys.argv = ["web_debug_page.py", str(normal), str(debug)]
-        assert web_debug_page.main() == 0
+        with patch.object(sys, "argv", ["web_debug_page.py", str(normal), str(debug)]):
+            assert web_debug_page.main() == 0
         page = debug.read_text(encoding="utf-8")
         assert normal.read_text(encoding="utf-8") == before, "the normal page changed"
     assert web_csp.problems(page) == [], web_csp.problems(page)

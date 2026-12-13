@@ -7,9 +7,13 @@ median run, the budget check), plus a look at the committed budget file.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
+import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -75,11 +79,21 @@ def test_budget_file() -> None:
            "tolerances below 1 would fail a run that meets its budget")
 
 
+def test_missing_binary_exits_cleanly() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        missing = Path(tmp) / "does-not-exist"
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), patch.object(sys, "argv", ["bench.py", "--binary", str(missing)]):
+            rc = bench.main()
+        expect(rc == 1 and "binary missing" in err.getvalue(), f"unexpected missing binary behavior: rc={rc}, err={err.getvalue()!r}")
+
+
 def main() -> int:
     test_parse_timing()
     test_median_run()
     test_check()
     test_budget_file()
+    test_missing_binary_exits_cleanly()
     for failure in FAILURES:
         print(f"bench_test: {failure}", file=sys.stderr)
     if FAILURES:

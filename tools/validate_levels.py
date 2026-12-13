@@ -675,16 +675,39 @@ def campaign_manifest_entries(
     return entries, errors
 
 
-def load_asset_manifest() -> set[str]:
-    manifest: set[str] = set()
+_DEFAULT_ROOT = ROOT
+_DEFAULT_ASSET_DIR = ASSET_DIR
 
-    for path in ASSET_DIR.rglob("*"):
-        rel_parts = path.relative_to(ASSET_DIR).parts
-        if not path.is_file() or any(part.startswith(".") for part in rel_parts):
+
+def active_asset_paths(root: Path | None = None, asset_dir: Path | None = None) -> list[Path]:
+    """Return sorted active asset files under assets/ (excluding unused/ and dotfiles)."""
+    base_root = ROOT if root is None else root
+    base_assets = (base_root / "assets") if asset_dir is None else asset_dir
+    if not base_assets.is_dir():
+        return []
+    assets: list[Path] = []
+    for path in sorted(base_assets.rglob("*")):
+        rel_parts = path.relative_to(base_assets).parts
+        if (
+            not path.is_file()
+            or "unused" in rel_parts
+            or any(part.startswith(".") for part in rel_parts)
+        ):
             continue
-        manifest.add(path.relative_to(ROOT).as_posix())
+        assets.append(path)
+    return assets
 
-    return manifest
+
+def load_asset_manifest() -> set[str]:
+    base_assets = (
+        ROOT / "assets"
+        if ASSET_DIR == _DEFAULT_ASSET_DIR and ROOT != _DEFAULT_ROOT
+        else ASSET_DIR
+    )
+    return {
+        path.relative_to(ROOT).as_posix()
+        for path in active_asset_paths(ROOT, base_assets)
+    }
 
 
 def validate_safe_repo_path(level_path: Path, field: str, value: str) -> tuple[str | None, list[str]]:

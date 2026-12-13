@@ -319,8 +319,12 @@ def main(argv: list[str] | None = None) -> int:
             out.write(markdown_table(current, baseline))
 
     if args.tolerance is None:
-        print(f"coverage baseline: report only ({len(found.dropped)} drops below baseline, "
-              f"{len(found.below_floor)} new files under the floor)")
+        if found.below_floor:
+            print("coverage baseline: add tests for the new files under the floor", file=sys.stderr)
+            failed = True
+        else:
+            print(f"coverage baseline: report only ({len(found.dropped)} drops below baseline, "
+                  f"{len(found.below_floor)} new files under the floor)")
         return 1 if failed else 0
     if found.dropped or found.below_floor:
         print("coverage baseline: add tests back (or for the new files), or if a drop is "

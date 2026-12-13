@@ -30,7 +30,7 @@ import tomllib
 import zlib
 from pathlib import Path
 
-from validate_levels import loaded_music_path
+from validate_levels import active_asset_paths, loaded_music_path
 
 ROOT = Path(__file__).resolve().parents[1]
 KIB = 1024
@@ -55,6 +55,7 @@ SNES_ARAM_DRIVER_RESERVE = 6 * KIB  # SPC700 driver code + echo ring buffer
 
 DEFAULT_FLOOR_TILE = "assets/sprites/levels/grass_tileset.png"
 DEFAULT_PLATFORM_TILE = "assets/sprites/levels/grass_platform.png"
+DEFAULT_FOREGROUND_LAYER = "assets/sprites/foregrounds/water.png"
 DEFAULT_PARALLAX_LAYERS = [
     "assets/sprites/backgrounds/sky_blue.png",
     "assets/sprites/backgrounds/clouds_bg.png",
@@ -413,13 +414,21 @@ def level_asset_lists(data: dict) -> tuple[list[str], list[str]]:
     """Return (bg_tile_paths, obj_sprite_paths) used by a parsed level TOML."""
     bg_paths: list[str] = []
     if data.get("background_layers"):
-        bg_paths.extend(layer["path"] for layer in data["background_layers"])
+        bg_paths.extend(
+            layer["path"] for layer in data["background_layers"] if layer.get("path")
+        )
     else:
         bg_paths.extend(DEFAULT_PARALLAX_LAYERS)
-    for layer in data.get("foreground_layers", []):
-        bg_paths.append(layer["path"])
+    fg_paths = [
+        layer["path"] for layer in data.get("foreground_layers", []) if layer.get("path")
+    ]
+    if fg_paths:
+        bg_paths.extend(fg_paths)
+    else:
+        bg_paths.append(DEFAULT_FOREGROUND_LAYER)
     for layer in data.get("fog_layers", []):
-        bg_paths.append(layer["path"])
+        if layer.get("path"):
+            bg_paths.append(layer["path"])
 
     bg_paths.append(data.get("floor_tile_path") or DEFAULT_FLOOR_TILE)
     for plat in data.get("platforms", []):
@@ -472,7 +481,8 @@ def measure_level_oam(data: dict, vp_w: int, game_w: int = 400) -> dict[str, int
 
     for trap in data.get("axe_traps", []):
         x = float(trap.get("pillar_x", 0))
-        y = float(trap.get("y", 0) or 124)
+        raw_y = trap.get("y")
+        y = float(raw_y if raw_y is not None else 124)
         objs.append((x - 32, x + 64, y - 48, 96, 4, 48))
 
     rails = data.get("rails", [])
@@ -480,8 +490,11 @@ def measure_level_oam(data: dict, vp_w: int, game_w: int = 400) -> dict[str, int
         ri = sb.get("rail_index", 0)
         if 0 <= ri < len(rails):
             r = rails[ri]
-            objs.append((r["x"], r["x"] + r["w"] * 16, r["y"],
-                         max(32, r.get("h", 1) * 16), 1, 32))
+            rx = float(r.get("x", 0))
+            ry = float(r.get("y", 0))
+            rw = float(r.get("w", 0))
+            rh = float(r.get("h", 0))
+            objs.append((rx, rx + rw * 16, ry, max(32, rh * 16), 1, 32))
 
     for fp in data.get("float_platforms", []):
         mode = fp.get("mode", "STATIC")
@@ -490,8 +503,11 @@ def measure_level_oam(data: dict, vp_w: int, game_w: int = 400) -> dict[str, int
             ri = fp.get("rail_index", 0)
             if 0 <= ri < len(rails):
                 r = rails[ri]
-                objs.append((r["x"], r["x"] + r["w"] * 16, r["y"],
-                             max(16, r.get("h", 1) * 16), tc, tc * 16))
+                rx = float(r.get("x", 0))
+                ry = float(r.get("y", 0))
+                rw = float(r.get("w", 0))
+                rh = float(r.get("h", 0))
+                objs.append((rx, rx + rw * 16, ry, max(16, rh * 16), tc, tc * 16))
         elif mode == "CRUMBLE":
             x, y = float(fp.get("x", 0)), float(fp.get("y", 150))
             objs.append((x, x + tc * 16, y, 16, tc, tc * 16))
@@ -529,11 +545,7 @@ def audit_repository(root: Path = ROOT, level_paths: list[Path] | None = None) -
     """Run full SNES hardware audit across assets, C budgets, and levels."""
     macros = read_c_budget_macros(root)
 
-    active_assets = sorted(
-        p for p in (root / "assets").rglob("*")
-        if p.is_file() and "unused" not in p.parts
-        and not any(part.startswith(".") for part in p.relative_to(root).parts)
-    )
+    active_assets = active_asset_paths(root)
     raw_asset_bytes = sum(p.stat().st_size for p in active_assets)
 
     png_cache: dict[str, dict] = {}

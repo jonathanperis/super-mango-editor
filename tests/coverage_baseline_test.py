@@ -77,9 +77,16 @@ def main() -> None:
         code, text = run(str(summary), "--baseline", str(baseline), "--tolerance", "2")
         assert code == 1 and "core/game_profile.c branch coverage 85.00%" in text, text
 
-        # Without --tolerance the same drop is reported, not failed.
+        # Without --tolerance the same drop is reported, not failed,
+        # UNLESS a new file violates --new-file-min-* floors (TW-17).
         code, text = run(str(summary), "--baseline", str(baseline))
         assert code == 0 and "report only" in text, text
+        baseline_floor = Path(tmp) / "floor_baseline.txt"
+        baseline_floor.write_text("levels/level_ref.c 100.00 100.00\n", encoding="utf-8")
+        err_buf = io.StringIO()
+        with contextlib.redirect_stderr(err_buf):
+            code, text = run(str(summary), "--baseline", str(baseline_floor), "--new-file-min-lines", "95")
+        assert code == 1 and "core/game_profile.c is new" in text, (code, text, err_buf.getvalue())
 
         # Total floors: lines 90.70 and branches 86.96 against 90 and 87.
         code, text = run(str(summary), "--baseline", str(baseline), "--min-lines", "90")

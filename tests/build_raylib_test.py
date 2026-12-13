@@ -8,7 +8,10 @@ that the build script runs before CMake.
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -141,6 +144,103 @@ def main() -> None:
         which.assert_called_once_with("emcmake")
     with patch.object(build_raylib.shutil, "which", return_value=None):
         expect_exit(build_raylib.resolve_emcmake, "missing emcmake must raise SystemExit")
+
+    # write_gamepad_mappings & main argument validation / cmake command assembly.
+    db_bytes = (
+        "# comment\n"
+        "03000000010000000100000001000000,PadA,a:b0,platform:Windows,\n"
+        "03000000020000000200000002000000,PadB,a:b0,platform:Mac OS X,\n"
+        "03000000030000000300000003000000,PadC,a:b0,platform:Linux,\n"
+    ).encode("utf-8")
+    db_sha = hashlib.sha256(db_bytes).hexdigest()
+    with tempfile.TemporaryDirectory() as tmp2:
+        root2 = Path(tmp2)
+        db_file = root2 / "vendor/raylib/gamecontrollerdb/gamecontrollerdb.txt"
+        db_file.parent.mkdir(parents=True)
+        db_file.write_bytes(db_bytes)
+        src_tree = root2 / TOP
+        glfw_src = src_tree / "src/external/glfw/src"
+        glfw_inc = src_tree / "src/external/glfw/include/GLFW"
+        glfw_src.mkdir(parents=True)
+        glfw_inc.mkdir(parents=True)
+        (glfw_inc / "glfw3.h").write_text("/* h */\n", encoding="utf-8")
+        (glfw_src / "mappings.h.in").write_text(
+            "@GLFW_WIN32_MAPPINGS@\n@GLFW_COCOA_MAPPINGS@\n@GLFW_LINUX_MAPPINGS@\n",
+            encoding="utf-8",
+        )
+        (glfw_src / "mappings.h").write_text("old\n", encoding="utf-8")
+        with patch.object(build_raylib, "ROOT", root2):
+            build_raylib.write_gamepad_mappings(src_tree, {"sha256": db_sha})
+            mapped = (glfw_src / "mappings.h").read_text(encoding="utf-8")
+            assert '"03000000010000000100000001000000,PadA,a:b0,platform:Windows,",' in mapped
+            assert '"03000000020000000200000002000000,PadB,a:b0,platform:Mac OS X,",' in mapped
+            assert '"03000000030000000300000003000000,PadC,a:b0,platform:Linux,",' in mapped
+            # Calling again leaves mappings.h identical.
+            build_raylib.write_gamepad_mappings(src_tree, {"sha256": db_sha})
+            expect_exit(lambda: build_raylib.write_gamepad_mappings(src_tree, {"sha256": "0" * 64}),
+                        "bad gamecontrollerdb checksum must fail")
+            # Reject quotes/backslashes inside mapping strings.
+            bad_db = b'03000000010000000100000001000000,"Bad",platform:Linux,\n'
+            db_file.write_bytes(bad_db)
+            expect_exit(
+                lambda: build_raylib.write_gamepad_mappings(src_tree, {"sha256": hashlib.sha256(bad_db).hexdigest()}),
+                "quote in mapping line must fail",
+            )
+
+        # main(): archive SHA mismatch, stale CMAKE_HOME_DIRECTORY wipe, and cmake flags.
+        db_file.write_bytes(db_bytes)
+        archive2 = root2 / "source.tar.gz"
+        def add_glfw_extras(pkg):
+            add_dir(pkg, TOP + "/src/external/glfw/include")
+            add_dir(pkg, TOP + "/src/external/glfw/include/GLFW")
+            add_file(pkg, TOP + "/src/external/glfw/include/GLFW/glfw3.h", "/* h */\n")
+            add_dir(pkg, TOP + "/src/external/glfw/src")
+            add_file(pkg, TOP + "/src/external/glfw/src/mappings.h.in",
+                     "@GLFW_WIN32_MAPPINGS@\n@GLFW_COCOA_MAPPINGS@\n@GLFW_LINUX_MAPPINGS@\n")
+            add_file(pkg, TOP + "/src/external/glfw/src/mappings.h", "old\n")
+        fake_archive(archive2, extra=add_glfw_extras)
+        arch_sha = hashlib.sha256(archive2.read_bytes()).hexdigest()
+        (root2 / "vendor/raylib/manifest.json").write_text(json.dumps({
+            "version": "6.2",
+            "commit": COMMIT,
+            "url": f"https://example.invalid/{COMMIT}",
+            "sha256": arch_sha,
+            "gamecontrollerdb": {"sha256": db_sha},
+        }), encoding="utf-8")
+        (root2 / "vendor/raylib/patches.json").write_text("{}", encoding="utf-8")
+        bdir = root2 / "bdir"
+        (bdir / "build").mkdir(parents=True)
+        (bdir / "build/CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:PATH=/tmp/raylib-{OLD_COMMIT}\n", encoding="utf-8")
+        (bdir / "build/stale.txt").write_text("stale\n", encoding="utf-8")
+
+        cmds = []
+        def fake_cmake(cmd, **kw):
+            cmds.append(cmd)
+            if len(cmd) >= 2 and cmd[1] == "--build":
+                (bdir / "build/raylib/include").mkdir(parents=True, exist_ok=True)
+        with (
+            patch.object(build_raylib, "ROOT", root2),
+            patch.object(build_raylib.subprocess, "run", side_effect=fake_cmake),
+            patch.object(sys, "argv", [
+                "build_raylib.py", "--build-dir", str(bdir), "--platform", "native",
+                "--mode", "debug", "--null-audio", "--sanitize", "--archive", str(archive2),
+            ]),
+        ):
+            build_raylib.main()
+        assert not (bdir / "build/stale.txt").exists(), "stale CMakeCache directory was not wiped"
+        assert "-DPLATFORM=Desktop" in cmds[0]
+        cflags_arg = next(a for a in cmds[0] if a.startswith("-DCMAKE_C_FLAGS="))
+        assert "-DMA_ENABLE_NULL" in cflags_arg and "-fsanitize=address,undefined" in cflags_arg
+
+        (root2 / "vendor/raylib/manifest.json").write_text(json.dumps({
+            "version": "6.2", "commit": COMMIT, "url": "https://example.invalid/wrong",
+            "sha256": arch_sha, "gamecontrollerdb": {"sha256": db_sha},
+        }), encoding="utf-8")
+        with (
+            patch.object(build_raylib, "ROOT", root2),
+            patch.object(sys, "argv", ["build_raylib.py", "--build-dir", str(bdir), "--archive", str(archive2)]),
+        ):
+            expect_exit(build_raylib.main, "mismatched url/commit in manifest must fail")
     print("build_raylib_test: ok")
 
 

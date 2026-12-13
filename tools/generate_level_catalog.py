@@ -56,7 +56,7 @@ def music_for(data: dict) -> str:
     """The music file the game plays: a level may still name an old WAV
     loop that loads as its QOA replacement (see loaded_music_path)."""
     value = data.get("music_path")
-    return loaded_music_path(value) if isinstance(value, str) else "—"
+    return loaded_music_path(value) if isinstance(value, str) and value else "—"
 
 
 def single_line_description(data: dict) -> str:

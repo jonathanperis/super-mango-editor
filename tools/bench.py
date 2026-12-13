@@ -116,8 +116,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--frames and --repeat must be at least 1")
     # Windows builds `super-mango.exe`, and CreateProcess only adds the
     # extension itself when the name has no directory part.
-    if not args.binary.exists() and args.binary.with_name(args.binary.name + ".exe").exists():
+    if not args.binary.is_file() and args.binary.with_name(args.binary.name + ".exe").is_file():
         args.binary = args.binary.with_name(args.binary.name + ".exe")
+    if not args.binary.is_file():
+        print(f"bench: binary missing: {args.binary}", file=sys.stderr)
+        return 1
 
     replay_dir = args.binary.resolve().parent / "bench-replays"
     replay_dir.mkdir(parents=True, exist_ok=True)

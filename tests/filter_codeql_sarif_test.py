@@ -43,6 +43,28 @@ def main() -> None:
         ("cpp/overflow", "out/raylib/build/raylib/include/raymath.h"),
         ("cpp/commented-out-code", ""),
     ], kept
+
+    # Null properties/locations/results, path normalization, rule.id & ruleIndex resolution (TW-14).
+    edge_sarif = {"runs": [{
+        "tool": {
+            "driver": {"rules": [
+                {"id": "cpp/null-props", "properties": None},
+                {"id": "cpp/drv-sec", "properties": {"tags": ["security"]}},
+            ]},
+            "extensions": [{"rules": [
+                {"id": "cpp/ext-sec", "properties": {"security-severity": 9.0, "tags": None}},
+            ]}],
+        },
+        "results": [
+            {"ruleId": "cpp/null-props", "locations": [{"physicalLocation": {"artifactLocation": {"uri": "vendor\\tomlc17\\..\\tomlc17\\tomlc17.c"}}}]},
+            {"rule": {"id": "cpp/null-props"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "file://./out/raylib/x.h"}}}]},
+            {"rule": None, "ruleIndex": 1, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "./vendor/tomlc17/tomlc17.c"}}}]},
+            {"rule": {"index": 0, "toolComponent": {"index": 0}}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "out/raylib/y.h"}}}]},
+        ],
+    }, {"tool": None, "results": None}]}
+    assert module.filter_sarif(edge_sarif) == 2
+    assert len(edge_sarif["runs"][0]["results"]) == 2
+    assert module.normalize_uri("file://./vendor\\a/../b.c") == "vendor/b.c"
     print("filter_codeql_sarif_test: ok")
 
 

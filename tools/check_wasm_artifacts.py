@@ -28,7 +28,18 @@ REQUIRED_ZIP = [f"super-mango-wasm/{name}" for name in WASM_FILES] + [
     "super-mango-wasm/LICENSE",
     "super-mango-wasm/THIRD_PARTY_NOTICES.md",
     "super-mango-wasm/licenses/tomlc17.txt",
+    "super-mango-wasm/licenses/raygui.txt",
+    "super-mango-wasm/licenses/raylib.txt",
+    "super-mango-wasm/licenses/raylib-dependencies/glfw.txt",
+    "super-mango-wasm/licenses/raylib-dependencies/sdl-gamecontrollerdb.txt",
 ]
+REPO_ZIP_PARITY = {
+    "super-mango-wasm/LICENSE": "LICENSE",
+    "super-mango-wasm/THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+    "super-mango-wasm/licenses/tomlc17.txt": "vendor/tomlc17/LICENSE",
+    "super-mango-wasm/licenses/raygui.txt": "vendor/raygui/LICENSE",
+    "super-mango-wasm/licenses/raylib-dependencies/sdl-gamecontrollerdb.txt": "vendor/raylib/gamecontrollerdb/LICENSE",
+}
 
 
 def display(path: Path) -> str:
@@ -195,7 +206,7 @@ def check_asset_version(html_path: Path) -> int:
     return 0
 
 
-def check_zip(zip_path: Path, required: bool) -> int:
+def check_zip(zip_path: Path, required: bool, out_dir: Path | None = None) -> int:
     if not zip_path.exists():
         if required:
             return fail(f"missing {display(zip_path)}")
@@ -204,8 +215,20 @@ def check_zip(zip_path: Path, required: bool) -> int:
     with zipfile.ZipFile(zip_path) as archive:
         names = set(archive.namelist())
         missing = [name for name in REQUIRED_ZIP if name not in names]
-    if missing:
-        return fail(f"{display(zip_path)} missing entries: {', '.join(missing)}")
+        if missing:
+            return fail(f"{display(zip_path)} missing entries: {', '.join(missing)}")
+        for name in REQUIRED_ZIP:
+            if archive.getinfo(name).file_size <= 0:
+                return fail(f"{display(zip_path)} has empty entry {name}")
+        if out_dir is not None:
+            for name in WASM_FILES:
+                entry = f"super-mango-wasm/{name}"
+                if archive.read(entry) != (out_dir / name).read_bytes():
+                    return fail(f"{display(zip_path)} entry {entry} differs from {display(out_dir / name)}")
+        for entry, repo_rel in REPO_ZIP_PARITY.items():
+            repo_file = ROOT / repo_rel
+            if repo_file.is_file() and archive.read(entry) != repo_file.read_bytes():
+                return fail(f"{display(zip_path)} entry {entry} differs from {repo_rel}")
     return 0
 
 
@@ -247,7 +270,7 @@ def main() -> int:
     rc = run_node_check(out_dir / "super-mango.js", out_dir / "super-mango.wasm")
     if rc != 0:
         return rc
-    rc = check_zip(zip_path, required=args.zip is not None)
+    rc = check_zip(zip_path, required=args.zip is not None, out_dir=out_dir)
     if rc != 0:
         return rc
 

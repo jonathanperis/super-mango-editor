@@ -38,7 +38,18 @@ DASHBOARD = "docs/src/components/home/Dashboard.astro"
 DEBUG_MARKER = "web/debug-boot.js"
 EXTERNS = "web/closure-externs.js"
 # Module properties Emscripten declares to Closure itself.
-EMSCRIPTEN_MODULE_NAMES = {"canvas"}
+EMSCRIPTEN_MODULE_NAMES = {
+    "arguments",
+    "callMain",
+    "canvas",
+    "locateFile",
+    "monitorRunDependencies",
+    "onAbort",
+    "onRuntimeInitialized",
+    "print",
+    "printErr",
+    "setStatus",
+}
 
 # What web/boot.js must contain, and why.
 BOOT_REQUIREMENTS = (
@@ -164,18 +175,114 @@ def marker_problems(marker: str) -> list[str]:
     return problems
 
 
+def _balanced_object_keys(text: str, open_brace: int) -> set[str]:
+    """Extract top-level property/method names from a JS object literal starting at `{`."""
+    keys: set[str] = set()
+    depth = 0
+    paren_depth = 0
+    bracket_depth = 0
+    i = open_brace
+    n = len(text)
+    expecting_key = True
+    while i < n:
+        ch = text[i]
+        if text.startswith("//", i):
+            nl = text.find("\n", i)
+            i = n if nl < 0 else nl + 1
+            continue
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            continue
+        if ch in "\"'`":
+            j = i + 1
+            while j < n and text[j] != ch:
+                j += 2 if text[j] == "\\" else 1
+            i = j + 1
+            continue
+        if ch == "{":
+            depth += 1
+            i += 1
+            continue
+        if ch == "}":
+            depth -= 1
+            i += 1
+            if depth == 0:
+                break
+            continue
+        if ch == "(":
+            paren_depth += 1
+            i += 1
+            continue
+        if ch == ")":
+            paren_depth = max(0, paren_depth - 1)
+            i += 1
+            continue
+        if ch == "[":
+            bracket_depth += 1
+            i += 1
+            continue
+        if ch == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+            i += 1
+            continue
+        if depth == 1 and paren_depth == 0 and bracket_depth == 0:
+            if ch == ",":
+                expecting_key = True
+                i += 1
+                continue
+            if expecting_key and (ch.isalpha() or ch in "_$"):
+                match = re.match(r"[A-Za-z_$][\w$]*", text[i:])
+                if match:
+                    keys.add(match.group(0))
+                    expecting_key = False
+                    i += len(match.group(0))
+                    continue
+        i += 1
+    return keys
+
+
+def _js_api_methods(script_text: str) -> set[str]:
+    """Extract exported SuperMango* API and returned control handle method names."""
+    names: set[str] = set()
+    for match in re.finditer(r"\b(?:const|var|let)\s+api\s*=\s*\{", script_text):
+        names.update(_balanced_object_keys(script_text, match.end() - 1))
+    for match in re.finditer(r"\breturn\s*\{", script_text):
+        names.update(_balanced_object_keys(script_text, match.end() - 1))
+    return names
+
+
 def shared_names(root: Path = ROOT) -> set[str]:
-    """Names Closure must not rename: Module.<name> read by the game's own
-    JavaScript (EM_JS bodies in src/), and the SuperMango* objects the
-    pre-js files in web/ (everything but the uncompiled boot scripts) put on
-    the window."""
-    names = set()
+    """Names Closure must not rename: Module/moduleConfig properties read or set
+    across C EM_JS, web/boot.js, and web/debug-boot.js, plus SuperMango* host
+    objects and their API methods."""
+    names: set[str] = set()
     for source in sorted((root / "src").rglob("*.c")):
-        names.update(re.findall(r"\bModule\.([A-Za-z_$][\w$]*)", source.read_text(encoding="utf-8")))
+        text = source.read_text(encoding="utf-8")
+        names.update(re.findall(r"\bModule\.([A-Za-z_$][\w$]*)", text))
+        for obj, method in re.findall(r"\b(SuperMango\w+)(?:\.([A-Za-z_$][\w$]*))?", text):
+            names.add(obj)
+            if method:
+                names.add(method)
+
+    for rel in (BOOT, DEBUG_MARKER):
+        path = root / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        names.update(re.findall(r"\b(?:moduleConfig|Module)\.([A-Za-z_$][\w$]*)", text))
+        for match in re.finditer(r"\bvar\s+moduleConfig\s*=\s*\{", text):
+            names.update(_balanced_object_keys(text, match.end() - 1))
+        for obj, method in re.findall(r"\b(SuperMango\w+)\.([A-Za-z_$][\w$]*)", text):
+            names.add(obj)
+            names.add(method)
+
     for script in sorted((root / "web").glob("*.js")):
         if script.name in {Path(BOOT).name, Path(DEBUG_MARKER).name, Path(EXTERNS).name}:
             continue
-        names.update(re.findall(r"\broot\.(SuperMango\w+)\s*=", script.read_text(encoding="utf-8")))
+        text = script.read_text(encoding="utf-8")
+        names.update(re.findall(r"\broot\.(SuperMango\w+)\s*=", text))
+        names.update(_js_api_methods(text))
     return names - EMSCRIPTEN_MODULE_NAMES
 
 

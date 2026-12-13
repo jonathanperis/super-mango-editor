@@ -51,9 +51,28 @@ def check_reproducible_zips(root):
             raise AssertionError("a malformed SOURCE_DATE_EPOCH was accepted")
 
 
+def _workflow_job(text: str, job_name: str) -> str:
+    """Return the indented YAML block for one job under `jobs:`."""
+    lines = text.splitlines(keepends=True)
+    header = f"  {job_name}:"
+    start = None
+    for idx, line in enumerate(lines):
+        if line.rstrip("\r\n") == header:
+            start = idx + 1
+            break
+    if start is None:
+        raise AssertionError(f"missing workflow job {job_name!r}")
+    body: list[str] = []
+    for line in lines[start:]:
+        stripped = line.lstrip(" ")
+        if line.strip() and not stripped.startswith("#") and len(line) - len(stripped) <= 2:
+            break
+        body.append(line)
+    return "".join(body)
+
+
 def main():
-    (ROOT / "out").mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="package-test-", dir=ROOT / "out") as temp:
+    with tempfile.TemporaryDirectory(prefix="package-test-") as temp:
         root = Path(temp)
         pin = json.loads((ROOT / "vendor/raylib/manifest.json").read_text(encoding="utf-8"))
         raylib_build = root / "raylib-build"
@@ -163,11 +182,11 @@ def main():
         assert "\n  workflow_run:" not in text, path.name          # trigger
         assert "github.event.workflow_run" not in text, path.name  # its payload
     build = (workflows / "build.yml").read_text(encoding="utf-8")
-    pages_build = build.split("  pages-build:", 1)[1].split("  pages-deploy:", 1)[0]
-    pages_deploy = build.split("  pages-deploy:", 1)[1].split("  live-site-check:", 1)[0]
+    pages_build = _workflow_job(build, "pages-build")
+    pages_deploy = _workflow_job(build, "pages-deploy")
     # The live check after the deploy only reads the published site: it runs
     # with the workflow's read-only token and never holds Pages/OIDC rights.
-    live_check = build.split("  live-site-check:", 1)[1]
+    live_check = _workflow_job(build, "live-site-check")
     assert "needs: pages-deploy" in live_check
     assert "permissions:" not in live_check
     assert "pages: write" not in live_check and "id-token: write" not in live_check

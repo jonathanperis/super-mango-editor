@@ -103,11 +103,15 @@ def main() -> None:
     # ── Closure externs: a shared name left off the list ─────────────────
     externs, makefile = read(contract.EXTERNS), read("Makefile")
     names = contract.shared_names()
-    for name in ("onGameEnded", "clearTouchInput", "SuperMangoKeyboard", "SuperMangoTouch"):
+    for name in ("onGameEnded", "clearTouchInput", "SuperMangoKeyboard", "SuperMangoTouch",
+                 "SuperMangoAudioUnlock", "mount", "clear", "setEnabled", "destroy",
+                 "bind", "install", "__superMangoDebug", "__superMangoMainStarted", "_game_web_input_touch"):
         assert name in names, f"shared_names() missed {name}: {sorted(names)}"
     assert "canvas" not in names, "Emscripten's own Module.canvas needs no extern"
     expect(contract.externs_problems(externs.replace("onGameEnded", "onGameOver"), names, makefile),
            "does not name `onGameEnded`")
+    expect(contract.externs_problems(externs.replace("mount:", "mountRenamed:"), names, makefile),
+           "does not name `mount`")
     expect(contract.externs_problems(externs, names, makefile.replace("--externs=web/closure-externs.js", "")),
            "does not pass --externs=web/closure-externs.js")
     print("web_boot_contract_test: ok")

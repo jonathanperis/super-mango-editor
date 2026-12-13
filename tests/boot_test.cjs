@@ -8,13 +8,32 @@ function target() {
     const handlers = new Map();
     return {
         handlers, attributes: {}, children: [], style: {},
-        addEventListener(name, fn, capture) { handlers.set(name, { fn, capture }); },
-        removeEventListener(name, fn) { if (handlers.get(name)?.fn === fn) handlers.delete(name); },
+        addEventListener(name, fn, capture) {
+            const list = handlers.get(name) || [];
+            const cap = Boolean(capture);
+            if (!list.some(entry => entry.fn === fn && entry.capture === cap)) {
+                list.push({ fn, capture: cap });
+            }
+            handlers.set(name, list);
+        },
+        removeEventListener(name, fn, capture) {
+            const list = handlers.get(name);
+            if (!list) return;
+            const cap = Boolean(capture);
+            const next = list.filter(entry => !(entry.fn === fn && entry.capture === cap));
+            if (next.length) handlers.set(name, next);
+            else handlers.delete(name);
+        },
         setAttribute(name, value) { this.attributes[name] = value; },
         appendChild(child) { this.children.push(child); child.parent = this; },
         remove() { this.parent.children = this.parent.children.filter(child => child !== this); this.removed = true; },
         focus(options) { this.focused = options; },
-        querySelector(selector) { return this.children.find(child => selector.includes(child.href)) || null; },
+        querySelectorAll(selector) {
+            if (selector.includes('rel="preload"')) {
+                return this.children.filter(child => child.rel === 'preload');
+            }
+            return [];
+        },
     };
 }
 
@@ -76,13 +95,18 @@ assert.equal(boot.statusText(null), '');
         '/super-mango-editor/super-mango.wasm?v=1a2b',
         '/super-mango-editor/super-mango.data?v=1a2b',
     ], 'prefixed sub-route preload and locateFile addresses must match');
+    // Selector-special characters in assetBase/assetQuery must not crash preload().
+    const special = page({ assetBase: '/a"b[c]/', assetQuery: '?v=1', injectScript: true });
+    boot.preload(special.document, '/a"b[c]/', '?v=1');
+    boot.preload(special.document, '/a"b[c]/', '?v=1');
+    assert.equal(special.head.children.length, 2);
 }
 
 // ── A normal start ────────────────────────────────────────────────────────
 {
     const p = page({ injectScript: true });
     assert.deepEqual(p.module.arguments, ['--level', 'levels/00_sandbox_01.toml']);
-    assert.equal(p.document.handlers.get('keydown').capture, true);
+    assert.equal(p.document.handlers.get('keydown')[0].capture, true);
     p.module.setStatus('Downloading data... (1/9)');
     p.module.setStatus('Downloading data... (2/9)');
     p.module.monitorRunDependencies(3);
@@ -95,6 +119,8 @@ assert.equal(boot.statusText(null), '');
     assert.equal(p.touch.root, 'touch-root');
     assert.equal(p.canvas.tabIndex, 0);
     assert.equal(p.canvas.focused.preventScroll, true);
+    assert.equal(p.events.some(event => event[0] === 'status' && event[1] === ''), false,
+        'loading status cleared before callMain() succeeded');
     p.runTimers();
     assert.deepEqual(p.module.mainArguments, ['--level', 'levels/00_sandbox_01.toml']);
     assert.equal(p.module.__superMangoMainStarted, true);
@@ -127,10 +153,20 @@ assert.equal(boot.statusText(null), '');
     assert.equal(both.module.mainArguments.filter(arg => arg === '--debug').length, 1);
 }
 
-// ── Keyboard scope ────────────────────────────────────────────────────────
+// ── Keyboard scope and capture-aware listener removal ─────────────────────
 {
     const p = page();
-    const keydown = p.document.handlers.get('keydown').fn;
+    const keydown = p.document.handlers.get('keydown')[0].fn;
+    let extra = 0;
+    const bubbleListener = () => { extra++; };
+    p.document.addEventListener('keydown', bubbleListener, false);
+    // Removing with wrong capture flag must NOT drop the listener.
+    p.document.removeEventListener('keydown', keydown, false);
+    assert.equal(p.document.handlers.get('keydown').length, 2);
+    p.document.removeEventListener('keydown', bubbleListener, true);
+    assert.equal(p.document.handlers.get('keydown').length, 2);
+    p.document.removeEventListener('keydown', bubbleListener, false);
+    assert.equal(p.document.handlers.get('keydown').length, 1);
     const press = fields => {
         const event = Object.assign({ prevented: false, stopped: false,
             preventDefault() { this.prevented = true; },
@@ -172,7 +208,7 @@ assert.equal(boot.statusText(null), '');
     // The page's own script tag (written by emcc) does not download.
     const p = page({ injectScript: false });
     assert.equal(p.body.children.length, 0, 'injectScript: false must not add a script tag');
-    const listener = p.document.handlers.get('error');
+    const listener = p.document.handlers.get('error')[0];
     assert.equal(listener.capture, true, 'resource errors do not bubble');
     listener.fn({ target: { tagName: 'LINK', src: '' } });
     listener.fn({ target: { tagName: 'SCRIPT', src: 'https://example.test/analytics.js' } });
@@ -187,7 +223,7 @@ assert.equal(boot.statusText(null), '');
     p.module.onRuntimeInitialized();
     p.runTimers();
     let prevented = false;
-    p.canvas.handlers.get('webglcontextlost').fn({ preventDefault() { prevented = true; } });
+    p.canvas.handlers.get('webglcontextlost')[0].fn({ preventDefault() { prevented = true; } });
     assert.equal(prevented, true);
     assert.deepEqual(p.events.at(-1), ['failure', 'WebGL context lost. Reload to continue.', true]);
     assert.equal(p.touch.enabled, false);
@@ -201,6 +237,7 @@ assert.equal(boot.statusText(null), '');
     refused.module.onRuntimeInitialized();
     refused.runTimers();
     assert.deepEqual(refused.events.at(-1), ['failure', 'Game startup failed. Reload to retry.', true]);
+    assert.equal(refused.events.some(event => event[0] === 'status' && event[1] === ''), false);
     assert.equal(refused.touch.enabled, false);
     const thrown = page({ logPrefix: '[test] ' });
     thrown.module.callMain = () => { throw new Error('boom'); };

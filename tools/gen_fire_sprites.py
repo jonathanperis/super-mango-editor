@@ -20,8 +20,12 @@ Output (13 sprites):
     foregrounds/  fog_fire_1, fog_fire_2, smoke
 """
 
-from PIL import Image
 import os
+import sys
+from pathlib import Path
+
+from optimize_pngs import encode_indexed_png
+from snes_budget import decode_png
 
 # Resolve paths relative to the repo root (the parent of tools/).
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -31,26 +35,42 @@ BG = os.path.join(BASE, "backgrounds")
 FG = os.path.join(BASE, "foregrounds")
 
 
+def write_indexed_png(dst, width, height, pixels):
+    """Write an indexed PNG using tools/optimize_pngs.py."""
+    encoded = encode_indexed_png(width, height, pixels)
+    if encoded is None:
+        raise ValueError(f"{os.path.basename(dst)}: cannot encode as indexed PNG")
+    Path(dst).write_bytes(encoded)
+
+
 def remap_colors(src, dst, cmap):
-    """Load a PNG, remap opaque pixel colors via RGB tuple lookup, save.
+    """Load a PNG, remap opaque pixel colors via RGB tuple lookup, save indexed PNG.
 
     Args:
         src:  path to source PNG
         dst:  path to output PNG
         cmap: dict mapping (R,G,B) → (R,G,B) for color replacement
     """
-    img = Image.open(src).convert("RGBA")
-    px = img.load()
-    w, h = img.size
-    for y in range(h):
-        for x in range(w):
-            r, g, b, a = px[x, y]
-            if a == 0:
-                continue
-            k = (r, g, b)
-            if k in cmap:
-                px[x, y] = cmap[k] + (a,)
-    img.save(dst)
+    w, h, pixels = decode_png(Path(src))
+    out_pixels = []
+    unmapped = set()
+    for r, g, b, a in pixels:
+        if a == 0:
+            out_pixels.append((0, 0, 0, 0))
+            continue
+        k = (r, g, b)
+        if k in cmap:
+            out_pixels.append(cmap[k] + (a,))
+        else:
+            unmapped.add(k)
+            out_pixels.append((r, g, b, a))
+    if unmapped:
+        colors = ", ".join(f"({r},{g},{b})" for r, g, b in sorted(unmapped))
+        print(
+            f"  WARNING: {os.path.basename(dst)} has {len(unmapped)} unmapped pixel color(s): {colors}",
+            file=sys.stderr,
+        )
+    write_indexed_png(dst, w, h, out_pixels)
     print(f"  {os.path.basename(dst)} ({w}x{h})")
 
 
@@ -63,13 +83,11 @@ def main():
     print("[Sky]")
 
     # sky_fire.png — deep fiery orange (replaces sky_blue #08A9FC)
-    Image.new("RGBA", (384, 216), (204, 68, 0, 255)).save(
-        os.path.join(BG, "sky_fire.png"))
+    write_indexed_png(os.path.join(BG, "sky_fire.png"), 384, 216, [(204, 68, 0, 255)] * (384 * 216))
     print("  sky_fire.png (384x216)")
 
     # sky_fire_lightened.png — brighter orange (replaces sky_blue_lightened #57B8FA)
-    Image.new("RGBA", (384, 216), (221, 85, 17, 255)).save(
-        os.path.join(BG, "sky_fire_lightened.png"))
+    write_indexed_png(os.path.join(BG, "sky_fire_lightened.png"), 384, 216, [(221, 85, 17, 255)] * (384 * 216))
     print("  sky_fire_lightened.png (384x216)")
 
     # ----------------------------------------------------------------

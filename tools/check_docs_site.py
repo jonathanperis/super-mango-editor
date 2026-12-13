@@ -12,9 +12,25 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from web_csp import CSP_META, problems as csp_problems  # noqa: E402
+from web_csp import (  # noqa: E402
+    CSP_META,
+    extract_csp_content,
+    inline_script_hashes,
+    parse_csp_directives,
+    problems as csp_problems,
+)
 SITE = "https://jonathanperis.dev/super-mango-editor/"
 OUT = ROOT / "docs/out"
+
+GA_SCRIPT_HOSTS = {"https://www.googletagmanager.com"}
+GA_CONNECT_HOSTS = {
+    "https://www.googletagmanager.com",
+    "https://www.google-analytics.com",
+    "https://*.google-analytics.com",
+    "https://*.analytics.google.com",
+}
+GA_IMG_HOSTS = {"https://www.googletagmanager.com", "https://www.google-analytics.com"}
+GA_SCRIPT_SRC_RE = re.compile(r"^https://www\.googletagmanager\.com/gtag/js\?id=G-[A-Z0-9]+$", re.I)
 
 
 class Page(HTMLParser):
@@ -22,6 +38,7 @@ class Page(HTMLParser):
         super().__init__()
         self.ids: set[str] = set()
         self.links: list[str] = []
+        self.scripts: list[dict[str, str]] = []
         self.meta: dict[str, str] = {}
         self.canonical = ""
         self.text: list[str] = []
@@ -34,6 +51,8 @@ class Page(HTMLParser):
         for key in ("href", "src"):
             if attrs.get(key):
                 self.links.append(attrs[key])
+        if tag == "script":
+            self.scripts.append(attrs)
         if tag == "meta":
             self.meta[attrs.get("name") or attrs.get("property", "")] = attrs.get("content", "")
         if tag == "link" and attrs.get("rel") == "canonical":
@@ -41,6 +60,87 @@ class Page(HTMLParser):
 
     def handle_data(self, data):
         self.text.append(data)
+
+
+def check_page_csp(
+    relative: str,
+    html: str,
+    page: Page,
+    *,
+    allow_wasm: bool,
+    allow_ga: bool,
+) -> list[str]:
+    """Validate strict parsed CSP directives and GA gating for one HTML page."""
+    failures: list[str] = []
+    has_ga_script = any(GA_SCRIPT_SRC_RE.match(s.get("src", "")) for s in page.scripts)
+    if has_ga_script and not allow_ga:
+        failures.append(f"{relative}: must not load Google Analytics script")
+
+    ga_allowed = allow_ga and has_ga_script
+    csp_errors = csp_problems(
+        html,
+        allow_wasm=allow_wasm,
+        extra_script_sources=GA_SCRIPT_HOSTS if ga_allowed else None,
+    )
+    for problem in csp_errors:
+        failures.append(f"{relative}: {problem}")
+        if relative == "index.html" and (
+            "'unsafe-inline'" in problem or "unexpected source" in problem or "missing script-src" in problem
+        ):
+            failures.append("index.html: CSP script-src must be 'self' plus inline script hashes only")
+
+    metas = CSP_META.findall(html)
+    if len(metas) != 1:
+        return failures
+
+    first_script = html.lower().find("<script")
+    if first_script >= 0 and html.find(metas[0]) > first_script:
+        failures.append(f"{relative}: CSP meta must precede every script")
+
+    policy = extract_csp_content(metas[0])
+    if policy is None:
+        return failures
+    directives = parse_csp_directives(policy)
+
+    if not ga_allowed and ("googletagmanager.com" in policy or "google-analytics.com" in policy):
+        failures.append(f"{relative}: CSP must not allow Google Analytics without a GA script")
+
+    expected_script = {"'self'"} | set(inline_script_hashes(html))
+    if allow_wasm:
+        expected_script.add("'wasm-unsafe-eval'")
+    if ga_allowed:
+        expected_script |= GA_SCRIPT_HOSTS
+    actual_script = set(directives.get("script-src", []))
+    if actual_script != expected_script:
+        msg = (
+            "CSP script-src must be 'self' plus inline script hashes only"
+            if relative == "index.html"
+            else f"CSP script-src tokens mismatch: got {sorted(actual_script)}, expected {sorted(expected_script)}"
+        )
+        if f"{relative}: {msg}" not in failures:
+            failures.append(f"{relative}: {msg}")
+
+    # Fonts are self-hosted; no style or font may come from another origin.
+    # Each directive has an exact allowlist, so a wildcard such as
+    # `font-src *` fails as surely as a named remote host does.
+    allowed_directives: dict[str, set[str]] = {
+        "default-src": {"'self'"},
+        "style-src": {"'self'", "'unsafe-inline'"},
+        "font-src": {"'self'"},
+        "connect-src": {"'self'"} | (GA_CONNECT_HOSTS if ga_allowed else set()),
+        "img-src": {"'self'", "data:", "blob:"} | (GA_IMG_HOSTS if ga_allowed else set()),
+        "media-src": {"'self'", "blob:"},
+        "object-src": {"'none'"},
+        "base-uri": {"'none'"},
+        "form-action": {"'none'"},
+    }
+    for directive, allowed in allowed_directives.items():
+        tokens = directives.get(directive)
+        if not tokens or set(tokens) - allowed:
+            failures.append(
+                f"{relative}: CSP {directive} may only list {' '.join(sorted(allowed))}"
+            )
+    return failures
 
 
 def check_site(out: Path) -> list[str]:
@@ -66,26 +166,9 @@ def check_site(out: Path) -> list[str]:
     # The home page hosts the game; docs/integrations/home-csp.mjs pins its
     # inline scripts. They must be hash-listed (never 'unsafe-inline'), every
     # script must come from this origin, and the policy must precede them.
-    home = (out / "index.html").read_text(encoding="utf-8")
-    failures += [f"index.html: {problem}" for problem in csp_problems(home)]
-    policy = CSP_META.findall(home)
-    script_src = re.search(r"script-src([^;\"]*)", policy[0]) if policy else None
-    if not script_src or "'unsafe-inline'" in script_src.group(1) or "http" in script_src.group(1):
-        failures.append("index.html: CSP script-src must be 'self' plus inline script hashes only")
-    elif home.find(policy[0]) > home.find("<script"):
-        failures.append("index.html: CSP meta must precede every script")
-    # Fonts are self-hosted; no style or font may come from another origin.
-    # Each directive has an exact allowlist, so a wildcard such as
-    # `font-src *` fails as surely as a named remote host does.
-    allowed_sources = {
-        "style-src": {"'self'", "'unsafe-inline'"},
-        "font-src": {"'self'"},
-    }
-    for directive, allowed in allowed_sources.items():
-        sources = re.search(rf"{directive}([^;\"]*)", policy[0]) if policy else None
-        if not sources or not sources.group(1).split() or set(sources.group(1).split()) - allowed:
-            failures.append(
-                f"index.html: CSP {directive} may only list {' '.join(sorted(allowed))} (fonts are self-hosted)")
+    home_path = out / "index.html"
+    home = home_path.read_text(encoding="utf-8")
+    failures.extend(check_page_csp("index.html", home, pages[home_path], allow_wasm=True, allow_ga=False))
 
     # No page or stylesheet may ask a font CDN for anything: every visitor's
     # browser would otherwise contact Google on each page view.
@@ -96,16 +179,15 @@ def check_site(out: Path) -> list[str]:
                 if host in text:
                     failures.append(f"{path.relative_to(out).as_posix()}: loads fonts from {host}; self-host them")
 
-    descriptions: set[str] = set()
-    for path, page in pages.items():
-        relative = path.relative_to(out).as_posix()
-        url = urljoin(SITE, relative.removesuffix("index.html"))
-        if page.canonical != url or page.meta.get("og:url") != url:
-            failures.append(f"{relative}: canonical/og:url must be {url}")
+    def check_page_links_and_meta(relative: str, url: str, page: Page, *, is_noindex: bool = False) -> None:
+        if not is_noindex:
+            if page.canonical != url or page.meta.get("og:url") != url:
+                failures.append(f"{relative}: canonical/og:url must be {url}")
         description = page.meta.get("description", "")
-        if not description or description in descriptions:
+        if not description or (not is_noindex and description in descriptions):
             failures.append(f"{relative}: missing or duplicate page description")
-        descriptions.add(description)
+        if not is_noindex:
+            descriptions.add(description)
         for key in ("og:description", "twitter:description"):
             if page.meta.get(key) != description:
                 failures.append(f"{relative}: {key} differs from page description")
@@ -124,6 +206,35 @@ def check_site(out: Path) -> list[str]:
             fragment = unquote(urlsplit(target_url).fragment)
             if fragment and target in pages and fragment not in pages[target].ids:
                 failures.append(f"{relative}: missing anchor {link}")
+
+    descriptions: set[str] = set()
+    for path, page in pages.items():
+        relative = path.relative_to(out).as_posix()
+        url = urljoin(SITE, relative.removesuffix("index.html"))
+        check_page_links_and_meta(relative, url, page, is_noindex=False)
+        if relative != "index.html":
+            doc_html = path.read_text(encoding="utf-8")
+            failures.extend(
+                check_page_csp(
+                    relative,
+                    doc_html,
+                    page,
+                    allow_wasm=False,
+                    allow_ga=relative.startswith("docs/"),
+                )
+            )
+
+    not_found_path = out / "404.html"
+    if not not_found_path.is_file():
+        failures.append("404.html: missing built 404 page")
+    else:
+        html_404 = not_found_path.read_text(encoding="utf-8")
+        page_404 = Page(html_404)
+        robots_tokens = {tok.strip().lower() for tok in page_404.meta.get("robots", "").split(",") if tok.strip()}
+        if "noindex" not in robots_tokens:
+            failures.append("404.html: missing noindex robots meta")
+        check_page_links_and_meta("404.html", urljoin(SITE, "404.html"), page_404, is_noindex=True)
+        failures.extend(check_page_csp("404.html", html_404, page_404, allow_wasm=False, allow_ga=False))
 
     expected_urls: set[str] = {SITE}
     for source in sorted((ROOT / "docs/wiki").glob("*.md")):
@@ -159,6 +270,9 @@ def check_site(out: Path) -> list[str]:
 
     for sitemap in sitemap_urls:
         check_sitemap(sitemap)
+    for forbidden in (urljoin(SITE, "404.html"), urljoin(SITE, "404/")):
+        if forbidden in indexed_urls:
+            failures.append(f"sitemap must exclude 404 page ({forbidden})")
     if indexed_urls != expected_urls:
         failures.append(f"sitemap route mismatch: missing={sorted(expected_urls - indexed_urls)}, extra={sorted(indexed_urls - expected_urls)}")
     return failures

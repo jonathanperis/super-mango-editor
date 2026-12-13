@@ -21,25 +21,77 @@
     }
 
     function install(view) {
-        function remove() {
+        let installed = false;
+        let disposed = false;
+        const watched = new Set();
+        const doc = view.document;
+
+        function attach() {
+            if (installed || disposed) return;
+            for (const type of EVENTS) view.addEventListener(type, onInput, true);
+            installed = true;
+        }
+        function detach() {
+            if (!installed) return;
             for (const type of EVENTS) view.removeEventListener(type, onInput, true);
+            installed = false;
+        }
+        function onStateChange(event) {
+            if (disposed) return;
+            const target = event && event.target;
+            if (target && target.state !== 'running') attach();
+            else finishIfRunning();
+        }
+        function watch(contexts) {
+            for (const context of contexts) {
+                if (context && !watched.has(context) && typeof context.addEventListener === 'function') {
+                    watched.add(context);
+                    context.addEventListener('statechange', onStateChange);
+                }
+            }
+        }
+        function remove() {
+            disposed = true;
+            detach();
+            if (doc && typeof doc.removeEventListener === 'function') {
+                doc.removeEventListener('visibilitychange', onVisibilityChange);
+            }
+            for (const context of watched) {
+                if (typeof context.removeEventListener === 'function') {
+                    context.removeEventListener('statechange', onStateChange);
+                }
+            }
+            watched.clear();
         }
         function finishIfRunning() {
+            if (disposed) return;
             const contexts = startedContexts(view.miniaudio);
-            if (contexts && contexts.every(context => context.state === 'running')) remove();
+            if (!contexts) return;
+            watch(contexts);
+            if (contexts.every(context => context.state === 'running')) detach();
+            else attach();
+        }
+        function onVisibilityChange() {
+            if (disposed || (doc && doc.hidden)) return;
+            finishIfRunning();
         }
         function onInput(event) {
             // Escape is not a user activation, so it cannot resume audio.
             if (event.type === 'keydown' && event.key === 'Escape') return;
             const contexts = startedContexts(view.miniaudio);
             if (!contexts) return;
+            watch(contexts);
             for (const context of contexts) {
                 if (context.state === 'running') continue;
-                context.resume().then(finishIfRunning, () => {});
+                Promise.resolve(context.resume()).then(finishIfRunning, () => {});
             }
             finishIfRunning();
         }
-        for (const type of EVENTS) view.addEventListener(type, onInput, true);
+        attach();
+        if (doc && typeof doc.addEventListener === 'function') {
+            doc.addEventListener('visibilitychange', onVisibilityChange);
+        }
+        finishIfRunning();
         return remove;
     }
 
