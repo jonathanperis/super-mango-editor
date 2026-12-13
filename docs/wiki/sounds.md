@@ -110,14 +110,14 @@ as an interaction, so it cannot start sound.
 | Project API | `sound_load`, `sound_play` | `asset_cache_music_acquire` (calls `music_load`), `music_play`, `music_update` |
 | Loading | Fully decoded into RAM | Decoded on demand from the backing file/resource |
 | Best for | Short, triggered sounds | Long looping tracks |
-| Simultaneous | One shared pool of eight independent raylib sound aliases | One active stream |
+| Simultaneous | One shared pool of seven independent raylib sound aliases | One active stream |
 | Volume | Sample/user volume multiplied by each voice's distance volume | Authored level volume multiplied by user volume/mute |
 
 Sound effects use raylib `LoadSound` and are fully decoded into memory. Music is selected
 by each level's `music_path` and loaded through `LoadMusicStream`. Native decoding can
 read incrementally from disk; WebAssembly preloads these files into its
 virtual filesystem, so streaming playback does not remove their download or
-backing-storage cost (QOA keeps it small: all twelve sounds take about 206 KiB,
+backing-storage cost (QOA keeps it small: all twelve sounds take about 80 KiB (81,816 bytes),
 down from 1 MiB as WAV). See [Asset Inventory](../asset-inventory/).
 
 ---

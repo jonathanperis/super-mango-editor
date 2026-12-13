@@ -8,9 +8,10 @@ import "../styles/home.css";
 ---
 
 <BaseLayout>
+    <a class="skip-link" href="#mainContent">Skip to main content</a>
     <Navbar />
     <Hero />
-    <main>
+    <main id="mainContent" tabindex="-1">
         <Dashboard />
     </main>
     <Footer />

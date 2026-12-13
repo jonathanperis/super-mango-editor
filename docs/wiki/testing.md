@@ -373,8 +373,6 @@ cannot replay a script.
 
 ## Fuzzing
 
-## Fuzzing
-
 Six harnesses feed untrusted text to the parsers the game and editor use
 (POSIX only):
 
@@ -604,7 +602,7 @@ units and owner/borrower contracts still need their existing regression checks.
 - the README's workflow trigger summary matches each workflow's `on:` block, and no page credits the drift check to the Docs workflow (only `build.yml` runs it);
 - the README prerequisites name Node.js (`make test` runs Node tests), and the README, `docs/README.md` and the Build System page quote the Node version CI uses (the `.node-version` file, which every workflow reads) in the form `renovate.json`'s Node manager rewrites, so a Node bump updates all four together;
 - every quoted raylib version (`raylib 6.2`, `raylib **6.2**`, the README's tech-stack row) in the manual, the READMEs, `PRODUCT.md`, `THIRD_PARTY_NOTICES.md` and `.specs/` matches `vendor/raylib/manifest.json`;
-- `docs/bun.lock` keeps Tailwind CSS and its Vite plugin on one major.minor line, and the docs toolchain paragraphs name the site's packages without quoting versions (the lock is the record, so a dependency bump needs no docs edit);
+- the docs toolchain paragraphs name the site's packages in `docs/package.json` without quoting versions (the lock is the record, so a dependency bump needs no docs edit);
 - every `tests/*.cjs` and `tests/*_test.py` file is run by a `make` target (`tests/docs_drift_unit_test.py` by `make docs-drift` itself; `tests/docs_checks_test.py` by `bun run check-site`), every such file the Makefile names exists, the README and `STATE.md` quote the right number of Node tests, and `STATE.md`, this page and the Build System page name each of them;
 - level, screen and lab counts in `PRODUCT.md`, the README and `.specs/project/` match `docs/src/generated/project.json` and `levels/`;
 - every render layer count ("N render layers", "N-layer order") in the manual, README, `PRODUCT.md` and `.specs/project/` matches the rows of the [render order table](../architecture/#render-order-back-to-front), numbered 1..N;
@@ -673,7 +671,7 @@ from urllib.request import Request, urlopen
 base = 'https://jonathanperis.dev/super-mango-editor/'
 for path, markers in {
     '': ['Super Mango', 'super-mango.js'],
-    'docs/': ['Builder Manual', 'Trace every wire'],
+    'docs/': ['The Super Mango manual', 'Sandbox School'],
     'super-mango.js': ['Module'],
 }.items():
     url = base + path

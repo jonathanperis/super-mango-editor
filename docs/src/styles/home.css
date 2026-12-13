@@ -193,9 +193,14 @@
 /* Size the screen so canvas + touch controls fit in the viewport, keeping
  * the engine's 4:3 shape (400x300 logical, shown at 800x600). */
 .game-viewport {
-    width: min(100%, 860px, max(200px, calc((100svh - 220px) * 4 / 3 + 20px)));
+    width: min(100%, 860px, max(320px, calc((100svh - 220px) * 4 / 3 + 20px)));
     margin-inline: auto;
     scroll-margin-top: 16px;
+}
+@media (orientation: landscape) and (max-height: 520px) {
+    .game-viewport {
+        width: min(100%, 720px, max(360px, calc((100svh - 120px) * 4 / 3 + 20px)));
+    }
 }
 .cabinet-screen {
     position: relative;
@@ -460,15 +465,20 @@
     body { font-size: 16px; }
     .top-bar { flex-direction: column; align-items: flex-start; }
     .scene { height: 340px; }
-    .title-logo .sprite { zoom: 0.6; }
+    .title-logo .sprite {
+        width: 256px;
+        height: 192px;
+        background-size: 256px 192px;
+    }
     .bob-4, .scene-bird { display: none; }
     .scene-player { left: 8%; }
     .dialog-box { margin: -40px 12px 0; padding: 20px; }
     .section { padding-top: 72px; padding-inline: 16px; }
     .play-section { padding-inline: 8px; }
     .cabinet-screen { padding: 6px; }
-    #game-status { inset: 6px; padding: 12px; gap: 6px; }
-    .cabinet-standby-note { display: none; }
+    #game-status { inset: 6px; padding: 10px; gap: 5px; }
+    .cabinet-standby-note { font-size: 0.85rem; line-height: 1.35; }
+    #play-btn { margin-top: 4px; padding: 0.55em 1.3em 0.6em; font-size: 1.25rem; }
     .hud-strip { grid-template-columns: 1fr; }
     .hud-strip li { border-top: 3px dashed var(--night-line); }
     .hud-strip li:first-child { border-top: none; }

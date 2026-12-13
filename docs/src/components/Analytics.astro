@@ -1,5 +1,8 @@
 ---
-const GA_ID = import.meta.env.PUBLIC_GA_ID;
+const GA_ID = String(import.meta.env.PUBLIC_GA_ID ?? '').trim();
+if (GA_ID && !/^G-[A-Z0-9]+$/i.test(GA_ID)) {
+  throw new Error(`Invalid PUBLIC_GA_ID "${GA_ID}": expected a GA4 measurement ID matching /^G-[A-Z0-9]+$/i`);
+}
 ---
 
 {GA_ID && (

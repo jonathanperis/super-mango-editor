@@ -303,6 +303,7 @@ explains the trade-off.
 #include "shared/graphics.h"            // Texture2D, RenderTexture2D, IntRect
 #include "shared/audio.h"               // MusicTrack pointer
 #include "game_assets.h"                // GameAssets: shared sprites and sounds
+#include "shared/asset_cache.h"         // AssetCache: GameState borrows the session's
 #include "game_fwd.h"                   // the GameState typedef name
 #include <stdint.h>                     // uint32_t, uint64_t fields
 #include "player/player.h"              // Player struct

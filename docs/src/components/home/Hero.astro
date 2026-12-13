@@ -10,6 +10,7 @@ import { art } from '@/lib/art';
 import facts from '../../generated/project.json';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const assetKiB = Math.round(facts.assetBytes / 1024);
 const sceneStyle = [
     `--sky:url("${art.sky.src}")`,
     `--clouds:url("${art.clouds.src}")`,
@@ -62,7 +63,7 @@ const sceneStyle = [
                 </a>
             </div>
             <p class="dialog-meta">
-                <span>C11</span><span>raylib 6</span><span>{facts.levels} levels</span><span>{facts.assetMiB} MB of art &amp; sound</span><span>MIT</span>
+                <span>C11</span><span>raylib 6.2</span><span>{facts.levels} levels</span><span>~{assetKiB} KiB of art &amp; sound</span><span>MIT</span>
             </p>
         </div>
     </div>

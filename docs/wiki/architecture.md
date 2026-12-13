@@ -188,7 +188,7 @@ game_frame(gs) {
                     → blue flames → fire flames → fish → faster fish → water
                     → spike blocks → axe traps → circular saws
                     → spiders → jumping spiders → birds → faster birds
-                    → player → fog → hud
+                    → time-trial ghost → player → fog → hud
                      → debug overlay/inspector → pause/game-over/completion → settings → present
 }
 ```

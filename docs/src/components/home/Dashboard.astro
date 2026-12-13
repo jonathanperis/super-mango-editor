@@ -38,7 +38,9 @@ if (/<\/?script|<!--/i.test(bootSource)) {
     throw new Error('web/boot.js must not contain script tags or HTML comment openers');
 }
 
-const loopExcerpt = sourceExcerpt('src/core/game_loop.c', gameLoopSource, 'int steps = game_inspector_steps', '\n\n    /* ---- 4. Render');
+const loopExcerpt = sourceExcerpt('src/core/game_loop.c', gameLoopSource, 'int steps = game_inspector_steps', '\n\n    double update_end');
+const assetKiB = Math.round(facts.assetBytes / 1024);
+const assetMB = (facts.assetBytes / 1_000_000).toFixed(2);
 
 const hud = [
     { sprite: art.lastStar, value: facts.levels, label: 'levels', note: `${facts.screens} screens to cross` },
@@ -89,7 +91,7 @@ const manualColumns = SECTION_CATEGORIES.map(category => ({
                 ></canvas>
                 <p id="game-status">
                     <span class="cabinet-standby" role="status" aria-live="polite">Ready when you are</span>
-                    <span class="cabinet-standby-note">The game downloads only when you press play: about {facts.assetMiB} MB of art and sound plus the engine.</span>
+                    <span class="cabinet-standby-note">The game downloads only when you press play: about {assetKiB} KiB ({assetMB} MB) of art and sound plus the engine.</span>
                     <button id="play-btn" type="button" data-start-game="play">&#9654; Play</button>
                     <button id="debug-btn" type="button" data-start-game="debug">Play with the debug inspector</button>
                 </p>
@@ -228,26 +230,41 @@ const manualColumns = SECTION_CATEGORIES.map(category => ({
     canvas?.addEventListener('contextmenu', (event) => event.preventDefault());
 
     let gameBooted = false;
+    let bootPending = false;
     let reloadRequired = false;
+    let lastDebug = false;
 
     // The game is not running. Bring the buttons back and say why. After
     // most failures only a reload helps; a failed download can be retried.
     function showFailure(message, needsReload) {
         gameBooted = false;
+        bootPending = false;
         reloadRequired = needsReload;
+        if (!statusEl || !playBtn) return;
         statusEl.style.display = '';
         if (statusMessage) statusMessage.textContent = message;
+        if (statusNote) statusNote.style.display = needsReload ? 'none' : '';
         playBtn.style.display = 'inline-block';
         playBtn.disabled = false;
         playBtn.textContent = needsReload ? 'Reload game' : 'Retry normal run';
-        if (debugBtn) { debugBtn.style.display = 'inline-block'; debugBtn.disabled = false; }
-        playBtn.focus();
+        if (debugBtn) {
+            if (needsReload) {
+                debugBtn.style.display = 'none';
+                debugBtn.disabled = true;
+            } else {
+                debugBtn.style.display = 'inline-block';
+                debugBtn.disabled = false;
+                debugBtn.textContent = lastDebug ? 'Retry debug run' : 'Play with the debug inspector';
+            }
+        }
+        (needsReload || !lastDebug || !debugBtn ? playBtn : debugBtn).focus();
     }
 
     function startGame(debug = false) {
         if (reloadRequired) { window.location.reload(); return; }
-        if (!canvas || !statusEl || !playBtn || gameBooted) return;
+        if (!canvas || !statusEl || !playBtn || gameBooted || bootPending) return;
         gameBooted = true;
+        lastDebug = Boolean(debug);
 
         playBtn.disabled = true;
         if (debugBtn) debugBtn.disabled = true;
@@ -270,6 +287,7 @@ const manualColumns = SECTION_CATEGORIES.map(category => ({
             injectScript: true,
             logPrefix: '[Super Mango] ',
             onStatus(text) {
+                if (!statusEl || !playBtn || !canvas) return;
                 if (!text) {
                     statusEl.style.display = 'none';
                     playBtn.style.display = 'none';
@@ -282,7 +300,7 @@ const manualColumns = SECTION_CATEGORIES.map(category => ({
             // Keep the game in view: when it starts, and when a touch
             // button is pressed after the page was scrolled.
             onRunning() { gameViewport?.scrollIntoView({block: 'start', behavior: 'instant'}); },
-            onTouch(action, pressed) {
+            onTouch(_action, pressed) {
                 if (pressed) gameViewport?.scrollIntoView({block: 'start', behavior: 'instant'});
             },
             onFailure: showFailure,
@@ -292,12 +310,20 @@ const manualColumns = SECTION_CATEGORIES.map(category => ({
     // Starting the two big downloads on the click lets them run during the
     // scroll and the script's own download (see preload in web/boot.js).
     function requestGameStart(debug = false) {
+        if (reloadRequired) { window.location.reload(); return; }
+        if (!canvas || !statusEl || !playBtn || gameBooted || bootPending) return;
+        bootPending = true;
+        playBtn.disabled = true;
+        if (debugBtn) debugBtn.disabled = true;
         const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         window.SuperMangoBoot.preload(document, gameAssetBase, gameAssetQuery);
         document.getElementById('play')?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
         // The script compiles the game on the main thread; give the smooth
         // scroll a moment to start first.
-        window.setTimeout(() => startGame(debug), 120);
+        window.setTimeout(() => {
+            bootPending = false;
+            startGame(debug);
+        }, 120);
     }
 
     document.querySelectorAll('[data-start-game]').forEach((control) => {
