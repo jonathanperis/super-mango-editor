@@ -43,6 +43,7 @@ Checks: >-
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
   -clang-analyzer-security.insecureAPI.strcpy,
   -clang-analyzer-optin.performance.Padding
-# Report problems in the project's own headers too, never in raylib's.
-HeaderFilterRegex: '/(src|tools)/'
+# Report problems in the project's own headers under src/ and tools/ too,
+# handling POSIX and Windows separators without matching parent checkout dirs.
+HeaderFilterRegex: '(^|[/\\])(src|tools)[/\\]([^/\\]+[/\\](\.\.[/\\]([^/\\]+[/\\])?)?)?[^/\\]+\.[ch]$'
 WarningsAsErrors: ''

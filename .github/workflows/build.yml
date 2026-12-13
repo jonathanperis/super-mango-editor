@@ -383,6 +383,10 @@ jobs:
         if: env.CODE_CHANGED != 'false' && (matrix.target == 'native' && runner.os != 'Windows')
         run: make validate-levels
 
+      - name: Syntax-check debugging labs (Linux / macOS)
+        if: env.CODE_CHANGED != 'false' && (matrix.target == 'native' && runner.os != 'Windows')
+        run: make labs-check
+
       - name: Build editor (Linux / macOS)
         if: env.CODE_CHANGED != 'false' && (matrix.target == 'native' && runner.os != 'Windows')
         run: make editor
@@ -418,6 +422,11 @@ jobs:
         if: env.CODE_CHANGED != 'false' && (runner.os == 'Windows')
         shell: msys2 {0}
         run: make validate-levels CC="$MANGO_CC"
+
+      - name: Syntax-check debugging labs (Windows)
+        if: env.CODE_CHANGED != 'false' && (runner.os == 'Windows')
+        shell: msys2 {0}
+        run: make labs-check CC="$MANGO_CC"
 
       - name: Build editor (Windows)
         if: env.CODE_CHANGED != 'false' && (runner.os == 'Windows')
@@ -745,6 +754,9 @@ jobs:
       - name: Validate levels (Windows clang)
         run: make validate-levels CC=clang
 
+      - name: Syntax-check debugging labs (Windows clang)
+        run: make labs-check CC=clang
+
       - name: Build editor with -Werror (Windows clang)
         run: make editor CC=clang
 
@@ -766,7 +778,7 @@ jobs:
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'mesa.7z'
           $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_VERSION/mesa3d-$env:MESA_VERSION-release-msvc.7z"
-          Invoke-WebRequest -Uri $url -OutFile $archive
+          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 5
           $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
           if ($hash -ne $env:MESA_SHA256) { throw "Mesa archive checksum mismatch: $hash" }
           $mesa = Join-Path $env:RUNNER_TEMP 'mesa'
@@ -814,7 +826,7 @@ jobs:
     name: Checksums and provenance
     # The same gates as the release job (minus provenance itself), so no
     # attestation is minted for archives that a failing gate keeps unpublished.
-    needs: [build, sanitizers]
+    needs: [docs-drift, build, sanitizers]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -855,13 +867,13 @@ jobs:
   # ────────────────────────────────────────────────────────────────────────────
   # RELEASE JOB
   # Runs only for explicit release events: pushed v* tags or manual dispatch.
-  # Waits for all build matrix legs, the sanitizers and the provenance job, then
-  # creates a GitHub Release with the standalone platform archives and
-  # SHA256SUMS attached.
+  # Waits for docs drift, all build matrix legs, the sanitizers and the
+  # provenance job, then creates a GitHub Release with the standalone platform
+  # archives and SHA256SUMS attached.
   # ────────────────────────────────────────────────────────────────────────────
   release:
     name: Create Release
-    needs: [build, sanitizers, provenance]
+    needs: [docs-drift, build, sanitizers, provenance]
     # Guard: skip normal branch pushes and PR checks. Publish only from v* tags
     # or an explicit manual workflow dispatch from the protected main branch.
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')

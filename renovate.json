@@ -61,6 +61,18 @@
       "autoReplaceStringTemplate": "\"version\": \"{{{newValue}}}\",\n  \"commit\": \"{{{newDigest}}}\",\n  \"url\": \"https://codeload.github.com/raysan5/raylib/tar.gz/{{{newDigest}}}\""
     },
     {
+      "description": "raygui source pin: the tag, its commit and the raw header URL built from that commit are rewritten together (tools/import_raygui_icons.py refuses a manifest where they disagree). The sha256 and generated raygui_icons.h need a manual update.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^vendor/raygui/manifest\\.json$/"],
+      "matchStrings": [
+        "\"version\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"commit\":\\s*\"(?<currentDigest>[0-9a-f]{40})\",\\s*\"url\":\\s*\"[^\"]*\""
+      ],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "raysan5/raygui",
+      "versioningTemplate": "loose",
+      "autoReplaceStringTemplate": "\"version\": \"{{{newValue}}}\",\n  \"commit\": \"{{{newDigest}}}\",\n  \"url\": \"https://raw.githubusercontent.com/raysan5/raygui/{{{newDigest}}}/src/raygui.h\""
+    },
+    {
       "description": "Vendored tomlc17 release. Renovate cannot re-import the sources and re-apply the project patches, so this only reports new releases on the Dependency Dashboard (see vendor/tomlc17/README.md).",
       "customType": "regex",
       "managerFilePatterns": ["/^vendor/tomlc17/README\\.md$/"],
@@ -110,6 +122,12 @@
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["raysan5/raylib"],
       "prBodyNotes": ["Update the pinned SHA-256 for the new archive before merging; the checksum check in CI fails until then."]
+    },
+    {
+      "description": "raygui bumps need a new SHA-256 in vendor/raygui/manifest.json and regenerated raygui_icons.h",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["raysan5/raygui"],
+      "prBodyNotes": ["Update the pinned SHA-256 in vendor/raygui/manifest.json and run `make raygui-icons` before merging."]
     },
     {
       "description": "tomlc17 is vendored with project patches: report new releases on the Dependency Dashboard only",

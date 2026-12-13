@@ -2,6 +2,8 @@
 # Make remains the application entry point; CMake builds the pinned dependency.
 # Native and web libraries have separate build directories and never use SDL.
 NODE ?= node
+UNAME_S := $(if $(filter Windows_NT,$(OS)),Windows_NT,$(shell uname -s))
+EXEEXT := $(if $(filter Windows_NT,$(OS)),.exe,)
 
 # A recipe that fails part-way can leave its target newer than its inputs:
 # emcc writes the HTML, then tools/web_csp.py fails to pin its CSP.  Make
@@ -30,7 +32,7 @@ MODE_FLAGS_debug = -g -O0
 ifeq ($(OS),Windows_NT)
 HARDEN_CFLAGS  =
 HARDEN_LDFLAGS =
-else ifeq ($(shell uname -s),Darwin)
+else ifeq ($(UNAME_S),Darwin)
 HARDEN_CFLAGS  = -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2
 HARDEN_LDFLAGS =
 else
@@ -53,7 +55,7 @@ endif
 # A folder name with a space in it would split the flag in two, so such a
 # checkout builds without it rather than failing.
 PATH_MAP_CFLAGS = $(if $(word 2,$(CURDIR)),,-ffile-prefix-map=$(CURDIR)=.)
-ifeq ($(shell uname -s),Darwin)
+ifeq ($(UNAME_S),Darwin)
 GC_CFLAGS  =
 GC_LDFLAGS = -Wl,-dead_strip
 else
@@ -66,7 +68,7 @@ MODE_FLAGS_release = -O2 $(HARDEN_CFLAGS) $(GC_CFLAGS) $(PATH_MAP_CFLAGS)
 # deprecates -s, so -Wl,-x drops the local (file-private) symbols instead,
 # while it links. That has to happen in the link: the ad-hoc signature is
 # made right after it, and a later strip would invalidate that signature.
-ifeq ($(shell uname -s),Darwin)
+ifeq ($(UNAME_S),Darwin)
 STRIP_LDFLAGS = -Wl,-x
 else
 STRIP_LDFLAGS = -s
@@ -79,7 +81,8 @@ CFLAGS  = -std=c11 -Wall -Wextra -Wpedantic -ffp-contract=off $(MODE_FLAGS_$(BUI
 # injected I/O failures); only test objects get it, never shipped binaries.
 TEST_CFLAGS = $(CFLAGS) $(if $(filter memory,$(RAYLIB_PLATFORM)),-DMANGO_MEMORY_TESTS,) \
               -DMANGO_TEST_OUTDIR='"$(OUTDIR)"' -DMANGO_TESTING
-LIBS    = $(RAYLIB_LIB) $(PLATFORM_LIBS) $(MODE_LDFLAGS_$(BUILD_MODE)) $(EXTRA_LDFLAGS)
+NON_RAYLIB_LDFLAGS = $(MODE_LDFLAGS_$(BUILD_MODE)) $(EXTRA_LDFLAGS)
+LIBS    = $(RAYLIB_LIB) $(PLATFORM_LIBS) $(NON_RAYLIB_LDFLAGS)
 # Every flag a compile or link recipe passes lives in a named variable that a
 # flag stamp records (see "Flag stamps" near the end), never as literal recipe
 # text: Make cannot see a flag edited inside a recipe, so nothing would rebuild.
@@ -95,6 +98,8 @@ RAYLIB_PLATFORM ?= native
 RAYLIB_LIB = $(RAYLIB_BUILD)/build/raylib/libraylib.a
 WEB_RAYLIB_BUILD = $(OUTDIR)/raylib-web
 WEB_RAYLIB_LIB = $(WEB_RAYLIB_BUILD)/build/raylib/libraylib.a
+FUZZ_RAYLIB_BUILD = $(OUTDIR)/fuzz-raylib
+FUZZ_RAYLIB_LIB = $(FUZZ_RAYLIB_BUILD)/build/raylib/libraylib.a
 # Optional shared, checksum-verified source archive (CI caches this one file
 # instead of downloading it once per build directory).
 RAYLIB_ARCHIVE ?=
@@ -102,7 +107,7 @@ RAYLIB_ARCHIVE_ARG = $(if $(RAYLIB_ARCHIVE),--archive "$(RAYLIB_ARCHIVE)",)
 RELEASE_RAYLIB_BUILD = $(if $(filter command line environment,$(origin RAYLIB_BUILD)),$(RAYLIB_BUILD),$(OUTDIR)/release/raylib)
 ifeq ($(OS),Windows_NT)
 PLATFORM_LIBS = -lopengl32 -lgdi32 -lwinmm -lshell32 -lole32 -lpsapi -lbcrypt -lm
-else ifeq ($(shell uname -s),Darwin)
+else ifeq ($(UNAME_S),Darwin)
 PLATFORM_LIBS = -framework OpenGL -framework Cocoa -framework IOKit -framework CoreAudio -framework CoreVideo -framework QuartzCore -lm
 else
 PLATFORM_LIBS = -lGL -lX11 -lpthread -ldl -lrt -lm
@@ -117,6 +122,7 @@ LINK_FLAGS_STAMP     = $(OBJDIR)/link-flags.txt
 FUZZ_FLAGS_STAMP     = $(OBJDIR)/fuzz-flags.txt
 RAYLIB_OPTIONS_STAMP = $(RAYLIB_BUILD)/make-options.txt
 WEB_RAYLIB_OPTIONS_STAMP = $(WEB_RAYLIB_BUILD)/make-options.txt
+FUZZ_RAYLIB_OPTIONS_STAMP = $(FUZZ_RAYLIB_BUILD)/make-options.txt
 WEB_OBJDIR           = $(OBJDIR)/web
 WEB_FLAGS_STAMP      = $(WEB_OBJDIR)/build-flags.txt
 WEB_LINK_FLAGS_STAMP = $(WEB_OBJDIR)/link-flags.txt
@@ -126,17 +132,17 @@ PLATFORM_LIBS = -lshell32 -lole32 -lpsapi -lwinmm -lbcrypt -lm
 else
 PLATFORM_LIBS = -lm -lpthread
 endif
-ifneq ($(filter release dist-native,$(MAKECMDGOALS)),)
+ifneq ($(filter release dist-native,$(MAKECMDGOALS))$(if $(filter release,$(BUILD_MODE)),$(filter builder,$(MAKECMDGOALS)),),)
 $(error Memory is a test backend; native releases require RAYLIB_PLATFORM=native)
 endif
 endif
 ifeq ($(RAYLIB_AUDIO),null)
-ifneq ($(filter release dist-native,$(MAKECMDGOALS)),)
+ifneq ($(filter release dist-native,$(MAKECMDGOALS))$(if $(filter release,$(BUILD_MODE)),$(filter builder,$(MAKECMDGOALS)),),)
 $(error RAYLIB_AUDIO=null is a test build; native releases need a real audio device)
 endif
 endif
 DISTDIR = dist
-TARGET  = $(OUTDIR)/super-mango
+TARGET  = $(OUTDIR)/super-mango$(EXEEXT)
 SRCDIR  = src
 SRCS    = $(wildcard $(SRCDIR)/*.c) \
           $(wildcard $(SRCDIR)/collectibles/*.c) \
@@ -176,18 +182,18 @@ EDITOR_SRCS   = $(wildcard $(EDITOR_DIR)/*.c) $(wildcard $(SHARED_DIR)/*.c) $(VE
                 src/input/input_backend.c
 EDITOR_OBJS   = $(patsubst %.c,$(OBJDIR)/%.o,$(EDITOR_SRCS))
 EDITOR_DEPS   = $(EDITOR_OBJS:.o=.d)
-EDITOR_TARGET = $(OUTDIR)/super-mango-editor
+EDITOR_TARGET = $(OUTDIR)/super-mango-editor$(EXEEXT)
 EDITOR_LIBS   = $(LIBS)
-TEST_TARGETS  = $(OUTDIR)/level-serializer-test $(OUTDIR)/level-validate-test \
-                 $(OUTDIR)/runtime-load-test \
-                 $(OUTDIR)/rail-test $(OUTDIR)/entity-utils-test \
-                 $(OUTDIR)/collision-test $(OUTDIR)/phase-transition-test \
-                 $(OUTDIR)/editor-validation-test $(OUTDIR)/editor-undo-recovery-test \
-                 $(OUTDIR)/gameplay-damage-test $(OUTDIR)/gameplay-config-test \
-                 $(OUTDIR)/gameplay-score-test \
-                 $(OUTDIR)/game-overlay-test $(OUTDIR)/game-events-test \
-                 $(OUTDIR)/session-test $(OUTDIR)/game-checkpoint-test \
-                 $(OUTDIR)/gameplay-mechanics-test $(OUTDIR)/editor-ui-test
+TEST_TARGETS  = $(OUTDIR)/level-serializer-test$(EXEEXT) $(OUTDIR)/level-validate-test$(EXEEXT) \
+                 $(OUTDIR)/runtime-load-test$(EXEEXT) \
+                 $(OUTDIR)/rail-test$(EXEEXT) $(OUTDIR)/entity-utils-test$(EXEEXT) \
+                 $(OUTDIR)/collision-test$(EXEEXT) $(OUTDIR)/phase-transition-test$(EXEEXT) \
+                 $(OUTDIR)/editor-validation-test$(EXEEXT) $(OUTDIR)/editor-undo-recovery-test$(EXEEXT) \
+                 $(OUTDIR)/gameplay-damage-test$(EXEEXT) $(OUTDIR)/gameplay-config-test$(EXEEXT) \
+                 $(OUTDIR)/gameplay-score-test$(EXEEXT) \
+                 $(OUTDIR)/game-overlay-test$(EXEEXT) $(OUTDIR)/game-events-test$(EXEEXT) \
+                 $(OUTDIR)/session-test$(EXEEXT) $(OUTDIR)/game-checkpoint-test$(EXEEXT) \
+                 $(OUTDIR)/gameplay-mechanics-test$(EXEEXT) $(OUTDIR)/editor-ui-test$(EXEEXT)
 LEVEL_FILES   = $(wildcard levels/*.toml) $(wildcard levels/labs/*.toml)
 SMOKE_LEVELS  = $(LEVEL_FILES)
 SMOKE_FRAMES  ?= 5
@@ -277,7 +283,7 @@ SANITIZE_CFLAGS     = -fsanitize=address,undefined -fno-sanitize-recover=undefin
 SANITIZE_LDFLAGS    = -fsanitize=address,undefined
 SANITIZE_ENV        = UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1$${UBSAN_OPTIONS:+:$$UBSAN_OPTIONS}"
 
-.PHONY: all clean run run-debug run-level run-level-debug web editor run-editor test validate-levels web-host-contract level-catalog overlay-snapshots module-graph docs-drift roadmap-quality smoke scripted-smoke sanitize sanitize-smoke dist-native dist-wasm compile-commands
+.PHONY: all clean run run-debug run-level run-level-debug web editor run-editor test validate-levels web-host-contract level-catalog overlay-snapshots module-graph docs-drift roadmap-quality labs-check smoke scripted-smoke sanitize sanitize-smoke dist-native dist-wasm compile-commands
 
 all: $(OUTDIR) $(TARGET) ## Build: Compile the game into OUTDIR (default target)
 
@@ -293,8 +299,11 @@ RAYLIB_INPUTS = vendor/raylib/manifest.json vendor/raylib/patches.json tools/bui
 RAYLIB_OPTIONS = --platform $(RAYLIB_PLATFORM) --cc "$(CC)" --mode $(BUILD_MODE) \
                  $(if $(findstring -fsanitize,$(CFLAGS)),--sanitize,) $(if $(filter null,$(RAYLIB_AUDIO)),--null-audio,)
 WEB_RAYLIB_OPTIONS = --platform web --mode release
+FUZZ_RAYLIB_OPTIONS = --platform $(RAYLIB_PLATFORM) --cc "$(FUZZ_CC)" --mode debug --sanitize \
+                      $(if $(filter null,$(RAYLIB_AUDIO)),--null-audio,)
 RAYLIB_DONE = $(RAYLIB_BUILD)/build-done.stamp
 WEB_RAYLIB_DONE = $(WEB_RAYLIB_BUILD)/build-done.stamp
+FUZZ_RAYLIB_DONE = $(FUZZ_RAYLIB_BUILD)/build-done.stamp
 
 # mark_raylib_done touches the "done" file, then, when the library ($(1)) is
 # newer than every input, gives the done file the library's own timestamp.
@@ -313,11 +322,16 @@ $(WEB_RAYLIB_DONE): $(RAYLIB_INPUTS) $(WEB_RAYLIB_OPTIONS_STAMP) $(if $(wildcard
 	python3 tools/build_raylib.py --build-dir "$(WEB_RAYLIB_BUILD)" $(WEB_RAYLIB_OPTIONS) $(RAYLIB_ARCHIVE_ARG)
 	$(call mark_raylib_done,$(WEB_RAYLIB_LIB))
 
+$(FUZZ_RAYLIB_DONE): $(RAYLIB_INPUTS) $(FUZZ_RAYLIB_OPTIONS_STAMP) $(if $(wildcard $(FUZZ_RAYLIB_LIB)),,FORCE)
+	python3 tools/build_raylib.py --build-dir "$(FUZZ_RAYLIB_BUILD)" $(FUZZ_RAYLIB_OPTIONS) $(RAYLIB_ARCHIVE_ARG)
+	$(call mark_raylib_done,$(FUZZ_RAYLIB_LIB))
+
 # The libraries are made by the rules above; these empty recipes (the ";")
 # only tell Make so. Make re-reads a library's timestamp afterwards, so its
 # users rebuild only if CMake actually rewrote it.
 $(RAYLIB_LIB): $(RAYLIB_DONE) ;
 $(WEB_RAYLIB_LIB): $(WEB_RAYLIB_DONE) ;
+$(FUZZ_RAYLIB_LIB): $(FUZZ_RAYLIB_DONE) ;
 
 # CI keys its compiled-raylib caches on this text: the option definitions as
 # written, not their per-run values (the compiler is fingerprinted separately).
@@ -326,7 +340,7 @@ $(WEB_RAYLIB_LIB): $(WEB_RAYLIB_DONE) ;
 # when the options a run passes differ from the ones it was built with.
 .PHONY: raylib-options
 raylib-options:
-	@printf '%s\n' $(call shell_quote,$(value RAYLIB_OPTIONS)) $(call shell_quote,$(value WEB_RAYLIB_OPTIONS))
+	@printf '%s\n' $(call shell_quote,$(value RAYLIB_OPTIONS)) $(call shell_quote,$(value WEB_RAYLIB_OPTIONS)) $(call shell_quote,$(value FUZZ_RAYLIB_OPTIONS))
 
 $(OUTDIR):
 	mkdir -p $(OUTDIR) $(OBJDIR) $(OBJDIR)/tests
@@ -334,7 +348,7 @@ $(OUTDIR):
 $(TARGET): $(OBJS) | $(OUTDIR)
 	$(CC) $(CFLAGS) -o $@ $(filter %.o,$^) $(LIBS)
 ifeq ($(OS),Windows_NT)
-else ifeq ($(shell uname -s),Darwin)
+else ifeq ($(UNAME_S),Darwin)
 	codesign --force --sign - $@
 endif
 
@@ -372,7 +386,7 @@ editor: $(OUTDIR) $(EDITOR_TARGET) ## Build: Compile the level editor into OUTDI
 $(EDITOR_TARGET): $(EDITOR_OBJS) | $(OUTDIR)
 	$(CC) $(CFLAGS) -o $@ $(filter %.o,$^) $(EDITOR_LIBS)
 ifeq ($(OS),Windows_NT)
-else ifeq ($(shell uname -s),Darwin)
+else ifeq ($(UNAME_S),Darwin)
 	codesign --force --sign - $@
 endif
 
@@ -392,6 +406,7 @@ release: ## Build: Game and editor, optimized and hardened, in OUTDIR/release
 
 -include $(EDITOR_DEPS)
 -include $(TEST_DEPS)
+-include $(TEST_SOURCE_DIR)/parser_allocation_test.d
 
 # ── Tests ────────────────────────────────────────────────────────────
 # Adding a native test takes one name in TEST_TARGETS (near the top) and, when
@@ -400,9 +415,11 @@ release: ## Build: Game and editor, optimized and hardened, in OUTDIR/release
 # there are generated from TEST_TARGETS.
 #
 # TEST_ENV_<program> is extra environment for one program's run line. These
-# two open a real window on the desktop backend (MANGO_TEST_WINDOW=1); the
+# four open a real window on the desktop backend (MANGO_TEST_WINDOW=1); the
 # others never need one.
 TEST_ENV_editor-validation-test = MANGO_TEST_WINDOW=1
+TEST_ENV_gameplay-mechanics-test = MANGO_TEST_WINDOW=1
+TEST_ENV_runtime-load-test = MANGO_TEST_WINDOW=1
 TEST_ENV_session-test = MANGO_TEST_WINDOW=1
 # A variable holding one line break. $(foreach) joins its results with
 # spaces; ending each result with this makes every test its own recipe
@@ -411,7 +428,7 @@ define newline
 
 
 endef
-run_native_test = $(strip $(TEST_ENV_$(notdir $(1))) $(RUN_PREFIX) "$(abspath $(1))")
+run_native_test = $(strip $(TEST_ENV_$(notdir $(basename $(1)))) $(RUN_PREFIX) "$(abspath $(1))")
 # Python tests of the build and docs tools. They need no compiler, window or
 # network. tools/check_docs_drift.py compares this list (and NODE_TESTS
 # below) with the files in tests/ and with the counts the docs quote.
@@ -431,8 +448,8 @@ test: test-native web-host-contract parser-encoding-probe ## Test: Native test b
 	$(foreach script,$(PYTHON_TESTS),python3 $(script)$(newline))
 
 $(TEST_TARGETS): | $(OUTDIR)
-$(filter-out $(OUTDIR)/session-test $(OUTDIR)/game-events-test,$(TEST_TARGETS)): $(PLATFORM_OBJS)
-$(OUTDIR)/game-events-test: $(filter-out $(OBJDIR)/src/input/input_backend.o,$(PLATFORM_OBJS)) $(TEST_INPUT_BACKEND_OBJ) $(TEST_SOURCE_DIR)/input_backend_test.o
+$(filter-out $(OUTDIR)/session-test$(EXEEXT) $(OUTDIR)/game-events-test$(EXEEXT),$(TEST_TARGETS)): $(PLATFORM_OBJS)
+$(OUTDIR)/game-events-test$(EXEEXT): $(filter-out $(OBJDIR)/src/input/input_backend.o,$(PLATFORM_OBJS)) $(TEST_INPUT_BACKEND_OBJ) $(TEST_SOURCE_DIR)/input_backend_test.o
 # A rebuilt dependency must refresh consumers and relink executables. Exported
 # headers retain upstream timestamps, so header mtimes alone are insufficient.
 # The flag stamps recompile the objects whose compile flags changed (game and
@@ -453,14 +470,14 @@ RENDER_SNAPSHOT_CASES_editor-ui-test = side_panels_match_their_snapshot
 .PHONY: render-snapshots-update replay-state-update
 # The cross-platform replay check (tests/fixtures/determinism/): record the
 # state the committed replay ends in, after an intended simulation change.
-replay-state-update: $(OUTDIR)/gameplay-mechanics-test ## Generate: Re-record tests/fixtures/determinism/expected_state.txt
-	MANGO_REPLAY_STATE_UPDATE=1 $(RUN_PREFIX) "$(abspath $(OUTDIR))/gameplay-mechanics-test" \
+replay-state-update: $(OUTDIR)/gameplay-mechanics-test$(EXEEXT) ## Generate: Re-record tests/fixtures/determinism/expected_state.txt
+	MANGO_REPLAY_STATE_UPDATE=1 $(RUN_PREFIX) "$(abspath $(OUTDIR))/gameplay-mechanics-test$(EXEEXT)" \
 		--case committed_replay_reaches_the_recorded_state
 ifeq ($(RAYLIB_PLATFORM),memory)
-render-snapshots-update: $(OUTDIR)/gameplay-mechanics-test $(OUTDIR)/editor-ui-test ## Generate: Re-record the render snapshots in tests/snapshots/
+render-snapshots-update: $(OUTDIR)/gameplay-mechanics-test$(EXEEXT) $(OUTDIR)/editor-ui-test$(EXEEXT) ## Generate: Re-record the render snapshots in tests/snapshots/
 	rm -rf "$(OUTDIR)/snapshots"
 	$(foreach program,gameplay-mechanics-test editor-ui-test,MANGO_SNAPSHOT_UPDATE=1 $(RUN_PREFIX) \
-		"$(abspath $(OUTDIR))/$(program)" $(addprefix --case ,$(RENDER_SNAPSHOT_CASES_$(program)))$(newline))
+		"$(abspath $(OUTDIR))/$(program)$(EXEEXT)" $(addprefix --case ,$(RENDER_SNAPSHOT_CASES_$(program)))$(newline))
 	python3 tools/render_snapshots.py "$(OUTDIR)/snapshots" tests/snapshots
 else
 render-snapshots-update:
@@ -469,12 +486,13 @@ endif
 
 # Extra standalone parser probes; keep the 18-regression-binary inventory above.
 .PHONY: parser-allocation-probe parser-encoding-probe
-parser-allocation-probe: $(OUTDIR)/parser-allocation-probe
+parser-allocation-probe: $(OUTDIR)/parser-allocation-probe$(EXEEXT)
 	$(RUN_PREFIX) "$(abspath $<)"
 
-$(OUTDIR)/parser-allocation-probe: tests/parser_allocation_test.c $(VENDOR_DIR)/tomlc17.c $(VENDOR_DIR)/tomlc17.h \
+$(OUTDIR)/parser-allocation-probe$(EXEEXT): tests/parser_allocation_test.c $(VENDOR_DIR)/tomlc17.c $(VENDOR_DIR)/tomlc17.h \
 		$(TEST_FLAGS_STAMP) $(LINK_FLAGS_STAMP) | $(OUTDIR)
-	$(CC) $(TEST_CFLAGS) -o $@ $< $(MATH_LIBS)
+	@mkdir -p $(TEST_SOURCE_DIR)
+	$(CC) $(TEST_CFLAGS) -MMD -MP -MF $(TEST_SOURCE_DIR)/parser_allocation_test.d -o $@ $< $(NON_RAYLIB_LDFLAGS) $(MATH_LIBS)
 
 parser-encoding-probe:
 	python3 tests/parser_validator_test.py
@@ -483,7 +501,7 @@ parser-encoding-probe:
 # truth, no window needed); the Python script adds the cross-file checks a
 # single level cannot make: assets and next_phase targets exist, and the
 # campaign manifest chains. The checker reuses the game's objects in $(OBJDIR).
-LEVEL_CHECK = $(OUTDIR)/level-check
+LEVEL_CHECK = $(OUTDIR)/level-check$(EXEEXT)
 LEVEL_CHECK_OBJS = $(filter $(OBJDIR)/$(SHARED_DIR)/serializer%.o,$(OBJS)) \
                    $(OBJDIR)/$(SHARED_DIR)/platform.o \
                    $(OBJDIR)/$(SRCDIR)/levels/level_validate.o \
@@ -495,7 +513,7 @@ validate-levels: $(LEVEL_CHECK) ## Check: Every level, the campaign manifest and
 	python3 tests/schema_parity_test.py "$(abspath $(LEVEL_CHECK))"
 
 $(LEVEL_CHECK): $(TOOL_OBJS) $(LEVEL_CHECK_OBJS) $(LINK_FLAGS_STAMP) | $(OUTDIR)
-	$(CC) $(CFLAGS) -o $@ $(filter %.o,$^) $(MATH_LIBS)
+	$(CC) $(CFLAGS) -o $@ $(filter %.o,$^) $(NON_RAYLIB_LDFLAGS) $(MATH_LIBS)
 
 $(OBJDIR)/tools/%.o: tools/%.c | $(OUTDIR)
 	@mkdir -p $(@D)
@@ -591,6 +609,10 @@ docs-drift: ## Check: Generated docs, sounds and manual facts match the code
 roadmap-quality: ## Check: Roadmap entries are complete
 	python3 tools/check_roadmap_quality.py
 
+LAB_SRCS = $(wildcard labs/debugging/*.c)
+labs-check: ## Check: Syntax-check standalone debugging lab C files
+	$(foreach src,$(LAB_SRCS),$(CC) $(CFLAGS) $(PROJECT_INCLUDES) -fsyntax-only "$(src)"$(newline))
+
 .PHONY: content-inventory asset-budget snes-budget optimize-pngs
 content-inventory: ## Generate: Asset inventory page and docs project facts
 	python3 tools/content_inventory.py
@@ -619,7 +641,7 @@ BENCH_CHECK ?=
 .PHONY: bench
 bench: ## Test: Time update and drawing per campaign level, headless (BENCH_CHECK=1 checks budgets)
 	$(MAKE) all OUTDIR="$(BENCH_OUTDIR)" RAYLIB_PLATFORM=memory BUILD_MODE=release
-	python3 tools/bench.py --binary "$(BENCH_OUTDIR)/super-mango" --frames $(BENCH_FRAMES) \
+	python3 tools/bench.py --binary "$(BENCH_OUTDIR)/super-mango$(EXEEXT)" --frames $(BENCH_FRAMES) \
 		--repeat $(BENCH_REPEAT) $(if $(BENCH_CHECK),--check,)
 
 smoke: all editor ## Test: Boot every level and the editor for SMOKE_FRAMES frames
@@ -648,7 +670,7 @@ sanitize-smoke: ## Test: smoke under ASan/UBSan in OUTDIR-sanitize
 # summary.  Reuses the already-built raylib; vendor and test code are hidden.
 COVERAGE_OUTDIR = $(OUTDIR)/coverage
 COVERAGE_FLAGS = -fprofile-instr-generate -fcoverage-mapping
-ifeq ($(shell uname -s),Darwin)
+ifeq ($(UNAME_S),Darwin)
 LLVM_PROFDATA ?= xcrun llvm-profdata
 LLVM_COV ?= xcrun llvm-cov
 else
@@ -656,8 +678,8 @@ LLVM_PROFDATA ?= llvm-profdata
 LLVM_COV ?= llvm-cov
 endif
 COVERAGE_BINS = $(patsubst $(OUTDIR)/%,$(COVERAGE_OUTDIR)/%,$(TEST_TARGETS)) \
-                $(COVERAGE_OUTDIR)/parser-allocation-probe
-COVERAGE_IGNORE = '(^|/)(vendor|tests|out)/'
+                $(COVERAGE_OUTDIR)/parser-allocation-probe$(EXEEXT)
+COVERAGE_IGNORE = '(^|/)(vendor|tests|$(patsubst %/,%,$(OUTDIR))|$(patsubst %/,%,$(RAYLIB_BUILD)))/'
 # Optional floors for the TOTAL line and branch coverage, in percent (CI sets
 # both). Empty means "report only". The summary is also kept in summary.txt
 # for CI.
@@ -732,11 +754,13 @@ mutate: ## Test: Mutation testing of collision and level parsing (slow; MUTATE_A
 # search; Apple clang lacks libFuzzer, so
 # point FUZZ_CC at Homebrew LLVM or a Linux clang.  Both honour
 # EXTRA_CFLAGS, so CI's -Werror covers the harnesses under `make sanitize`.
-FUZZ_FLAGS = -std=c11 -g -O1 -Wall -Wextra -Wpedantic $(PROJECT_INCLUDES) \
-             -I$(RAYLIB_BUILD)/build/raylib/include \
-             $(if $(filter memory,$(RAYLIB_PLATFORM)),-DMANGO_RAYLIB_MEMORY,) \
-             -fno-omit-frame-pointer -fsanitize=address,undefined \
-             -fno-sanitize-recover=undefined $(EXTRA_CFLAGS)
+FUZZ_COMMON_FLAGS = -std=c11 -g -O1 -Wall -Wextra -Wpedantic $(PROJECT_INCLUDES) \
+                    $(if $(filter memory,$(RAYLIB_PLATFORM)),-DMANGO_RAYLIB_MEMORY,) \
+                    -fno-omit-frame-pointer -fsanitize=address,undefined \
+                    -fno-sanitize-recover=undefined $(EXTRA_CFLAGS)
+FUZZ_FLAGS = $(FUZZ_COMMON_FLAGS) -I$(RAYLIB_BUILD)/build/raylib/include
+FUZZ_LIBFUZZER_FLAGS = $(FUZZ_COMMON_FLAGS) -I$(FUZZ_RAYLIB_BUILD)/build/raylib/include
+FUZZ_LIBS = $(FUZZ_RAYLIB_LIB) $(PLATFORM_LIBS) $(NON_RAYLIB_LDFLAGS)
 # The level loader and saver, without a harness: both level harnesses use it.
 FUZZ_SERIALIZER_SRCS = $(wildcard $(SHARED_DIR)/serializer*.c) src/shared/platform.c \
                        src/levels/level_validate.c src/levels/level_ref.c $(VENDOR_DIR)/tomlc17.c
@@ -834,7 +858,7 @@ $(OUTDIR)/fuzz-bindings-replay: tests/fuzz_replay_main.c $(FUZZ_BINDINGS_SRCS) $
 # every input that reached new code there, and reads them back on the next
 # run, so a folder kept between runs (the weekly CI job caches it) lets the
 # search carry on from where it stopped instead of starting from the seeds.
-fuzz: $(RAYLIB_LIB) | $(OUTDIR) ## Test: libFuzzer search for FUZZ_SECONDS (needs LLVM clang)
+fuzz: $(FUZZ_RAYLIB_LIB) | $(OUTDIR) ## Test: libFuzzer search for FUZZ_SECONDS (needs LLVM clang)
 	@printf 'int LLVMFuzzerTestOneInput(const char *d, unsigned long n) { (void)d; (void)n; return 0; }\n' \
 		| $(FUZZ_CC) -x c -fsanitize=fuzzer -o /dev/null - 2>/dev/null || { \
 		echo "fuzz: '$(FUZZ_CC)' cannot link libFuzzer (Apple clang does not ship it)."; \
@@ -843,12 +867,12 @@ fuzz: $(RAYLIB_LIB) | $(OUTDIR) ## Test: libFuzzer search for FUZZ_SECONDS (need
 		echo "fuzz: without libFuzzer, 'make fuzz-corpus FUZZ_MUTATIONS=500' runs blind mutations."; \
 		exit 1; }
 	mkdir -p $(addprefix $(OUTDIR)/fuzz/,$(FUZZ_HARNESSES))
-	$(FUZZ_CC) $(FUZZ_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/level-fuzzer $(FUZZ_LEVEL_SRCS) $(MATH_LIBS)
-	$(FUZZ_CC) $(FUZZ_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/profile-fuzzer $(FUZZ_PROFILE_SRCS) $(LIBS)
-	$(FUZZ_CC) $(FUZZ_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/editor-fuzzer $(FUZZ_EDITOR_SRCS) $(MATH_LIBS)
-	$(FUZZ_CC) $(FUZZ_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/campaign-fuzzer $(FUZZ_CAMPAIGN_SRCS) $(MATH_LIBS)
-	$(FUZZ_CC) $(FUZZ_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/replay-fuzzer $(FUZZ_REPLAY_SRCS) $(LIBS)
-	$(FUZZ_CC) $(FUZZ_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/bindings-fuzzer $(FUZZ_BINDINGS_SRCS) $(LIBS)
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/level-fuzzer $(FUZZ_LEVEL_SRCS) $(NON_RAYLIB_LDFLAGS) $(MATH_LIBS)
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/profile-fuzzer $(FUZZ_PROFILE_SRCS) $(FUZZ_LIBS)
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/editor-fuzzer $(FUZZ_EDITOR_SRCS) $(NON_RAYLIB_LDFLAGS) $(MATH_LIBS)
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/campaign-fuzzer $(FUZZ_CAMPAIGN_SRCS) $(NON_RAYLIB_LDFLAGS) $(MATH_LIBS)
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/replay-fuzzer $(FUZZ_REPLAY_SRCS) $(FUZZ_LIBS)
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/bindings-fuzzer $(FUZZ_BINDINGS_SRCS) $(FUZZ_LIBS)
 	"$(abspath $(OUTDIR))/fuzz/level-fuzzer" $(FUZZ_RUN_FLAGS) \
 		-artifact_prefix=$(OUTDIR)/fuzz/level- $(OUTDIR)/fuzz/level $(FUZZ_LEVEL_SEEDS)
 	"$(abspath $(OUTDIR))/fuzz/profile-fuzzer" $(FUZZ_RUN_FLAGS) \
@@ -947,7 +971,7 @@ TEST_OBJ_FLAGS_src/input/input_backend = -UMANGO_RAYLIB_MEMORY \
 # two lists are the same today).
 TEST_LINK_LIBS = $(if $(filter editor-%,$(notdir $@)),$(EDITOR_LIBS),$(TEST_LIBS))
 define native_test_rule
-$(1): $$(TEST_SOURCE_DIR)/$(subst -,_,$(notdir $(1))).o
+$(1): $$(TEST_SOURCE_DIR)/$(subst -,_,$(notdir $(basename $(1)))).o
 	$$(CC) $$(TEST_CFLAGS) -o $$@ $$(filter %.o,$$^) $$(TEST_LINK_LIBS)
 endef
 $(foreach program,$(TEST_TARGETS),$(eval $(call native_test_rule,$(program))))
@@ -955,74 +979,74 @@ $(foreach program,$(TEST_TARGETS),$(eval $(call native_test_rule,$(program))))
 # Extra objects, one line per program. A line with no recipe only adds
 # prerequisites to the rule above; a program that needs nothing beyond its
 # own tests/<name>_test.c has no line here at all.
-$(OUTDIR)/level-serializer-test: $(TEST_SOURCE_DIR)/parser_boundary_test.o $(TEST_SOURCE_DIR)/serializer_io_test.o \
+$(OUTDIR)/level-serializer-test$(EXEEXT): $(TEST_SOURCE_DIR)/parser_boundary_test.o $(TEST_SOURCE_DIR)/serializer_io_test.o \
 		$(TEST_SERIALIZER_OBJS) $(TEST_VALIDATE_OBJ) $(TEST_TOMLC_OBJ)
 
 # level_validate.c shares the levels/<name>.toml rule from level_ref.c.
-$(OUTDIR)/level-serializer-test $(OUTDIR)/level-validate-test \
-$(OUTDIR)/runtime-load-test $(OUTDIR)/editor-validation-test \
-$(OUTDIR)/editor-undo-recovery-test \
-$(OUTDIR)/editor-ui-test: $(OBJDIR)/src/levels/level_ref.o
+$(OUTDIR)/level-serializer-test$(EXEEXT) $(OUTDIR)/level-validate-test$(EXEEXT) \
+$(OUTDIR)/runtime-load-test$(EXEEXT) $(OUTDIR)/editor-validation-test$(EXEEXT) \
+$(OUTDIR)/editor-undo-recovery-test$(EXEEXT) \
+$(OUTDIR)/editor-ui-test$(EXEEXT): $(OBJDIR)/src/levels/level_ref.o
 
 # "Playtest from here" checks a start point with the game's own rules, and
 # the Campaign view checks the manifest with them.
-$(OUTDIR)/editor-validation-test $(OUTDIR)/editor-undo-recovery-test \
-$(OUTDIR)/editor-ui-test: $(OBJDIR)/src/levels/level_start.o \
+$(OUTDIR)/editor-validation-test$(EXEEXT) $(OUTDIR)/editor-undo-recovery-test$(EXEEXT) \
+$(OUTDIR)/editor-ui-test$(EXEEXT): $(OBJDIR)/src/levels/level_start.o \
 		$(OBJDIR)/src/levels/campaign_catalog.o $(OBJDIR)/src/levels/level_path.o
 
 # The editor knows every document by its absolute path (editor_absolute_path).
-$(OUTDIR)/editor-validation-test $(OUTDIR)/editor-undo-recovery-test \
-$(OUTDIR)/editor-ui-test: $(OBJDIR)/src/shared/asset_root.o
+$(OUTDIR)/editor-validation-test$(EXEEXT) $(OUTDIR)/editor-undo-recovery-test$(EXEEXT) \
+$(OUTDIR)/editor-ui-test$(EXEEXT): $(OBJDIR)/src/shared/asset_root.o
 
-$(OUTDIR)/level-validate-test: $(TEST_VALIDATE_OBJ)
+$(OUTDIR)/level-validate-test$(EXEEXT): $(TEST_VALIDATE_OBJ)
 
-$(OUTDIR)/runtime-load-test: $(TEST_LEVEL_LOADER_OBJ) \
+$(OUTDIR)/runtime-load-test$(EXEEXT): $(TEST_LEVEL_LOADER_OBJ) \
 		$(TEST_GAME_RANDOM_OBJ) \
 		$(TEST_VALIDATE_OBJ) $(TEST_LEVEL_PHYSICS_OBJ) $(TEST_RAIL_OBJ) \
 		$(TEST_SPIKE_BLOCK_OBJ) $(TEST_FLOAT_PLATFORM_OBJ) \
 		$(TEST_BOUNCEPAD_OBJ) $(TEST_PLAYER_LIFECYCLE_OBJ)
 
-$(OUTDIR)/rail-test: $(TEST_RAIL_OBJ)
+$(OUTDIR)/rail-test$(EXEEXT): $(TEST_RAIL_OBJ)
 
-$(OUTDIR)/entity-utils-test: $(TEST_ENTITY_UTILS_OBJ)
+$(OUTDIR)/entity-utils-test$(EXEEXT): $(TEST_ENTITY_UTILS_OBJ)
 
-$(OUTDIR)/collision-test: $(TEST_SPIKE_PLATFORM_OBJ) \
+$(OUTDIR)/collision-test$(EXEEXT): $(TEST_SPIKE_PLATFORM_OBJ) \
 		$(TEST_FISH_OBJ) $(TEST_CIRCULAR_SAW_OBJ) $(TEST_ENTITY_UTILS_OBJ) $(TEST_GAME_RANDOM_OBJ)
 
-$(OUTDIR)/phase-transition-test: $(TEST_PHASE_OBJ)
+$(OUTDIR)/phase-transition-test$(EXEEXT): $(TEST_PHASE_OBJ)
 
 # The three editor programs share one set of editor objects. editor-validation
 # drives the validator and the save paths; editor-undo-recovery calls
 # undo/redo, the clipboard and crash recovery directly on a bare EditorState
 # (no window); editor-ui drives the editor as a designer does (events in,
 # document/undo state out) and so also needs the window, chrome and frame.
-$(OUTDIR)/editor-validation-test $(OUTDIR)/editor-undo-recovery-test \
-$(OUTDIR)/editor-ui-test: $(TEST_EDITOR_OBJS) $(TEST_RAIL_OBJ) $(TEST_SERIALIZER_OBJS) \
+$(OUTDIR)/editor-validation-test$(EXEEXT) $(OUTDIR)/editor-undo-recovery-test$(EXEEXT) \
+$(OUTDIR)/editor-ui-test$(EXEEXT): $(TEST_EDITOR_OBJS) $(TEST_RAIL_OBJ) $(TEST_SERIALIZER_OBJS) \
 		$(TEST_VALIDATE_OBJ) $(TEST_TOMLC_OBJ)
-$(OUTDIR)/editor-ui-test: $(TEST_EDITOR_FRAME_OBJS) $(TEST_SOURCE_DIR)/render_snapshot.o
+$(OUTDIR)/editor-ui-test$(EXEEXT): $(TEST_EDITOR_FRAME_OBJS) $(TEST_SOURCE_DIR)/render_snapshot.o
 
-$(OUTDIR)/gameplay-damage-test: $(TEST_COLLISION_DAMAGE_OBJ) $(TEST_GAME_OVERLAY_OBJ) \
+$(OUTDIR)/gameplay-damage-test$(EXEEXT): $(TEST_COLLISION_DAMAGE_OBJ) $(TEST_GAME_OVERLAY_OBJ) \
 		$(TEST_GAME_CHECKPOINT_OBJ) $(TEST_HUD_OBJ) $(TEST_GAME_GHOST_OBJ)
 
-$(OUTDIR)/gameplay-config-test: $(TEST_GAME_CAMERA_OBJ) $(TEST_LEVEL_PHYSICS_OBJ) $(TEST_PLAYER_LIFECYCLE_OBJ)
+$(OUTDIR)/gameplay-config-test$(EXEEXT): $(TEST_GAME_CAMERA_OBJ) $(TEST_LEVEL_PHYSICS_OBJ) $(TEST_PLAYER_LIFECYCLE_OBJ)
 
-$(OUTDIR)/gameplay-score-test: $(TEST_GAME_SCORE_OBJ)
+$(OUTDIR)/gameplay-score-test$(EXEEXT): $(TEST_GAME_SCORE_OBJ)
 
-$(OUTDIR)/game-overlay-test: $(TEST_GAME_OVERLAY_OBJ)
+$(OUTDIR)/game-overlay-test$(EXEEXT): $(TEST_GAME_OVERLAY_OBJ)
 
-$(OUTDIR)/game-events-test: $(TEST_GAME_EVENTS_OBJ) $(TEST_GAME_INPUT_OBJ) $(TEST_WEB_INPUT_OBJ) \
+$(OUTDIR)/game-events-test$(EXEEXT): $(TEST_GAME_EVENTS_OBJ) $(TEST_GAME_INPUT_OBJ) $(TEST_WEB_INPUT_OBJ) \
 		$(TEST_GAME_OVERLAY_OBJ) $(TEST_GAME_TERMINAL_OBJ) $(TEST_SETTINGS_OBJ) \
 		$(TEST_BINDINGS_OBJ) $(TEST_EDITOR_UI_OBJ)
 
 # session-test is several test files in one program. The manifest is listed
 # so the program is rebuilt, and so re-run, when the campaign changes; the
 # link command only takes the .o files.
-$(OUTDIR)/session-test: $(TEST_SOURCE_DIR)/game_profile_test.o $(TEST_SOURCE_DIR)/simulation_test.o \
+$(OUTDIR)/session-test$(EXEEXT): $(TEST_SOURCE_DIR)/game_profile_test.o $(TEST_SOURCE_DIR)/simulation_test.o \
 		$(TEST_SOURCE_DIR)/audio_contract_test.o $(TEST_SOURCE_DIR)/web_frame_pacing_test.o \
 		$(TEST_SOURCE_DIR)/asset_cache_test.o $(TEST_SOURCE_DIR)/platform_paths_test.o \
 		$(SESSION_RUNTIME_OBJS) levels/campaigns/main.toml
 
-$(OUTDIR)/game-checkpoint-test: $(TEST_GAME_CHECKPOINT_OBJ)
+$(OUTDIR)/game-checkpoint-test$(EXEEXT): $(TEST_GAME_CHECKPOINT_OBJ)
 
 # Every game object except main.o: the mechanics test drives whole levels
 # through game_init/game_update_active/game_frame, as the game does. Like
@@ -1030,7 +1054,7 @@ $(OUTDIR)/game-checkpoint-test: $(TEST_GAME_CHECKPOINT_OBJ)
 # compiles the MANGO_TESTING input seams.
 GAMEPLAY_TEST_OBJS = $(filter-out $(OBJDIR)/src/main.o $(OBJDIR)/src/input/game_input.o,$(OBJS)) \
                      $(TEST_GAME_INPUT_OBJ)
-$(OUTDIR)/gameplay-mechanics-test: $(TEST_SOURCE_DIR)/game_replay_test.o \
+$(OUTDIR)/gameplay-mechanics-test$(EXEEXT): $(TEST_SOURCE_DIR)/game_replay_test.o \
 		$(TEST_SOURCE_DIR)/creature_update_test.o $(TEST_SOURCE_DIR)/player_climb_test.o \
 		$(TEST_SOURCE_DIR)/thin_coverage_test.o $(TEST_SOURCE_DIR)/render_snapshot_test.o \
 		$(TEST_SOURCE_DIR)/render_snapshot.o $(GAMEPLAY_TEST_OBJS)
@@ -1056,6 +1080,7 @@ WEB_FLAGS = -s USE_GLFW=3 \
             --exclude-file 'assets/sprites/unused/*' \
             --exclude-file '*/.DS_Store' \
             --preload-file levels \
+            --exclude-file 'levels/_playtest.toml' \
             $(foreach track,$(WEB_UNUSED_MUSIC),--exclude-file '$(track)') \
             --shell-file $(WEB_SHELL)
 # Music no level in levels/ plays stays out of super-mango.data, which the
@@ -1067,7 +1092,6 @@ WEB_FLAGS = -s USE_GLFW=3 \
 # tools/check_wasm_artifacts.py checks that every track a level plays was
 # packaged.
 WEB_MUSIC = $(wildcard assets/sounds/levels/*.qoa)
-WEB_PLAYED_MUSIC = $(shell sed -n 's|^music_path *= *"assets/sounds/levels/\([^".]*\)\.[a-z0-9]*".*|assets/sounds/levels/\1.qoa|p' $(LEVEL_FILES))
 WEB_UNUSED_MUSIC = $(filter-out $(WEB_PLAYED_MUSIC),$(WEB_MUSIC))
 # The page's own inline script cannot be linked into super-mango.js: it has
 # to run first, to tell Emscripten how to start. tools/web_shell.py writes
@@ -1103,6 +1127,11 @@ WEB_HTML = $(OUTDIR)/super-mango.html
 # tools/web_debug_page.py derives it from the built normal page, and it loads
 # that page's super-mango.js, .wasm and .data instead of identical copies.
 WEB_DEBUG_HTML = $(OUTDIR)/super-mango-debug.html
+ifneq ($(filter web dist-wasm $(WEB_HTML) $(WEB_DEBUG_HTML) $(WEB_LINK_FLAGS_STAMP),$(MAKECMDGOALS)),)
+WEB_PLAYED_MUSIC := $(shell python3 -c 'import pathlib, sys, tomllib; loops = {f"assets/sounds/levels/{n}.wav": f"assets/sounds/levels/{n}.qoa" for n in ("water", "lava", "winds")}; tracks = set(); [tracks.add(loops.get(m, m)) for p in sys.argv[1:] for m in [tomllib.loads(pathlib.Path(p).read_text(encoding="utf-8")).get("music_path", "")] if isinstance(m, str) and m]; print(" ".join(sorted(tracks)))' $(filter-out levels/_playtest.toml,$(LEVEL_FILES)))
+else
+WEB_PLAYED_MUSIC =
+endif
 # Every source compiles once into $(WEB_OBJDIR). The .d files track headers.
 WEB_OBJS = $(patsubst %.c,$(WEB_OBJDIR)/%.o,$(SRCS))
 WEB_INCLUDES = -I$(WEB_RAYLIB_BUILD)/build/raylib/include $(PROJECT_INCLUDES)
@@ -1111,7 +1140,7 @@ WEB_INCLUDES = -I$(WEB_RAYLIB_BUILD)/build/raylib/include $(PROJECT_INCLUDES)
 WEB_LINK_INPUTS = $(WEB_OBJS) $(WEB_RAYLIB_LIB) $(WEB_LINK_FLAGS_STAMP) \
                   $(filter-out web/debug-boot.js,$(wildcard web/*)) \
                   $(filter-out assets/sprites/unused/%,$(wildcard assets/* assets/*/* assets/*/*/*)) \
-                  $(wildcard levels/* levels/*/*) tools/web_csp.py $(WEB_SHELL)
+                  $(filter-out levels/_playtest.toml,$(wildcard levels/* levels/*/*)) tools/web_csp.py $(WEB_SHELL)
 
 web: $(WEB_HTML) $(WEB_DEBUG_HTML) ## Build: WebAssembly game with Emscripten (emcc on PATH)
 
@@ -1154,9 +1183,9 @@ $(WEB_DEBUG_HTML): $(WEB_HTML) web/debug-boot.js tools/web_debug_page.py tools/w
 
 dist-native: release asset-budget ## Package: Native game and editor release zip in DISTDIR
 	@if [ -n "$${RELEASE_DLL_DIR:-}" ]; then \
-		python3 tools/package_release.py --platform "$${RELEASE_PLATFORM:-super-mango-native}" --binary "$(OUTDIR)/release/super-mango" --output "$(DISTDIR)/$${RELEASE_PLATFORM:-super-mango-native}.zip" --dll-dir "$${RELEASE_DLL_DIR}" --raylib-build "$(RELEASE_RAYLIB_BUILD)"; \
+		python3 tools/package_release.py --platform "$${RELEASE_PLATFORM:-super-mango-native}" --binary "$(OUTDIR)/release/super-mango$(EXEEXT)" --output "$(DISTDIR)/$${RELEASE_PLATFORM:-super-mango-native}.zip" --dll-dir "$${RELEASE_DLL_DIR}" --raylib-build "$(RELEASE_RAYLIB_BUILD)"; \
 	else \
-		python3 tools/package_release.py --platform "$${RELEASE_PLATFORM:-super-mango-native}" --binary "$(OUTDIR)/release/super-mango" --output "$(DISTDIR)/$${RELEASE_PLATFORM:-super-mango-native}.zip" --raylib-build "$(RELEASE_RAYLIB_BUILD)"; \
+		python3 tools/package_release.py --platform "$${RELEASE_PLATFORM:-super-mango-native}" --binary "$(OUTDIR)/release/super-mango$(EXEEXT)" --output "$(DISTDIR)/$${RELEASE_PLATFORM:-super-mango-native}.zip" --raylib-build "$(RELEASE_RAYLIB_BUILD)"; \
 	fi
 
 # Depends on web so a stale or missing WASM build is rebuilt, never packaged.
@@ -1227,6 +1256,7 @@ $(eval $(call flag_stamp,$(TEST_FLAGS_STAMP),TEST_BUILD_FLAGS))
 $(eval $(call flag_stamp,$(LINK_FLAGS_STAMP),LINK_BUILD_FLAGS))
 $(eval $(call flag_stamp,$(FUZZ_FLAGS_STAMP),FUZZ_BUILD_FLAGS))
 $(eval $(call flag_stamp,$(RAYLIB_OPTIONS_STAMP),RAYLIB_OPTIONS))
+$(eval $(call flag_stamp,$(FUZZ_RAYLIB_OPTIONS_STAMP),FUZZ_RAYLIB_OPTIONS))
 $(eval $(call flag_stamp,$(WEB_FLAGS_STAMP),WEB_BUILD_FLAGS))
 $(eval $(call flag_stamp,$(WEB_LINK_FLAGS_STAMP),WEB_LINK_BUILD_FLAGS))
 $(eval $(call flag_stamp,$(WEB_RAYLIB_OPTIONS_STAMP),WEB_RAYLIB_BUILD_OPTIONS))

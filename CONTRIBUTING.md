@@ -28,9 +28,11 @@ release checklist):
 Informational. Read them, and do not treat a red or noisy run as a merge
 blocker unless the release checklist says otherwise:
 
-- `Coverage (Linux x86_64)`, `clang-tidy (informational)`, the weekly fuzz
-  workflow, `Windows x86_64 extras (clang -Werror, Mesa desktop backend)`,
-  and `Docs lint and build` (that job only runs when the
+- `Coverage (Linux x86_64)`, `Bench (informational)`,
+  `clang-tidy (informational)`, the weekly fuzz workflow,
+  `Mutation testing (Linux x86_64, informational)`,
+  `Windows x86_64 extras (clang -Werror, Mesa desktop backend)`,
+  `Live site check`, and `Docs lint and build` (that job only runs when the
   pull request touches the site)
 
 ## Building and testing
