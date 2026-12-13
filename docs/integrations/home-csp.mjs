@@ -97,6 +97,7 @@ function buildPagePolicy(relativePath, hashes, hasGa) {
         "style-src 'self' 'unsafe-inline'",
         "font-src 'self'",
         imgSrc,
+        "media-src 'self'",
         connectSrc,
         "object-src 'none'",
         "base-uri 'none'",
