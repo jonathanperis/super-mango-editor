@@ -67,13 +67,14 @@ jobs:
       - name: Install dependencies
         uses: ./.github/actions/install-linux-deps
 
-      # `make fuzz` links the ordinary Linux clang debug raylib (out/raylib),
-      # the tree the build workflow's Linux leg, CodeQL and clang-tidy cache
-      # under this name, so this job reuses their entry.
+      # `make fuzz` links a sanitized raylib built with $(FUZZ_CC)
+      # (out/fuzz-raylib), so this job caches its own entry.
       - name: Cache raylib
         uses: ./.github/actions/raylib-cache
         with:
-          variant: linux-clang-debug
+          variant: linux-clang-debug-sanitize
+          cc: clang
+          paths: out/fuzz-raylib
 
       # A cache entry cannot be overwritten, so each run saves under its own
       # run id and restores the newest earlier one (restore-keys matches by

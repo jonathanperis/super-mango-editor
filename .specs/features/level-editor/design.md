@@ -5,24 +5,25 @@
 `super-mango-editor` is a standalone C11/raylib application under `src/editor/`. It shares `LevelDef` and game constants with runtime code, but owns its own window, renderer, UI state, canvas, palette, properties, tools, undo stack, TOML serializer, validation, recent-file/autosave state, playtest launcher, and file-dialog helpers.
 
 ```text
-super-mango-editor
-├── editor_main.c       raylib window/audio init, entry point
-├── editor.c/.h         lifecycle, loop, global EditorState
-├── editor_frame/events/chrome/panels/layout.c   per-frame UI and input routing
-├── canvas.c/.h         world viewport, camera (x and y), render preview
-├── hit_test.c/.h       entity bounds and click priority (reverse draw order)
-├── palette.c/.h        placeable entity palette
-├── properties.c/.h     selected entity fields
-├── tools.c/.h          select/place/delete/drag interactions
-├── entity_meta.c/.h    per-type names, capacities, shared read/insert/remove
-├── editor_clipboard.c/.h copy/paste (rail riders keep their rail)
-├── undo.c/.h, editor_undo_apply.c/.h  undo/redo command stack
-├── editor_files/session/playtest.c/.h  save/load, recovery, recent files, playtest
-├── editor_validation.c/.h in-memory validation report
+super-mango-editor (70 files under `src/editor/`)
+├── editor_main.c                         raylib window/audio init, entry point
+├── editor.c/.h                           lifecycle, loop, global EditorState
+├── editor_frame/events/chrome/panels/layout.c/.h  per-frame UI, shortcuts and input routing
+├── canvas.c/.h                           world viewport, camera (x and y), render preview
+├── hit_test.c/.h                         entity bounds and click priority (reverse draw order)
+├── palette.c/.h                          placeable entity palette
+├── properties.c/.h, properties_config/entities.c, properties_internal.h  selected entity & config fields
+├── tools.c/.h, tools_bounds/drag/nudge/place.c, tools_internal.h  select/place/delete/drag/nudge interactions
+├── entity_meta.c/.h                      per-type names, capacities, shared read/insert/remove
+├── editor_clipboard.c/.h                 copy/paste (rail riders keep their rail)
+├── undo.c/.h, editor_undo_apply.c/.h, snapshot_equal.c/.h  undo/redo command stack & snapshot equality
+├── editor_files/session/playtest/textures.c/.h  save/load, session state, playtest, tile texture cache
+├── editor_validation.c/.h                in-memory validation report and clickable issue locations
 ├── editor_handles/entity_list/minimap.c/.h  canvas handles, Entities list, minimap
 ├── editor_campaign/recovery/shortcuts.c/.h  Campaign view, autosave recovery, key bindings
-├── file_dialog.c/.h, dialog_choice.c  native pickers and decision dialogs
-└── ../shared/ui.c/.h, serializer*.c/.h  immediate-mode widgets; LevelDef <-> TOML
+├── asset_choices.c/.h, widget_ids.h      categorized asset pickers, fixed widget IDs
+├── file_dialog.c/.h, dialog_choice.c/.h  native pickers and decision dialogs
+└── ../shared/ui*.c/.h, serializer*.c/.h  immediate-mode widgets; LevelDef <-> TOML
 ```
 
 ## Build Integration
@@ -64,7 +65,6 @@ Top-level TOML data includes metadata, screen count, player spawn, music, floor 
 | Hazards | `ENT_AXE_TRAP`, `ENT_CIRCULAR_SAW`, `ENT_SPIKE_ROW`, `ENT_SPIKE_PLATFORM`, `ENT_SPIKE_BLOCK`, `ENT_BLUE_FLAME`, `ENT_FIRE_FLAME` |
 | Surfaces | `ENT_FLOAT_PLATFORM`, `ENT_BRIDGE`, `ENT_BOUNCEPAD_SMALL`, `ENT_BOUNCEPAD_MEDIUM`, `ENT_BOUNCEPAD_HIGH` |
 | Climbables/decor | `ENT_VINE`, `ENT_LADDER`, `ENT_ROPE` |
-| Spawn | `ENT_PLAYER_SPAWN` |
 
 ## Asset Path Rules
 
@@ -92,16 +92,14 @@ LevelDef validation C tests → make test
 EditorState.level → editor_validate_level → status/panel summary + save/autosave/playtest blocking
 ```
 
-Next design step: turn the shipped validation summary into a richer diagnostics panel with selectable issue rows.
+Shipped diagnostics (`N-001`): clickable rows in the Level Config panel and status-bar summary use `LevelIssueLocation` to select the offending entity or focus the Level Config field, list every runtime error (`level_validate_runtime_each`), and show load failures with line numbers (`level_load_toml_explained`).
 
 ## Next Enhancement Designs
 
-### Validation Panel Polish
+### Validation Panel Polish (Shipped: `N-001`; `info` severity open)
 
-- Runs current validation against active file or in-memory serialized temp file.
-- Groups issues by severity: error, warning, info.
-- Links issue rows to entity/property selection when possible.
-- Preserve current blocking semantics for save, autosave, and playtest.
+- Shipped: runs validation against the open document or loaded file, lists all runtime/parse/schema errors, links issue rows to entity/property selection, and blocks unsafe save/autosave/playtest.
+- Remaining: optional `info`-level severity grouping beyond error/warning.
 
 ### Metadata Editor UX
 
@@ -110,10 +108,10 @@ Next design step: turn the shipped validation summary into a richer diagnostics 
 - Preserves multiline `description` and author credit.
 - Edits arrays for backgrounds, foregrounds, fog layers.
 
-### Playtest UX Polish
+### Playtest UX Polish (`N-003` partially shipped)
 
-- Preserve current validation → private TOML snapshot → `out/super-mango --level <path>` launch flow.
-- Show status and stderr/stdout summary in editor.
+- Shipped: validation → private TOML snapshot → `out/super-mango --level <path>` launch flow, plus "Playtest from here" (`Shift+F5` / checkpoint button passing `--start-x` or `--start-checkpoint` validated by `level_start_resolve`).
+- Remaining: show richer stderr/stdout summary and failure recovery in the editor when launch fails.
 
 ### TOML Serializer Regression
 

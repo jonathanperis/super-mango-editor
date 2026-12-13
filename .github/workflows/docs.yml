@@ -27,7 +27,6 @@ on:
       - 'tools/generate_level_catalog.py'
       - 'tools/generate_overlay_snapshots.py'
       - 'tools/run_scripted_smoke.py'
-      - 'docs/wiki/release-checklist.md'
       - '.gitattributes'
       - 'Makefile'
       - 'src/**'
@@ -58,6 +57,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - name: Setup Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -82,7 +82,27 @@ jobs:
         run: bun run lint
         working-directory: docs
 
+      - name: Check whether docs changed
+        id: docs-changed
+        if: github.event_name == 'pull_request'
+        run: |
+          docs_changed=false
+          if files=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$files" ]; then
+            while IFS= read -r file; do
+              case "$file" in
+                docs/*) docs_changed=true; break ;;
+              esac
+            done <<< "$files"
+          else
+            # Fail closed if git diff cannot determine changed files.
+            docs_changed=true
+          fi
+          echo "changed=$docs_changed" >> "$GITHUB_OUTPUT"
+
+      # Keep bun audit strict on docs/** PRs, scheduled runs, and manual runs,
+      # without blocking unrelated C/Makefile PRs on third-party devDep advisories.
       - name: Audit docs dependencies
+        continue-on-error: ${{ github.event_name == 'pull_request' && steps.docs-changed.outputs.changed != 'true' }}
         run: bun audit
         working-directory: docs
 

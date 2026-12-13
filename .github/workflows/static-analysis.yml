@@ -8,16 +8,16 @@ name: Static analysis
 #
 # Pull requests and manual runs only: a main push re-analysed the code its
 # pull request had just analysed, and the raylib tree this job restores is
-# saved by build.yml's main runs (same cache entry). Documentation-only pull
-# requests are skipped, with the paths build.yml's changes job treats as
-# docs-only; this workflow is not required, so a skipped run leaves no check
+# saved by build.yml's main runs (same cache entry). Documentation-only,
+# asset-only and level-only pull requests are skipped (none affect C static
+# analysis); this workflow is not required, so a skipped run leaves no check
 # waiting.
 on:
   pull_request:
     paths-ignore:
-      - 'docs/wiki/**'
-      - 'docs/archive/**'
-      - 'docs/README.md'
+      - 'docs/**'
+      - 'assets/**'
+      - 'levels/**'
       - '.specs/**'
       - '.github/*.md'
       - '*.md'

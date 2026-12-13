@@ -37,7 +37,8 @@ runs:
         if [ "$WITH_DISPLAY" = "true" ]; then
           packages+=(xvfb libgl1-mesa-dri pulseaudio zenity)
         fi
-        # Package names are lower-case letters, digits, ".", "+" and "-".
+        # Package names are lower-case letters, digits, ".", "+" and "-" (never
+        # starting with "-", which apt-get would read as an option).
         # Anything else is a mistake in the calling workflow.
         case "$EXTRA_PACKAGES" in
           *[!a-z0-9.+\ -]*)
@@ -45,5 +46,12 @@ runs:
             exit 1 ;;
         esac
         read -r -a extra <<< "$EXTRA_PACKAGES"
+        for pkg in "${extra[@]}"; do
+          case "$pkg" in
+            -*)
+              echo "::error::install-linux-deps: 'extra' package names may not start with '-': $pkg"
+              exit 1 ;;
+          esac
+        done
         sudo apt-get update -q
-        sudo apt-get install -y "${packages[@]}" "${extra[@]}"
+        sudo apt-get install -y -- "${packages[@]}" "${extra[@]}"

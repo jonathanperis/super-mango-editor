@@ -116,6 +116,7 @@ The website and the browser game stay at `https://jonathanperis.github.io/super-
 ## Deferred Ideas
 
 - Rich editor validation panel: shipped (N-001) — clickable diagnostics, every runtime error listed, and the syntax/schema/runtime problems of a file that fails to load, with lines. Severity beyond error/warning (an "info" class) remains open.
+- Playtest UX polish: "Playtest from here" shipped (N-003) — `Shift+F5` and the checkpoint panel button pass `--start-x` / `--start-checkpoint` validated with `level_start_resolve` (`src/levels/level_start.c`). Richer stderr/stdout reporting and launch-failure recovery remain open.
 - Metadata-editor ergonomics for physics overrides (per-row move/remove for background, foreground and fog layers shipped).
 - Serializer round-trip fixture expansion beyond current regression tests.
 - Recovery snapshot presentation (a richer picker than the three-button prompt). Cleanup shipped: Discard in the picker, orphan sweep at start-up (snapshots without metadata, metadata without snapshots, playtest files of editors no longer running; a snapshot with damaged metadata gets new metadata), owner-PID guard for live snapshots, the open document's own snapshot left out of the picker, a persistent count in the status bar, and a specific "folder full" status.

@@ -38,7 +38,6 @@ Editor placeable inventory matches `ENT_COUNT` in `src/editor/editor.h`: 31 type
 | Hazards | axe_trap, circular_saw, spike_row, spike_platform, spike_block, blue_flame, fire_flame |
 | Surfaces | float_platform, bridge, bouncepad_small, bouncepad_medium, bouncepad_high |
 | Climbables/decor | vine, ladder, rope |
-| Spawn | player_spawn |
 
 ### R-004: Visual Canvas
 Editor previews level geometry, floor gaps, checkpoint markers, rails, platform surfaces, collectibles, enemies, hazards, climbables, player spawn, grid/reference lines, and theming assets from `assets/sprites/...` paths.
@@ -71,29 +70,20 @@ make validate-levels
 
 ## Next Requirements
 
-### N-001: Validation Panel Polish
-Editor should expand the shipped validation summary/blocking into clickable inline results: TOML parse errors, schema/count bounds, missing assets, bad paths, invalid next-phase links, and gameplay-dangerous placement warnings.
-
-Shipped: validation messages in the Level Config panel and the status-bar summary are clickable. The shared validator reports a structured `LevelIssueLocation` (TOML path, element index, field; `src/levels/level_validate.h`) for its first error, the editor's own path checks and warnings carry one too, and a click selects the entity (checkpoints, spawn and Last Star included), pans the canvas to it and focuses the property field the message names (a dropdown opens), or focuses the Level Config field, layer-list rows and dropdowns included. The panel lists every runtime error (`level_validate_runtime_each`), not just the first; the game keeps its single-error API. A file that fails to load is listed above them with why (`level_load_toml_explained`): the TOML syntax error, the schema error, or every runtime error, each with its line.
+### N-001: Validation Panel Polish (Shipped; `info` severity open)
+Shipped: validation messages in the Level Config panel and the status-bar summary are clickable. The shared validator reports a structured `LevelIssueLocation` (TOML path, element index, field; `src/levels/level_validate.h`) for its first error, the editor's own path checks and warnings carry one too, and a click selects the entity (checkpoints, spawn and Last Star included), pans the canvas to it and focuses the property field the message names (a dropdown opens), or focuses the Level Config field, layer-list rows and dropdowns included. The panel lists every runtime error (`level_validate_runtime_each`), not just the first; the game keeps its single-error API. A file that fails to load is listed above them with why (`level_load_toml_explained`): the TOML syntax error, the schema error, or every runtime error, each with its line. Remaining: `info`-level severity classification beyond error/warning.
 
 ### N-002: Metadata Editor UX
 The editor already edits full top-level TOML metadata: `name`, `description`, `generated_by`, `screen_count`, `next_phase`, music path/volume, floor tile, lives/hearts/scoring, player spawn, background/foreground/fog layers, and physics overrides. Improve discoverability and dense-panel ergonomics without adding a second format or a C exporter.
 
-### N-003: Playtest UX Polish
-The shipped Play button validates, serializes a private temporary TOML snapshot, and launches the game with `--level <path>` semantics without overwriting the source file. Shipped: "Playtest from here" (Shift+F5, or the checkpoint panel's button) adds `--start-x <px>` for the spot under the mouse or `--start-checkpoint <n>` for the selected checkpoint; the game drops the player onto the highest surface there, and the editor refuses a spot the game would refuse (`src/levels/level_start.c`). Next work should improve stderr/stdout reporting and recovery when build/launch fails.
+### N-003: Playtest UX Polish (Playtest from here shipped; output capture open)
+The shipped Play button validates, serializes a private temporary TOML snapshot, and launches the game with `--level <path>` semantics without overwriting the source file. Shipped: "Playtest from here" (Shift+F5, or the checkpoint panel's button) adds `--start-x <px>` for the spot under the mouse or `--start-checkpoint <n>` for the selected checkpoint; the game drops the player onto the highest surface there, and the editor refuses a spot the game would refuse (`src/levels/level_start.c`). Remaining: improve stderr/stdout reporting and recovery when build/launch fails.
 
 ### N-004: TOML Serializer Regression
 Add regression coverage for TOML serializer paths and representative levels so schema changes do not silently corrupt saved data.
 
 ### N-005: Recent Files + Autosave Recovery
 Recent files and recovery snapshots exist, including recovery choice UI, stale-snapshot retirement, and dirty-state safeguards around open/new/quit. Improve the recovery presentation and add regression coverage for less common host/file-system failures.
-
-## Out of Scope for This Cleanup
-
-- Modifying C source, Makefile, tools, or workflows.
-- Replacing the current editor UI toolkit.
-- Changing gameplay rules or entity behavior.
-- Full build/run validation.
 
 ## Success Criteria
 
