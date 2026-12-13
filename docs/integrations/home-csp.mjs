@@ -85,10 +85,10 @@ function buildPagePolicy(relativePath, hashes, hasGa) {
         ? `script-src 'self' ${GA_TAG_HOST}${scriptHashes}`
         : `script-src 'self'${scriptHashes}`;
     const imgSrc = hasGa
-        ? `img-src 'self' data: ${GA_COLLECT_HOST} ${GA_TAG_HOST}`
+        ? `img-src 'self' data: ${GA_COLLECT_HOST} https://*.google-analytics.com ${GA_TAG_HOST}`
         : "img-src 'self' data:";
     const connectSrc = hasGa
-        ? `connect-src 'self' ${GA_COLLECT_HOST} ${GA_TAG_HOST}`
+        ? `connect-src 'self' ${GA_COLLECT_HOST} https://*.google-analytics.com https://*.analytics.google.com ${GA_TAG_HOST}`
         : "connect-src 'self'";
 
     return [

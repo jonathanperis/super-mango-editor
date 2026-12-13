@@ -1323,10 +1323,10 @@ done:
 static int recovery_rejects_mismatched_meta_and_retires_over_32(void)
 {
     int failed = 0;
-    char root[EDITOR_PATH_MAX] = {0};
+    char root[EDITOR_PATH_MAX - 128] = {0};
     EditorState es = {0};
     LevelDef def;
-    char created[34][64];
+    unsigned int created_ids[34];
     int created_count = 0;
 
     CHECK(make_preference_root(root, sizeof(root)) == 0);
@@ -1344,7 +1344,7 @@ static int recovery_rejects_mismatched_meta_and_retires_over_32(void)
     /* EC-MED-06: retiring current recovery resolves & removes >32 entries. */
     editor_level_init_defaults(&def);
     for (int i = 0; i < 34; i++) {
-        char toml_name[64], meta_name[64], meta_body[128], full_toml[EDITOR_PATH_MAX];
+        char toml_name[48], meta_name[48], meta_body[128], full_toml[EDITOR_PATH_MAX];
         unsigned int id = 0x9001u + (unsigned int)i;
         snprintf(toml_name, sizeof(toml_name), "editor_recovery_%016x.toml", id);
         snprintf(meta_name, sizeof(meta_name), "editor_recovery_%016x.meta", id);
@@ -1352,8 +1352,7 @@ static int recovery_rejects_mismatched_meta_and_retires_over_32(void)
         snprintf(full_toml, sizeof(full_toml), "%s/%s", root, toml_name);
         CHECK(level_save_toml(&def, full_toml) == 0);
         CHECK(put_recovery_file(root, meta_name, meta_body) == 0);
-        snprintf(created[i], sizeof(created[i]), "%016x", id);
-        created_count++;
+        created_ids[created_count++] = id;
     }
     CHECK(editor_discover_recoveries(&es) == 0);
     CHECK(es.recovery_entry_count == EDITOR_MAX_RECOVERY_ENTRIES);
@@ -1375,9 +1374,9 @@ done:
     drop_recovery_file(root, "editor_recovery_0000000000007777.meta");
     for (int i = 0; i < created_count; i++) {
         char name[64];
-        snprintf(name, sizeof(name), "editor_recovery_%s.toml", created[i]);
+        snprintf(name, sizeof(name), "editor_recovery_%016x.toml", created_ids[i]);
         drop_recovery_file(root, name);
-        snprintf(name, sizeof(name), "editor_recovery_%s.meta", created[i]);
+        snprintf(name, sizeof(name), "editor_recovery_%016x.meta", created_ids[i]);
         drop_recovery_file(root, name);
     }
     remove_preference_root(root, (EditorState *[]){&es}, 1);

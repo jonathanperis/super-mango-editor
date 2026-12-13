@@ -29,7 +29,7 @@ GA_CONNECT_HOSTS = {
     "https://*.google-analytics.com",
     "https://*.analytics.google.com",
 }
-GA_IMG_HOSTS = {"https://www.googletagmanager.com", "https://www.google-analytics.com"}
+GA_IMG_HOSTS = {"https://www.googletagmanager.com", "https://www.google-analytics.com", "https://*.google-analytics.com"}
 GA_FORBIDDEN_DOMAINS = ("googletagmanager.com", "google-analytics.com", "analytics.google.com")
 GA_SCRIPT_SRC_RE = re.compile(r"^https://www\.googletagmanager\.com/gtag/js\?id=G-[A-Z0-9]+$", re.I)
 
