@@ -438,7 +438,8 @@ PYTHON_TESTS = tests/validate_levels_test.py tests/gen_sounds_test.py \
                tests/build_raylib_test.py tests/gen_compile_commands_test.py \
                tests/roadmap_quality_test.py tests/import_raygui_icons_test.py \
                tests/bench_test.py tests/snes_budget_test.py \
-               tests/optimize_pngs_test.py
+               tests/optimize_pngs_test.py tests/analyze_sprite_test.py \
+               tests/mutate_test.py tests/run_scripted_smoke_test.py
 
 .PHONY: test-native
 test-native: $(OUTDIR) $(TEST_TARGETS) parser-allocation-probe
@@ -526,7 +527,7 @@ $(OBJDIR)/tools/%.o: tools/%.c | $(OUTDIR)
 # web_host_test how the two pages use it.
 NODE_TESTS = tests/boot_test.cjs tests/web_host_test.cjs tests/profile_storage_test.cjs \
              tests/touch_controls_test.cjs tests/keyboard_scope_test.cjs \
-             tests/audio_unlock_test.cjs
+             tests/audio_unlock_test.cjs tests/live_check_test.cjs
 # Python tests of the Web page tools and of packaging.
 WEB_PYTHON_TESTS = tests/web_boot_contract_test.py tests/web_shell_test.py \
                    tests/web_debug_page_test.py tests/wasm_artifacts_test.py \

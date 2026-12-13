@@ -32,7 +32,7 @@ and the Makefile, and `make docs-drift` fails when it is stale; run
 | `src/collectibles` | 7 | `src/core`, `src/shared` | `src`, `src/collision`, `src/core`, `src/levels`, `src/render` |
 | `src/collision` | 6 | `src`, `src/collectibles`, `src/core`, `src/effects`, `src/entities`, `src/hazards`, `src/levels`, `src/player`, `src/shared` | `src/core`, `src/input` |
 | `src/core` | 55 | `src`, `src/collectibles`, `src/collision`, `src/effects`, `src/entities`, `src/hazards`, `src/input`, `src/levels`, `src/player`, `src/render`, `src/screens`, `src/shared`, `src/surfaces` | `src`, `src/collectibles`, `src/collision`, `src/effects`, `src/entities`, `src/hazards`, `src/input`, `src/levels`, `src/render`, `src/screens`, `src/surfaces` |
-| `src/editor` | 70 | `src`, `src/effects`, `src/input`, `src/levels`, `src/player`, `src/shared`, `src/surfaces` | nothing |
+| `src/editor` | 73 | `src`, `src/effects`, `src/input`, `src/levels`, `src/player`, `src/shared`, `src/surfaces` | nothing |
 | `src/effects` | 7 | `src/core`, `src/shared` | `src`, `src/collision`, `src/core`, `src/editor`, `src/levels`, `src/render` |
 | `src/entities` | 13 | `src`, `src/core`, `src/shared` | `src`, `src/collision`, `src/core`, `src/levels`, `src/render` |
 | `src/hazards` | 13 | `src`, `src/core`, `src/shared`, `src/surfaces` | `src`, `src/collision`, `src/core`, `src/levels`, `src/player`, `src/render` |

@@ -1,7 +1,7 @@
 # Render snapshots (raylib Memory backend): name, width, height, FNV-1a 64
 # hash of the RGBA pixels. The frames are the PNGs beside this file.
 # Written by `make render-snapshots-update`; see tests/render_snapshot.h.
-editor_side_panels 1280 720 1715a9aa00ac7708
+editor_side_panels 1280 720 2d9193d7042babd8
 hud 400 300 abb99b3265ff1bf8
 level_bridge_climb 400 300 3266ed482dc5869d
 level_fog_water 400 300 f90422e60d87acb2

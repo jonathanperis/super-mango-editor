@@ -92,10 +92,13 @@ src/
 │   ├── editor_entity_list.h / .c The Entities list (Ctrl+F): every entity by type, with a search field
 │   ├── editor_textures.h / .c    Editor texture loading/cleanup
 │   ├── editor_files.h / .c       Open/save, playtest copies, recent files; saving through a symlink keeps the link
+│   ├── editor_files_internal.h   Internal file I/O and path-helper definitions shared by editor_files.c
 │   ├── editor_recovery.h / .c    Autosave snapshots and crash recovery (find, offer, load and retire them)
+│   ├── editor_recovery_internal.h Internal autosave snapshot metadata and path helpers shared by editor_recovery.c
 │   ├── editor_session.h / .c     Dirty state, staged-edit/save decisions and document hashing
 │   ├── editor_playtest.h / .c    Save and launch a playtest, poll it, stop (kill) it
 │   ├── editor_campaign.h / .c    Campaign view: reorder, add, remove, rename and relink the levels/campaigns/main.toml entries
+│   ├── editor_campaign_internal.h Internal campaign row and manifest helpers shared by editor_campaign.c
 │   ├── editor_clipboard.h / .c   Copy/paste; a rail rider re-attaches to its rail by shape and position
 │   ├── editor_validation.h / .c  Level validation report helpers
 │   ├── editor_undo_apply.h / .c  Undo operation application

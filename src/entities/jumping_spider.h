@@ -42,7 +42,6 @@ typedef struct {
     float  vy;             /* vertical velocity (px/s); 0 when on ground    */
     float  patrol_x0;      /* left patrol boundary                          */
     float  patrol_x1;      /* right patrol boundary                         */
-    float  jump_timer;     /* legacy unused field (cleared on load)          */
     int    on_ground;       /* 1 = walking on floor, 0 = mid-jump           */
     int    frame_index;    /* current animation frame (0–2)                  */
     float  anim_timer_ms;  /* ms accumulated toward the next frame advance */

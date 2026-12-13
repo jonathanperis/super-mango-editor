@@ -5,7 +5,7 @@
 `super-mango-editor` is a standalone C11/raylib application under `src/editor/`. It shares `LevelDef` and game constants with runtime code, but owns its own window, renderer, UI state, canvas, palette, properties, tools, undo stack, TOML serializer, validation, recent-file/autosave state, playtest launcher, and file-dialog helpers.
 
 ```text
-super-mango-editor (70 files under `src/editor/`)
+super-mango-editor (73 files under `src/editor/`)
 ├── editor_main.c                         raylib window/audio init, entry point
 ├── editor.c/.h                           lifecycle, loop, global EditorState
 ├── editor_frame/events/chrome/panels/layout.c/.h  per-frame UI, shortcuts and input routing
@@ -17,10 +17,10 @@ super-mango-editor (70 files under `src/editor/`)
 ├── entity_meta.c/.h                      per-type names, capacities, shared read/insert/remove
 ├── editor_clipboard.c/.h                 copy/paste (rail riders keep their rail)
 ├── undo.c/.h, editor_undo_apply.c/.h, snapshot_equal.c/.h  undo/redo command stack & snapshot equality
-├── editor_files/session/playtest/textures.c/.h  save/load, session state, playtest, tile texture cache
+├── editor_files/session/playtest/textures.c/.h, editor_files_internal.h  save/load, session state, playtest, tile texture cache
 ├── editor_validation.c/.h                in-memory validation report and clickable issue locations
 ├── editor_handles/entity_list/minimap.c/.h  canvas handles, Entities list, minimap
-├── editor_campaign/recovery/shortcuts.c/.h  Campaign view, autosave recovery, key bindings
+├── editor_campaign/recovery/shortcuts.c/.h, editor_*_internal.h  Campaign view, autosave recovery, key bindings
 ├── asset_choices.c/.h, widget_ids.h      categorized asset pickers, fixed widget IDs
 ├── file_dialog.c/.h, dialog_choice.c/.h  native pickers and decision dialogs
 └── ../shared/ui*.c/.h, serializer*.c/.h  immediate-mode widgets; LevelDef <-> TOML

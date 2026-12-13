@@ -374,7 +374,6 @@ mute overrides it. See [Sounds](../sounds/) for sample, alias and stream ownersh
 | `BOUNCEPAD_VY_SMALL` | `-380.0f` | `float` | Small bouncepad launch impulse (px/s) |
 | `BOUNCEPAD_VY_MEDIUM` | `-536.25f` | `float` | Medium bouncepad launch impulse (px/s) |
 | `BOUNCEPAD_VY_HIGH` | `-700.0f` | `float` | High bouncepad launch impulse (px/s) |
-| `BOUNCEPAD_VY` | `-536.25f` | `float` | Default launch impulse (alias for `BOUNCEPAD_VY_MEDIUM`) |
 | `BOUNCEPAD_FRAME_MS` | `80` | `int` | Milliseconds per animation frame during release |
 | `BOUNCEPAD_SRC_Y` | `14` | `int` | First non-transparent row in the frame |
 | `BOUNCEPAD_SRC_H` | `18` | `int` | Height of the art region (rows 14-31) |
@@ -554,8 +553,6 @@ the speed comes from each placement's `vx`.
 | `SAW_DISPLAY_H` | `32` | `int` | On-screen display height (logical px) |
 | `SAW_SPIN_DEG_PER_SEC` | `720.0f` | `float` | Rotation speed (degrees/s) |
 | `SAW_PATROL_SPEED` | `180.0f` | `float` | Horizontal patrol speed (px/s) |
-| `SAW_PUSH_SPEED` | `220.0f` | `float` | Push impulse magnitude (px/s) |
-| `SAW_PUSH_VY` | `-150.0f` | `float` | Upward bounce component on collision (px/s) |
 | `MAX_CIRCULAR_SAWS` | `16` | `int` | Maximum circular saw instances per level |
 
 ---
@@ -572,7 +569,6 @@ the speed comes from each placement's `vx`.
 | `BLUE_FLAME_ANIM_SPEED` | `0.1f` | `float` | Seconds between frame advances |
 | `BLUE_FLAME_LAUNCH_VY` | `-550.0f` | `float` | Initial upward impulse (px/s) |
 | `BLUE_FLAME_RISE_DECEL` | `800.0f` | `float` | Deceleration during rise (px/s^2) |
-| `BLUE_FLAME_APEX_Y` | `60.0f` | `float` | World-space y coordinate at apex (px) |
 | `BLUE_FLAME_FLIP_DURATION` | `0.12f` | `float` | Time to rotate 180 degrees at apex (s) |
 | `BLUE_FLAME_WAIT_DURATION` | `1.5f` | `float` | Time hidden below floor before next eruption (s) |
 | `MAX_BLUE_FLAMES` | `16` | `int` | Maximum blue flame instances per level |
