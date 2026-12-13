@@ -183,15 +183,53 @@ SerializerPathStatus serializer_read_bytes(const char *path, size_t max_bytes,
     FILE *fp = serializer_fopen_utf8(path, "rb");
     if (!fp) return errno == ENOENT ? SERIALIZER_PATH_MISSING : SERIALIZER_PATH_ERROR;
 
-    char *text = malloc(max_bytes);
+    /* Pre-size regular-file allocations using fstat/_fstat64 instead of always
+     * reserving max_bytes; fall back to max_bytes for pipes or concurrent growth. */
+    size_t alloc_size = max_bytes;
+#ifdef _WIN32
+    struct _stat64 st;
+    if (_fstat64(_fileno(fp), &st) == 0 && (st.st_mode & _S_IFMT) == _S_IFREG) {
+        if (st.st_size < 0 || (uint64_t)st.st_size >= (uint64_t)max_bytes) {
+            fclose(fp);
+            if (too_large) *too_large = 1;
+            return SERIALIZER_PATH_ERROR;
+        }
+        alloc_size = (size_t)st.st_size + 2;
+        if (alloc_size > max_bytes) alloc_size = max_bytes;
+    }
+#else
+    struct stat st;
+    if (fstat(fileno(fp), &st) == 0 && S_ISREG(st.st_mode)) {
+        if (st.st_size < 0 || (uint64_t)st.st_size >= (uint64_t)max_bytes) {
+            fclose(fp);
+            if (too_large) *too_large = 1;
+            return SERIALIZER_PATH_ERROR;
+        }
+        alloc_size = (size_t)st.st_size + 2;
+        if (alloc_size > max_bytes) alloc_size = max_bytes;
+    }
+#endif
+
+    char *text = malloc(alloc_size);
     if (!text) {
         fclose(fp);
         return SERIALIZER_PATH_ERROR;
     }
-    /* Ask for max_bytes: getting all of them means the bytes and their NUL
-     * cannot both fit, so the file is too big. */
-    size_t size = fread(text, 1, max_bytes, fp);
+    /* Ask for alloc_size (up to max_bytes): if the file grew past st.st_size
+     * concurrently, expand once to max_bytes and finish reading. */
+    size_t size = fread(text, 1, alloc_size, fp);
     int read_failed = ferror(fp);
+    if (!read_failed && size == alloc_size && alloc_size < max_bytes) {
+        char *grown = realloc(text, max_bytes);
+        if (!grown) {
+            free(text);
+            fclose(fp);
+            return SERIALIZER_PATH_ERROR;
+        }
+        text = grown;
+        size += fread(text + size, 1, max_bytes - size, fp);
+        read_failed = ferror(fp);
+    }
     int too_big = !read_failed && size >= max_bytes;
     if (fclose(fp) != 0) read_failed = 1;
     if (read_failed || too_big) {

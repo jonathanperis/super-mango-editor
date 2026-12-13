@@ -30,10 +30,14 @@
 #include "game.h"
 #include "levels/level.h"
 #include "levels/campaign_catalog.h"
+#include "levels/level_ref.h"
 #include "levels/level_session.h"
+#include "levels/level_start.h"
 #include "screens/start_menu.h"
 #include "shared/asset_cache.h"
+#include "shared/graphics.h"
 #include "shared/platform.h"             /* str_copy */
+#include "shared/ui.h"
 
 #define COIN_PNG  "assets/sprites/collectibles/coin.png"
 #define STAR_PNG  "assets/sprites/collectibles/star_yellow.png"
@@ -362,6 +366,17 @@ static int null_cache_loads_private_copies(void)
     return failed;
 }
 
+static int metrics_equal(const ImageMetrics *a, const ImageMetrics *b)
+{
+    return a && b &&
+           a->opaque == b->opaque &&
+           a->first_row == b->first_row &&
+           a->row_count == b->row_count &&
+           a->first_col == b->first_col &&
+           a->col_count == b->col_count &&
+           a->opaque_from_row == b->opaque_from_row;
+}
+
 static int texture_metrics_are_cached_per_entry(void)
 {
     const char *path = TEST_OUT "asset-cache-metrics.png";
@@ -399,14 +414,15 @@ static int texture_metrics_are_cached_per_entry(void)
     failed |= expect_int("cached metrics ignore removed file",
                          asset_cache_texture_metrics(&cache, path, &cached), 1);
     failed |= expect_int("cached metrics match initial measurement",
-                         memcmp(&first, &cached, sizeof(first)) == 0, 1);
+                         metrics_equal(&first, &cached), 1);
 
-    /* Unacquired / NULL / invalid-argument calls leave cache state untouched. */
+    /* Unacquired / NULL / invalid-argument calls leave cache.count untouched,
+     * while the persistent metrics table caches successful measurements. */
     ImageMetrics direct = {0};
     failed |= expect_int("NULL cache measures from disk",
                          asset_cache_texture_metrics(NULL, COIN_PNG, &direct), 1);
     failed |= expect_int("direct metrics match cached",
-                         memcmp(&first, &direct, sizeof(first)) == 0, 1);
+                         metrics_equal(&first, &direct), 1);
     failed |= expect_int("NULL path returns 0",
                          asset_cache_texture_metrics(&cache, NULL, &direct), 0);
     failed |= expect_int("NULL output returns 0",
@@ -414,6 +430,22 @@ static int texture_metrics_are_cached_per_entry(void)
     failed |= expect_int("missing path returns 0 cleanly",
                          asset_cache_texture_metrics(&cache, "assets/no-such-metrics.png", &direct), 0);
     failed |= expect_int("unacquired fallback leaves cache count untouched", cache.count, 1);
+
+    /* SL-L8: metrics survive asset_cache_trim even after the idle texture entry is dropped,
+     * and unacquired valid PNGs also cache in metrics_entries without inflating cache.count. */
+    failed |= expect_int("unacquired valid PNG caches metrics",
+                         asset_cache_texture_metrics(&cache, COIN_PNG, &direct), 1);
+    failed |= expect_int("unacquired PNG left cache.count untouched", cache.count, 1);
+    asset_cache_texture_release(&cache, tex);
+    asset_cache_trim(&cache);
+    failed |= expect_int("trim unloaded idle texture", cache.count, 0);
+    ImageMetrics after_trim = {0};
+    failed |= expect_int("persistent metrics hit after trim and unlink",
+                         asset_cache_texture_metrics(&cache, path, &after_trim), 1);
+    failed |= expect_int("persistent metrics match original",
+                         metrics_equal(&first, &after_trim), 1);
+    tex = asset_cache_texture_acquire(&cache, STAR_PNG);
+    failed |= expect_int("re-acquire different texture succeeds", tex != NULL, 1);
 
     /* A cached entry whose file vanishes before first measurement returns 0
      * and keeps has_metrics at 0 so future calls do not cache a failure. */
@@ -428,7 +460,161 @@ static int texture_metrics_are_cached_per_entry(void)
     asset_cache_texture_release(&cache, tex2);
     asset_cache_texture_release(&cache, tex);
     asset_cache_clear(&cache);
+    failed |= expect_int("clear resets metrics cache", cache.metrics_count, 0);
     failed |= expect_counts("metrics test leaves nothing loaded", live_now(), live);
+    return failed;
+}
+
+static int sl_shared_levels_contracts(void)
+{
+    int failed = 0;
+
+    /* SL-M2: portable filenames reject whitespace-only stems & trailing spaces before '.'. */
+    failed |= expect_int("whitespace-only stem rejected", level_file_name_portable("   .toml", 8), 0);
+    failed |= expect_int("tab-only stem rejected", level_file_name_portable("\t .toml", 7), 0);
+    failed |= expect_int("trailing space before dot rejected", level_file_name_portable("level .toml", 11), 0);
+    failed |= expect_int("trailing space after extension rejected", level_file_name_portable("level.toml ", 11), 0);
+    failed |= expect_int("valid filename accepted", level_file_name_portable("level_01.toml", 13), 1);
+
+    /* SL-M2 / SL-M3: campaign display name fallback & duplicate canonical detection. */
+    {
+        CampaignLevel entries[2];
+        CampaignCatalog catalog = {entries, 2};
+        char err[256] = {0};
+
+        memset(entries, 0, sizeof(entries));
+        str_copy(entries[0].path, "levels/01_lugio_01.toml", sizeof(entries[0].path));
+        str_copy(entries[1].path, "levels/01_lugio_01.toml", sizeof(entries[1].path));
+        entries[0].loaded = 1;
+        entries[1].loaded = 1;
+        failed |= expect_int("duplicate path rejected by catalog check",
+                             campaign_catalog_check(&catalog, err, sizeof(err)) != 0, 1);
+    }
+    {
+        const char *dup_manifest =
+            "format_version = 1\n"
+            "levels = [\"levels/01_lugio_01.toml\", \"levels/01_lugio_01.toml\"]\n";
+        CampaignCatalog cat = {0};
+        failed |= expect_int("manifest loader rejects duplicate level",
+                             campaign_catalog_load_text(dup_manifest, strlen(dup_manifest),
+                                                        "dup_test.toml", &cat) != 0, 1);
+        campaign_catalog_cleanup(&cat);
+    }
+    {
+        /* White-space-only level.name derives display_name from filename and truncates
+         * long UTF-8 filenames on a codepoint boundary. */
+        CampaignLevel entry = {0};
+        str_copy(entry.path, "levels/01_lugio_01.toml", sizeof(entry.path));
+        campaign_entry_load(&entry);
+        str_copy(entry.level.name, " \t \r\n ", sizeof(entry.level.name));
+        CampaignCatalog cat = {&entry, 1};
+        char err[256] = {0};
+        entry.level.next_phase[0] = '\0';
+        (void)campaign_catalog_check(&cat, err, sizeof(err));
+        failed |= expect_int("whitespace name falls back to stem",
+                             strcmp(entry.display_name, "01_lugio_01") == 0, 1);
+    }
+
+    /* SL-L3: sprite_draw_region guards zero/negative dest & source bounds without texture switch. */
+    {
+        Texture2D dummy = {.id = 999u, .width = 16, .height = 16};
+        (void)texture_take_switches();
+        sprite_draw_region(NULL, 0, 0, 4, 4, &(IntRect){0, 0, 16, 16}, WHITE);
+        sprite_draw_region(&dummy, 0, 0, 4, 4, NULL, WHITE);
+        sprite_draw_region(&dummy, 0, 0, 4, 4, &(IntRect){0, 0, 0, 16}, WHITE);
+        sprite_draw_region(&dummy, 0, 0, 4, 4, &(IntRect){0, 0, 16, -2}, WHITE);
+        sprite_draw_region(&dummy, -1, 0, 4, 4, &(IntRect){0, 0, 16, 16}, WHITE);
+        sprite_draw_region(&dummy, 0, -1, 4, 4, &(IntRect){0, 0, 16, 16}, WHITE);
+        sprite_draw_region(&dummy, 12, 0, 8, 4, &(IntRect){0, 0, 16, 16}, WHITE);
+        sprite_draw_region(&dummy, 0, 12, 4, 8, &(IntRect){0, 0, 16, 16}, WHITE);
+        failed |= expect_int("invalid sprite_draw_region skips drawing cleanly",
+                             texture_take_switches(), 0);
+    }
+
+    /* SL-L1: game_level_load_initial resolves start point before committing. */
+    {
+        GameState *gs = calloc(1, sizeof(*gs));
+        AssetCache cache = {0};
+        if (!gs) return 1;
+        gs->cache = &cache;
+        if (game_resources_load(&gs->assets) == 0) {
+            str_copy(gs->world.level_path, "levels/01_lugio_01.toml",
+                     sizeof(gs->world.level_path));
+            gs->screen.start_kind = LEVEL_START_AT_CHECKPOINT;
+            gs->screen.start_checkpoint = 999;
+            gs->world.score = 1234;
+            gs->world.player.x = 77.0f;
+            failed |= expect_int("bad start checkpoint fails load",
+                                 game_level_load_initial(gs) != 0, 1);
+            failed |= expect_int("prior score state kept on failure",
+                                 gs->world.score, 1234);
+            failed |= expect_int("prior player position kept on failure",
+                                 gs->world.player.x == 77.0f, 1);
+            failed |= expect_int("no staged LevelDef committed on failure",
+                                 gs->world.level_def == NULL, 1);
+        }
+        game_resources_unload(&gs->assets);
+        asset_cache_clear(&cache);
+        free(gs);
+    }
+
+    /* SL-M7 / SL-M5 / SL-L6 / SL-M4 / SL-L9: UI null guards, dropdown scroll clamp,
+     * tooltip wrapping, negative odd-step rounding, and UTF-8 edit scrolling. */
+    {
+        TextFont *font = font_load();
+        if (!font) return 1;
+        UIState ui = {0};
+        const char *opts[] = {"A", "B", "C", "D", "E", "F", "G"};
+        int selected = 0;
+        int neg_val = 0;
+        char text_buf[64] = "caf\xc3\xa9_world_\xc3\xa9\xc3\xa9";
+
+        ui_init(&ui, font);
+        ui.view_w = 240;
+        ui.view_h = 80;
+        failed |= expect_int("dropdown NULL UI returns 0",
+                             ui_dropdown_unlisted(NULL, 1, 0, 0, 80, opts, 7, &selected, "-"), 0);
+        ui_begin_frame(&ui);
+        ui_focus_field(&ui, 10);
+        ui_dropdown_unlisted(&ui, 10, 10, 10, 100, opts, 7, &selected, "-");
+        ui_begin_frame(&ui);
+        ui_dropdown_key(&ui, UI_KEY_END);
+        ui_dropdown_unlisted(&ui, 10, 10, 10, 100, opts, 7, &selected, "-");
+        ui_draw_overlays(&ui);
+        failed |= expect_int("dropdown scroll clamps in short viewport",
+                             ui.dropdown_scroll > 0, 1);
+
+        ui_begin_frame(&ui);
+        ui.time_ms = 0;
+        ui_label(&ui, 10, 10, "tip");
+        ui_tooltip(&ui, "line1\nsecond line wraps cleanly here");
+        ui.time_ms = 1000;
+        ui_draw_overlays(&ui);
+        ui_draw_overlays(NULL);
+
+        ui_begin_frame(&ui);
+        ui_focus_field(&ui, 20);
+        ui_int_field_limited(&ui, 20, 10, 10, 80, &neg_val, -20, 20, 3);
+        ui_begin_frame(&ui);
+        ui_edit_key(&ui, UI_KEY_SELECT_ALL, 0);
+        ui_queue_text_input(&ui, "-5");
+        ui_int_field_limited(&ui, 20, 10, 10, 80, &neg_val, -20, 20, 3);
+        ui_apply_active_edit(&ui);
+        failed |= expect_int("negative odd-step rounds to -6", neg_val, -6);
+
+        ui_begin_frame(&ui);
+        ui_focus_field(&ui, 21);
+        ui_text_field(&ui, 21, 10, 10, 40, text_buf, (int)sizeof(text_buf));
+        ui_begin_frame(&ui);
+        ui_text_field(&ui, 21, 10, 10, 40, text_buf, (int)sizeof(text_buf));
+        ui_edit_key(&ui, UI_KEY_LEFT, 0);
+        ui_begin_frame(&ui);
+        ui_text_field(&ui, 21, 10, 10, 40, text_buf, (int)sizeof(text_buf));
+        ui_cancel_active_edit(&ui);
+
+        ui_cleanup(&ui);
+        font_unload(font);
+    }
     return failed;
 }
 
@@ -440,7 +626,8 @@ int asset_cache_contract_test(void)
            wav_sound_and_music_still_load() |
            full_table_makes_room_from_idle_entries() |
            null_cache_loads_private_copies() |
-           texture_metrics_are_cached_per_entry();
+           texture_metrics_are_cached_per_entry() |
+           sl_shared_levels_contracts();
 }
 
 /* ------------------------------------------------------------------ */

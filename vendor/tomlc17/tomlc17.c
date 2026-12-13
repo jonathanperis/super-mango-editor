@@ -309,6 +309,8 @@ struct scanner_state_t {
   const char *cur; // points into scanner_t::src[]
   int lineno;      // current line number
   const char *line_start;
+  int bracket_level;
+  int brace_level;
 };
 
 // A scan token
@@ -864,6 +866,7 @@ toml_result_t toml_merge(const toml_result_t *r1, const toml_result_t *r2) {
   return ret;
 
 bail:
+  datum_free(&ret.toptab);
   cell_free((char *)(void *)sm.olds);
   cell_free((char *)(void *)sm.news);
   pool_destroy(pool);
@@ -1066,9 +1069,10 @@ toml_result_t toml_parse_named(const char *src, int len, const char *name) {
   parser_t parser = {0};
   parser_t *pp = &parser;
 
-  // Check that src is not NULL.
-  if (!src) {
-    snprintf(result.errmsg, sizeof(result.errmsg), "src is NULL");
+  // Check that src is not NULL and len is non-negative.
+  if (!src || len < 0) {
+    snprintf(result.errmsg, sizeof(result.errmsg),
+             !src ? "src is NULL" : "negative len");
     goto bail;
   }
 
@@ -2648,13 +2652,13 @@ static int process_numstr(char *buffer, int base, const char **reason) {
 }
 
 static int scan_float(scanner_t *sp, token_t *tok) {
-  char buffer[50]; // need to accommodate "9_007_199_254_740_991.0"
+  char buffer[50] = {0}; // need to accommodate "9_007_199_254_740_991.0"
   scan_copystr(sp, buffer, sizeof(buffer));
 
   int lineno = sp->lineno;
   char *p = buffer;
   p += (*p == '+' || *p == '-') ? 1 : 0;
-  if (0 == memcmp(p, "nan", 3) || (0 == memcmp(p, "inf", 3))) {
+  if (strlen(p) >= 3 && (0 == strncmp(p, "nan", 3) || 0 == strncmp(p, "inf", 3))) {
     p += 3;
   } else {
     p += strspn(p, "_0123456789eE.+-");
@@ -2683,7 +2687,7 @@ static int scan_float(scanner_t *sp, token_t *tok) {
 
 static int scan_number(scanner_t *sp, token_t *tok) {
   const char *reason;
-  char buffer[50]; // need to accommodate "9_007_199_254_740_991.0"
+  char buffer[50] = {0}; // need to accommodate "9_007_199_254_740_991.0"
   scan_copystr(sp, buffer, sizeof(buffer));
 
   char *p = buffer;
@@ -2765,7 +2769,7 @@ static int scan_number(scanner_t *sp, token_t *tok) {
 }
 
 static int scan_bool(scanner_t *sp, token_t *tok) {
-  char buffer[10];
+  char buffer[10] = {0};
   scan_copystr(sp, buffer, sizeof(buffer));
 
   int lineno = sp->lineno;
@@ -2911,6 +2915,8 @@ static scanner_state_t scan_mark(scanner_t *sp) {
   mark.cur = sp->cur;
   mark.lineno = sp->lineno;
   mark.line_start = sp->line_start;
+  mark.bracket_level = sp->bracket_level;
+  mark.brace_level = sp->brace_level;
   return mark;
 }
 
@@ -2920,6 +2926,8 @@ static void scan_restore(scanner_t *sp, scanner_state_t mark) {
   sp->cur = mark.cur;
   sp->lineno = mark.lineno;
   sp->line_start = mark.line_start;
+  sp->bracket_level = mark.bracket_level;
+  sp->brace_level = mark.brace_level;
 }
 
 // Return the next token
@@ -3009,6 +3017,9 @@ static int check_overflow(scanner_t *sp, token_t *tok) {
     break;
   case TOK_RBRACK:
     sp->bracket_level--;
+    if (sp->bracket_level < 0) {
+      return SETERROR(sp->ebuf, sp->lineno, "unmatched right bracket");
+    }
     break;
   case TOK_LBRACE:
     sp->brace_level++;
@@ -3018,6 +3029,9 @@ static int check_overflow(scanner_t *sp, token_t *tok) {
     break;
   case TOK_RBRACE:
     sp->brace_level--;
+    if (sp->brace_level < 0) {
+      return SETERROR(sp->ebuf, sp->lineno, "unmatched right brace");
+    }
     break;
   default:
     break;
@@ -3052,6 +3066,9 @@ static int scan_value(scanner_t *sp, token_t *tok) {
  * Return #bytes consumed or -1 on failure.
  */
 static int utf8_to_ucs(const char *orig, int len, uint32_t *ret) {
+  if (len < 1) {
+    return -1;
+  }
   const unsigned char *buf = (const unsigned char *)orig;
   unsigned i = *buf++;
   uint32_t v;
@@ -3060,8 +3077,6 @@ static int utf8_to_ucs(const char *orig, int len, uint32_t *ret) {
      0xxxxxxx
   */
   if (0 == (i >> 7)) {
-    if (len < 1)
-      return -1;
     v = i;
     return *ret = v, 1;
   }
@@ -3078,6 +3093,8 @@ static int utf8_to_ucs(const char *orig, int len, uint32_t *ret) {
         return -1;
       v = (v << 6) | (i & 0x3f);
     }
+    if (v < 0x80)
+      return -1;
     return *ret = v, (const char *)buf - orig;
   }
 
@@ -3094,10 +3111,12 @@ static int utf8_to_ucs(const char *orig, int len, uint32_t *ret) {
         return -1;
       v = (v << 6) | (i & 0x3f);
     }
+    if (v < 0x800 || (0xD800 <= v && v <= 0xDFFF))
+      return -1;
     return *ret = v, (const char *)buf - orig;
   }
 
-  /* 0x00010000 - 0x001FFFFF:
+  /* 0x00010000 - 0x0010FFFF:
      11110xxx 10xxxxxx 10xxxxxx 10xxxxxx
   */
   if (0x1E == (i >> 3)) {
@@ -3110,6 +3129,8 @@ static int utf8_to_ucs(const char *orig, int len, uint32_t *ret) {
         return -1;
       v = (v << 6) | (i & 0x3f);
     }
+    if (v < 0x10000 || v > 0x10FFFF)
+      return -1;
     return *ret = v, (const char *)buf - orig;
   }
 
@@ -3203,10 +3224,10 @@ static int ucs_to_utf8(uint32_t code, char buf[4]) {
     return 3;
   }
 
-  /* 0x00010000 - 0x001FFFFF:
+  /* 0x00010000 - 0x0010FFFF:
      11110xxx 10xxxxxx 10xxxxxx 10xxxxxx
   */
-  if (code <= 0x001FFFFF) {
+  if (code <= 0x0010FFFF) {
     buf[0] = (unsigned char)(0xf0 | (code >> 18));
     buf[1] = (unsigned char)(0x80 | ((code >> 12) & 0x3f));
     buf[2] = (unsigned char)(0x80 | ((code >> 6) & 0x3f));

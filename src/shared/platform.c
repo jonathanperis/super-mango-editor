@@ -99,8 +99,12 @@ int path_copy_checked(char *out, const char *path, size_t capacity)
 
 size_t str_copy(char *dest, const char *source, size_t capacity)
 {
+    if (!source) {
+        if (dest && capacity) dest[0] = '\0';
+        return 0;
+    }
     size_t size = strlen(source);
-    if (capacity) {
+    if (dest && capacity) {
         size_t copied = size < capacity ? size : capacity - 1;
         memcpy(dest, source, copied);
         dest[copied] = 0;
@@ -110,8 +114,11 @@ size_t str_copy(char *dest, const char *source, size_t capacity)
 
 size_t utf8_copy(char *dest, const char *source, size_t capacity)
 {
+    if (!source || !dest || !capacity) {
+        if (dest && capacity) dest[0] = '\0';
+        return 0;
+    }
     size_t size = strlen(source);
-    if (!capacity) return 0;
     size_t copied = size < capacity ? size : capacity - 1;
     if (copied < size)
         while (copied && ((unsigned char)source[copied] & 0xc0) == 0x80) copied--;
@@ -152,16 +159,35 @@ char *preference_path(const char *organization, const char *application)
     return preference_path_at(root, organization, application);
 }
 
+static size_t stripped_len(const char *s, int keep_root)
+{
+    size_t len = strlen(s);
+    size_t min_len = (keep_root && (s[0] == '/' || s[0] == '\\')) ? 1 : 0;
+    while (len > min_len && (s[len - 1] == '/' || s[len - 1] == '\\'))
+        len--;
+    return len;
+}
+
 char *preference_path_at(const char *base, const char *organization, const char *application)
 {
-    size_t capacity = strlen(base) + strlen(organization) + strlen(application) + 4;
+    if (!base || !base[0] || !organization || !organization[0] ||
+        !application || !application[0])
+        return NULL;
+    size_t base_len = stripped_len(base, 1);
+    size_t org_len = stripped_len(organization, 0);
+    size_t app_len = stripped_len(application, 0);
+    if (base_len == 0 || org_len == 0 || app_len == 0) return NULL;
+    int base_is_root = (base_len == 1 && (base[0] == '/' || base[0] == '\\'));
+    size_t capacity = base_len + (base_is_root ? 0 : 1) + org_len + 1 + app_len + 2;
     char *result = malloc(capacity);
     if (!result) return NULL;
-    snprintf(result, capacity, "%s/%s/%s/", base, organization, application);
+    snprintf(result, capacity, "%.*s%s%.*s/%.*s/",
+             (int)base_len, base, base_is_root ? "" : "/",
+             (int)org_len, organization, (int)app_len, application);
 #ifdef _WIN32
     /* SHGetFolderPathW creates the base. Do not try to mkdir a UNC server or
      * share while walking its path; only create our organization/app suffix. */
-    char *start = result + strlen(base);
+    char *start = result + base_len;
 #else
     char *start = result + 1;
 #endif
@@ -181,6 +207,7 @@ char *preference_path_at(const char *base, const char *organization, const char 
 
 char *executable_folder(const char *executable)
 {
+    if (!executable || !executable[0]) return NULL;
     char *resolved = NULL;
 #ifndef _WIN32
     /*

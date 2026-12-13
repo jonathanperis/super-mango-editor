@@ -6,7 +6,6 @@
  * same checks; level_validate_runtime_each reports every problem, not one.
  */
 
-#include <ctype.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -18,6 +17,7 @@
 #include "../player/player.h"  /* JUMP_VY: the jump-height check */
 #include "../entities/jumping_spider.h" /* JSPIDER_JUMP_VY, JSPIDER_GRAVITY: its jump arc */
 #include "../shared/geometry.h" /* float_same_value: the flame-on-gap rule */
+#include "../shared/utf8.h"     /* utf8_valid */
 
 /* A gap that starts on the floor grid must also end on it, so the renderer
  * removes exactly the pieces the player can fall through. */
@@ -191,12 +191,37 @@ int level_path_has_parent_segment(const char *value)
     return 0;
 }
 
+static int is_ascii_alpha(unsigned char ch)
+{
+    return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+}
+
 int level_path_has_control_char(const char *value)
 {
     const unsigned char *p = (const unsigned char *)value;
     while (*p) {
-        if (iscntrl(*p)) return 1;
+        if (*p < 0x20 || *p == 0x7F) return 1;
         p++;
+    }
+    return 0;
+}
+
+static int validate_text_field(const char *field, const char *value,
+                               size_t capacity, char *err, size_t err_size)
+{
+    const char *nul;
+    size_t len;
+
+    if (!value || capacity == 0) {
+        return fail_value(err, err_size, field, "is invalid");
+    }
+    nul = memchr(value, '\0', capacity);
+    if (!nul) {
+        return fail_value(err, err_size, field, "is not NUL-terminated");
+    }
+    len = (size_t)(nul - value);
+    if (!utf8_valid(value, len)) {
+        return fail_value(err, err_size, field, "is not valid UTF-8");
     }
     return 0;
 }
@@ -208,7 +233,7 @@ static int validate_safe_repo_path(const char *field, const char *value,
 
     if (value[0] == '/' || (value[0] == '\\' && value[1] == '\\') ||
         strchr(value, '\\') != NULL ||
-        (isalpha((unsigned char)value[0]) && value[1] == ':')) {
+        (is_ascii_alpha((unsigned char)value[0]) && value[1] == ':')) {
         return fail_value(err, err_size, field,
                           "must be a repo-relative forward-slash path");
     }
@@ -225,10 +250,12 @@ static int validate_safe_repo_path(const char *field, const char *value,
 }
 
 static int validate_typed_path(const char *field, const char *value,
+                               size_t capacity,
                                const char *prefix, const char *suffix,
                                char *err, size_t err_size)
 {
-    if (!value || value[0] == '\0') return 0;
+    if (validate_text_field(field, value, capacity, err, err_size) != 0) return -1;
+    if (value[0] == '\0') return 0;
     if (validate_safe_repo_path(field, value, err, err_size) != 0) return -1;
     if (!starts_with(value, prefix) || !ends_with(value, suffix)) {
         if (err && err_size > 0) {
@@ -262,17 +289,33 @@ static int validate_level_paths(const LevelDef *def, char *err, size_t err_size,
 {
     char field[64];
 
+    if (validate_text_field("name", def->name, sizeof(def->name),
+                            err, err_size) != 0 && stop_here(sink, err))
+        return -1;
+    if (validate_text_field("description", def->description, sizeof(def->description),
+                            err, err_size) != 0 && stop_here(sink, err))
+        return -1;
+    if (validate_text_field("generated_by", def->generated_by, sizeof(def->generated_by),
+                            err, err_size) != 0 && stop_here(sink, err))
+        return -1;
+
     /*
      * The shipped sounds are QOA. WAV stays accepted: raylib still reads it,
      * and a level may name a WAV sound of its own. Any other name is reported
      * against the .qoa form.
      */
-    if (validate_typed_path("music_path", def->music_path, "assets/sounds/",
-                            ends_with(def->music_path, ".wav") ? ".wav" : ".qoa",
-                            err, err_size) != 0 &&
-        stop_here(sink, err))
+    if (validate_text_field("music_path", def->music_path, sizeof(def->music_path),
+                            err, err_size) != 0) {
+        if (stop_here(sink, err)) return -1;
+    } else if (validate_typed_path("music_path", def->music_path,
+                                   sizeof(def->music_path), "assets/sounds/",
+                                   ends_with(def->music_path, ".wav") ? ".wav" : ".qoa",
+                                   err, err_size) != 0 &&
+               stop_here(sink, err)) {
         return -1;
+    }
     if (validate_typed_path("floor_tile_path", def->floor_tile_path,
+                            sizeof(def->floor_tile_path),
                             "assets/sprites/levels/", ".png", err, err_size) != 0 &&
         stop_here(sink, err))
         return -1;
@@ -282,7 +325,10 @@ static int validate_level_paths(const LevelDef *def, char *err, size_t err_size,
      * Only one of the two problems is reported: the second rule is the
      * stricter form of the first.
      */
-    if (def->next_phase[0] != '\0') {
+    if (validate_text_field("next_phase", def->next_phase, sizeof(def->next_phase),
+                            err, err_size) != 0) {
+        if (stop_here(sink, err)) return -1;
+    } else if (def->next_phase[0] != '\0') {
         if (validate_safe_repo_path("next_phase", def->next_phase,
                                     err, err_size) != 0) {
             if (stop_here(sink, err)) return -1;
@@ -297,6 +343,7 @@ static int validate_level_paths(const LevelDef *def, char *err, size_t err_size,
     for (int i = 0; i < def->platform_count; i++) {
         snprintf(field, sizeof(field), "platforms[%d].tile_path", i);
         if (validate_typed_path(field, def->platforms[i].tile_path,
+                                sizeof(def->platforms[i].tile_path),
                                 "assets/sprites/levels/", ".png", err, err_size) != 0 &&
             stop_here(sink, err))
             return -1;
@@ -304,6 +351,7 @@ static int validate_level_paths(const LevelDef *def, char *err, size_t err_size,
     for (int i = 0; i < def->background_layer_count; i++) {
         snprintf(field, sizeof(field), "background_layers[%d].path", i);
         if (validate_typed_path(field, def->background_layers[i].path,
+                                sizeof(def->background_layers[i].path),
                                 "assets/sprites/", ".png", err, err_size) != 0 &&
             stop_here(sink, err))
             return -1;
@@ -311,6 +359,7 @@ static int validate_level_paths(const LevelDef *def, char *err, size_t err_size,
     for (int i = 0; i < def->foreground_layer_count; i++) {
         snprintf(field, sizeof(field), "foreground_layers[%d].path", i);
         if (validate_typed_path(field, def->foreground_layers[i].path,
+                                sizeof(def->foreground_layers[i].path),
                                 "assets/sprites/", ".png", err, err_size) != 0 &&
             stop_here(sink, err))
             return -1;
@@ -318,6 +367,7 @@ static int validate_level_paths(const LevelDef *def, char *err, size_t err_size,
     for (int i = 0; i < def->fog_layer_count; i++) {
         snprintf(field, sizeof(field), "fog_layers[%d].path", i);
         if (validate_typed_path(field, def->fog_layers[i].path,
+                                sizeof(def->fog_layers[i].path),
                                 "assets/sprites/", ".png", err, err_size) != 0 &&
             stop_here(sink, err))
             return -1;
@@ -607,7 +657,7 @@ static int validate_bouncepads(char *err, size_t err_size, const char *name,
  * turns when its right edge (x + entity_w) reaches patrol_x1 and its left
  * edge reaches patrol_x0. A range narrower than that snaps the entity from
  * one end to the other every step, so it is rejected. Saws bounce their x
- * itself between the bounds and pass 0.
+ * itself between distinct bounds (patrol_x1 > patrol_x0) and pass 0.
  */
 static int validate_patrol(char *err, size_t err_size, const char *field,
                            float x, float patrol_x0, float patrol_x1,
@@ -1033,7 +1083,7 @@ static int validate_platforms(const LevelDef *def, char *err,
 }
 
 /* validate_collectibles — Coins, stars and the last star lie inside the
- * world. A last star at 0,0 means the level has none. */
+ * world. */
 static int validate_collectibles(const LevelDef *def, char *err,
                                  size_t err_size, float world_w, IssueSink *sink)
 {
@@ -1382,8 +1432,13 @@ static int validate_blades(const LevelDef *def, char *err, size_t err_size,
         if (validate_patrol(err, err_size, field, def->circular_saws[i].x,
                             def->circular_saws[i].patrol_x0,
                             def->circular_saws[i].patrol_x1,
-                            0.0f, world_w) != 0 &&
-            stop_here(sink, err)) return -1;
+                            0.0f, world_w) != 0) {
+            if (stop_here(sink, err)) return -1;
+        } else if (def->circular_saws[i].patrol_x1 <= def->circular_saws[i].patrol_x0) {
+            snprintf(field, sizeof(field), "circular_saws[%d].patrol", i);
+            fail_value(err, err_size, field, "must have patrol_x1 > patrol_x0");
+            if (stop_here(sink, err)) return -1;
+        }
     }
     return 0;
 }

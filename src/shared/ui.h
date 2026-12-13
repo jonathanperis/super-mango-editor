@@ -163,6 +163,7 @@ typedef struct {
      * frame's keys asked for (ui_dropdown_key, ui_focus_next), done when
      * the dropdown is next drawn. */
     int dropdown_highlight;
+    int dropdown_scroll;       /* index of first visible row when clamped  */
     int dropdown_key_move;     /* rows to move the highlight            */
     int dropdown_key_pick;     /* Enter: choose the highlighted option  */
     int dropdown_key_tab;      /* Tab +1 / Shift+Tab -1: close and move */
@@ -222,6 +223,9 @@ typedef struct {
     void *before_change_context;
     UIBeforeCommandFn before_command;
     void *before_command_context;
+    /* Scratch buffer for pilcrow-expanded/measured field display text, kept
+     * here instead of the stack to stay well inside the 64 KiB web stack. */
+    char display_scratch[UI_EDIT_BUFFER_SIZE * 2];
 } UIState;
 
 /* The style's colour for a role; owners draw their own panels with it too. */

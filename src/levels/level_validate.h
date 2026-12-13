@@ -13,6 +13,9 @@
 
 #include "level.h"    /* LevelDef */
 
+/* Recommended capacity for error buffers passed to level_validate_runtime(). */
+#define LEVEL_VALIDATE_ERR_SIZE 256
+
 /*
  * level_path_has_parent_segment — 1 when a '/'-separated path contains a
  * ".." segment ("../x.png", "a/../b"), which could climb out of the

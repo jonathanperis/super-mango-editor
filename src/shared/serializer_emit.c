@@ -77,12 +77,13 @@ const char *fmt_float(double val)
  * the top of ASCII instead of the bottom; a name such as "A\u007FB" loads
  * fine, so it must save as the same escape or the next load fails.
  */
-void write_toml_string(FILE *fp, const char *s)
+void write_toml_nstring(FILE *fp, const char *s, size_t max_len)
 {
     fputc('"', fp);
     if (s) {
-        for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-            switch (*p) {
+        for (size_t i = 0; i < max_len && s[i] != '\0'; i++) {
+            unsigned char ch = (unsigned char)s[i];
+            switch (ch) {
                 case '"': fputs("\\\"", fp); break;
                 case '\\': fputs("\\\\", fp); break;
                 case '\b': fputs("\\b", fp); break;
@@ -91,8 +92,8 @@ void write_toml_string(FILE *fp, const char *s)
                 case '\f': fputs("\\f", fp); break;
                 case '\r': fputs("\\r", fp); break;
                 default:
-                    if (*p < 0x20 || *p == 0x7F) fprintf(fp, "\\u%04x", *p);
-                    else fputc(*p, fp);
+                    if (ch < 0x20 || ch == 0x7F) fprintf(fp, "\\u%04x", ch);
+                    else fputc(ch, fp);
                     break;
             }
         }
@@ -100,10 +101,22 @@ void write_toml_string(FILE *fp, const char *s)
     fputc('"', fp);
 }
 
+void write_toml_string(FILE *fp, const char *s)
+{
+    write_toml_nstring(fp, s, SIZE_MAX);
+}
+
 void write_toml_key_string(FILE *fp, const char *key, const char *value)
 {
     fprintf(fp, "%s = ", key);
     write_toml_string(fp, value);
+    fputc('\n', fp);
+}
+
+void write_toml_key_nstring(FILE *fp, const char *key, const char *value, size_t max_len)
+{
+    fprintf(fp, "%s = ", key);
+    write_toml_nstring(fp, value, max_len);
     fputc('\n', fp);
 }
 

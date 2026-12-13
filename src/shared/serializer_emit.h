@@ -12,8 +12,14 @@ const char *fmt_float(double val);
 /* Emit a TOML basic string with required escaping. */
 void write_toml_string(FILE *fp, const char *s);
 
+/* Emit at most max_len bytes of a TOML basic string (stopping early at NUL). */
+void write_toml_nstring(FILE *fp, const char *s, size_t max_len);
+
 /* Emit a key/value pair whose value is a TOML basic string. */
 void write_toml_key_string(FILE *fp, const char *key, const char *value);
+
+/* Emit a key/value pair with a bounded TOML basic string. */
+void write_toml_key_nstring(FILE *fp, const char *key, const char *value, size_t max_len);
 
 /*
  * serializer_message_text — Make untrusted bytes safe to quote in a message.

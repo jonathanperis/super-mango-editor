@@ -54,6 +54,8 @@ static void check_valid_settings(const GameSettings *s)
     static GameProfileData decoded;
     static char text[PROFILE_TEXT_MAX];
 
+    memset(&decoded, 0, sizeof(decoded));
+
     for (int i = 0; i < PROFILE_ACTION_COUNT; i++) {
         int key = input_key_from_binding(s->keys[i]);
         if (!game_settings_key_allowed(s->keys[i]) || !game_settings_button_allowed(s->buttons[i]))
@@ -91,7 +93,10 @@ static void check_invalid_settings(const GameSettings *s)
 {
     static GameProfileData decoded;
     char text[512];
-    int used = snprintf(text, sizeof(text), "format_version = 2\nkeys = [");
+    int used;
+
+    memset(&decoded, 0, sizeof(decoded));
+    used = snprintf(text, sizeof(text), "format_version = 2\nkeys = [");
     for (int kind = 0; kind < 2; kind++) {
         for (int i = 0; i < PROFILE_ACTION_COUNT; i++)
             used += snprintf(text + used, sizeof(text) - (size_t)used, "%s%d", i ? ", " : "",
@@ -113,6 +118,9 @@ static void check_keys_text(const uint8_t *data, size_t size)
 {
     static GameProfileData decoded, again;
     static char text[4096], first[PROFILE_TEXT_MAX], second[PROFILE_TEXT_MAX];
+
+    memset(&decoded, 0, sizeof(decoded));
+    memset(&again, 0, sizeof(again));
     const char *prefix = "format_version = 2\nkeys = ";
     size_t prefix_len = strlen(prefix);
 

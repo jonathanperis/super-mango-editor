@@ -32,7 +32,8 @@
 #include "../surfaces/surface_defs.h"    /* BouncepadType, FloatPlatformMode, MAX_RAILS... */
 #include "../effects/effect_defs.h"      /* MAX_BACKGROUND_LAYERS, MAX_FOG_TEXTURES */
 
-/* Current TOML level document schema version. Missing TOML version means v1. */
+/* Current TOML level document schema version. Missing TOML version selects
+ * legacy-compatible loading (serializer_validate.c). */
 #define LEVEL_FORMAT_VERSION 1
 
 /* ------------------------------------------------------------------ */
@@ -461,8 +462,7 @@ typedef struct {
 typedef struct {
     int   format_version;    /* serialized document schema; always current v1 */
     char  name[LEVEL_NAME_CAPACITY]; /* display name */
-    char  description[LEVEL_DESCRIPTION_CAPACITY]; /* free-form description
-                              * comment header and as a string field on save    */
+    char  description[LEVEL_DESCRIPTION_CAPACITY]; /* free-form level description */
     char  generated_by[LEVEL_AUTHOR_CAPACITY]; /* author attribution, e.g. "Lugio, the Creator"
                                * or "Bosser, the Engineer" — crew member sign    */
     int   screen_count;      /* screens wide (0 = LEVEL_DEFAULT_SCREEN_COUNT)   */

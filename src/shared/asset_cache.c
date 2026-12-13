@@ -153,19 +153,65 @@ void asset_cache_texture_release(AssetCache *cache, Texture2D *texture)
     cache_release(cache, ASSET_TEXTURE, texture);
 }
 
+static const CachedImageMetrics *cache_find_metrics(const AssetCache *cache, const char *path)
+{
+    for (int i = 0; i < cache->metrics_count; i++) {
+        if (strcmp(cache->metrics_entries[i].path, path) == 0)
+            return &cache->metrics_entries[i];
+    }
+    return NULL;
+}
+
+static void cache_store_metrics(AssetCache *cache, const char *path, ImageMetrics metrics)
+{
+    if (!cache || !path || strlen(path) >= ASSET_CACHE_PATH_SIZE) return;
+    for (int i = 0; i < cache->metrics_count; i++) {
+        if (strcmp(cache->metrics_entries[i].path, path) == 0) {
+            cache->metrics_entries[i].metrics = metrics;
+            return;
+        }
+    }
+    int slot;
+    if (cache->metrics_count < ASSET_CACHE_METRICS_MAX) {
+        slot = cache->metrics_count++;
+    } else {
+        slot = cache->metrics_next;
+        cache->metrics_next = (cache->metrics_next + 1) % ASSET_CACHE_METRICS_MAX;
+    }
+    CachedImageMetrics *entry = &cache->metrics_entries[slot];
+    memcpy(entry->path, path, strlen(path) + 1);
+    entry->metrics = metrics;
+}
+
 int asset_cache_texture_metrics(AssetCache *cache, const char *path, ImageMetrics *out)
 {
     if (!path || !out) return 0;
     if (!cache) return image_file_metrics(path, out);
 
     CachedAsset *entry = cache_find_path(cache, ASSET_TEXTURE, path);
-    if (!entry) return image_file_metrics(path, out);
+    if (entry && entry->has_metrics) {
+        *out = entry->metrics;
+        return 1;
+    }
 
-    if (!entry->has_metrics) {
-        if (!image_file_metrics(path, &entry->metrics)) return 0;
+    const CachedImageMetrics *cached = cache_find_metrics(cache, path);
+    if (cached) {
+        if (entry) {
+            entry->metrics = cached->metrics;
+            entry->has_metrics = 1;
+        }
+        *out = cached->metrics;
+        return 1;
+    }
+
+    ImageMetrics measured = {0};
+    if (!image_file_metrics(path, &measured)) return 0;
+    if (entry) {
+        entry->metrics = measured;
         entry->has_metrics = 1;
     }
-    *out = entry->metrics;
+    cache_store_metrics(cache, path, measured);
+    *out = measured;
     return 1;
 }
 

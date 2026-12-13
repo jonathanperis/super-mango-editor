@@ -20,6 +20,175 @@
 #include "shared/serializer_emit.h"    /* serializer_message_text */
 #include "levels/level.h"
 #include "test_paths.h"         /* TEST_OUT scratch directory */
+#include "check.h"
+
+static int level_defs_equal(const LevelDef *a, const LevelDef *b)
+{
+    if (!a || !b) return 0;
+    if (a->format_version != b->format_version ||
+        strcmp(a->name, b->name) != 0 ||
+        strcmp(a->description, b->description) != 0 ||
+        strcmp(a->generated_by, b->generated_by) != 0 ||
+        a->screen_count != b->screen_count ||
+        a->checkpoint_count != b->checkpoint_count ||
+        a->floor_gap_count != b->floor_gap_count ||
+        a->rail_count != b->rail_count ||
+        a->platform_count != b->platform_count ||
+        a->coin_count != b->coin_count ||
+        a->star_yellow_count != b->star_yellow_count ||
+        a->star_green_count != b->star_green_count ||
+        a->star_red_count != b->star_red_count ||
+        a->last_star.x != b->last_star.x ||
+        a->last_star.y != b->last_star.y ||
+        strcmp(a->next_phase, b->next_phase) != 0 ||
+        a->spider_count != b->spider_count ||
+        a->jumping_spider_count != b->jumping_spider_count ||
+        a->bird_count != b->bird_count ||
+        a->faster_bird_count != b->faster_bird_count ||
+        a->fish_count != b->fish_count ||
+        a->faster_fish_count != b->faster_fish_count ||
+        a->axe_trap_count != b->axe_trap_count ||
+        a->circular_saw_count != b->circular_saw_count ||
+        a->spike_row_count != b->spike_row_count ||
+        a->spike_platform_count != b->spike_platform_count ||
+        a->spike_block_count != b->spike_block_count ||
+        a->blue_flame_count != b->blue_flame_count ||
+        a->fire_flame_count != b->fire_flame_count ||
+        a->float_platform_count != b->float_platform_count ||
+        a->bridge_count != b->bridge_count ||
+        a->bouncepad_small_count != b->bouncepad_small_count ||
+        a->bouncepad_medium_count != b->bouncepad_medium_count ||
+        a->bouncepad_high_count != b->bouncepad_high_count ||
+        a->vine_count != b->vine_count ||
+        a->ladder_count != b->ladder_count ||
+        a->rope_count != b->rope_count ||
+        a->background_layer_count != b->background_layer_count ||
+        a->foreground_layer_count != b->foreground_layer_count ||
+        a->fog_layer_count != b->fog_layer_count ||
+        a->player_start_x != b->player_start_x ||
+        a->player_start_y != b->player_start_y ||
+        strcmp(a->music_path, b->music_path) != 0 ||
+        a->music_volume != b->music_volume ||
+        strcmp(a->floor_tile_path, b->floor_tile_path) != 0 ||
+        a->initial_hearts != b->initial_hearts ||
+        a->initial_lives != b->initial_lives ||
+        a->score_per_life != b->score_per_life ||
+        a->coin_score != b->coin_score ||
+        a->physics.walk_max_speed != b->physics.walk_max_speed ||
+        a->physics.run_max_speed != b->physics.run_max_speed ||
+        a->physics.walk_ground_accel != b->physics.walk_ground_accel ||
+        a->physics.run_ground_accel != b->physics.run_ground_accel ||
+        a->physics.ground_friction != b->physics.ground_friction ||
+        a->physics.ground_counter_accel != b->physics.ground_counter_accel ||
+        a->physics.air_accel_walk != b->physics.air_accel_walk ||
+        a->physics.air_accel_run != b->physics.air_accel_run ||
+        a->physics.air_friction != b->physics.air_friction ||
+        a->physics.cam_lookahead_vx_factor != b->physics.cam_lookahead_vx_factor ||
+        a->physics.cam_lookahead_max != b->physics.cam_lookahead_max) {
+        return 0;
+    }
+    for (int i = 0; i < a->checkpoint_count; i++)
+        if (a->checkpoints[i].x != b->checkpoints[i].x || a->checkpoints[i].y != b->checkpoints[i].y) return 0;
+    for (int i = 0; i < a->floor_gap_count; i++)
+        if (a->floor_gaps[i] != b->floor_gaps[i]) return 0;
+    for (int i = 0; i < a->rail_count; i++)
+        if (a->rails[i].layout != b->rails[i].layout || a->rails[i].x != b->rails[i].x ||
+            a->rails[i].y != b->rails[i].y || a->rails[i].w != b->rails[i].w ||
+            a->rails[i].h != b->rails[i].h || a->rails[i].end_cap != b->rails[i].end_cap) return 0;
+    for (int i = 0; i < a->platform_count; i++)
+        if (a->platforms[i].x != b->platforms[i].x || a->platforms[i].tile_height != b->platforms[i].tile_height ||
+            a->platforms[i].tile_width != b->platforms[i].tile_width ||
+            strcmp(a->platforms[i].tile_path, b->platforms[i].tile_path) != 0) return 0;
+    for (int i = 0; i < a->coin_count; i++)
+        if (a->coins[i].x != b->coins[i].x || a->coins[i].y != b->coins[i].y) return 0;
+    for (int i = 0; i < a->star_yellow_count; i++)
+        if (a->star_yellows[i].x != b->star_yellows[i].x || a->star_yellows[i].y != b->star_yellows[i].y) return 0;
+    for (int i = 0; i < a->star_green_count; i++)
+        if (a->star_greens[i].x != b->star_greens[i].x || a->star_greens[i].y != b->star_greens[i].y) return 0;
+    for (int i = 0; i < a->star_red_count; i++)
+        if (a->star_reds[i].x != b->star_reds[i].x || a->star_reds[i].y != b->star_reds[i].y) return 0;
+    for (int i = 0; i < a->spider_count; i++)
+        if (a->spiders[i].x != b->spiders[i].x || a->spiders[i].vx != b->spiders[i].vx ||
+            a->spiders[i].patrol_x0 != b->spiders[i].patrol_x0 || a->spiders[i].patrol_x1 != b->spiders[i].patrol_x1 ||
+            a->spiders[i].frame_index != b->spiders[i].frame_index) return 0;
+    for (int i = 0; i < a->jumping_spider_count; i++)
+        if (a->jumping_spiders[i].x != b->jumping_spiders[i].x || a->jumping_spiders[i].vx != b->jumping_spiders[i].vx ||
+            a->jumping_spiders[i].patrol_x0 != b->jumping_spiders[i].patrol_x0 ||
+            a->jumping_spiders[i].patrol_x1 != b->jumping_spiders[i].patrol_x1) return 0;
+    for (int i = 0; i < a->bird_count; i++)
+        if (a->birds[i].x != b->birds[i].x || a->birds[i].base_y != b->birds[i].base_y ||
+            a->birds[i].vx != b->birds[i].vx || a->birds[i].patrol_x0 != b->birds[i].patrol_x0 ||
+            a->birds[i].patrol_x1 != b->birds[i].patrol_x1 || a->birds[i].frame_index != b->birds[i].frame_index) return 0;
+    for (int i = 0; i < a->faster_bird_count; i++)
+        if (a->faster_birds[i].x != b->faster_birds[i].x || a->faster_birds[i].base_y != b->faster_birds[i].base_y ||
+            a->faster_birds[i].vx != b->faster_birds[i].vx || a->faster_birds[i].patrol_x0 != b->faster_birds[i].patrol_x0 ||
+            a->faster_birds[i].patrol_x1 != b->faster_birds[i].patrol_x1 || a->faster_birds[i].frame_index != b->faster_birds[i].frame_index) return 0;
+    for (int i = 0; i < a->fish_count; i++)
+        if (a->fish[i].x != b->fish[i].x || a->fish[i].vx != b->fish[i].vx ||
+            a->fish[i].patrol_x0 != b->fish[i].patrol_x0 || a->fish[i].patrol_x1 != b->fish[i].patrol_x1) return 0;
+    for (int i = 0; i < a->faster_fish_count; i++)
+        if (a->faster_fish[i].x != b->faster_fish[i].x || a->faster_fish[i].vx != b->faster_fish[i].vx ||
+            a->faster_fish[i].patrol_x0 != b->faster_fish[i].patrol_x0 || a->faster_fish[i].patrol_x1 != b->faster_fish[i].patrol_x1) return 0;
+    for (int i = 0; i < a->axe_trap_count; i++)
+        if (a->axe_traps[i].pillar_x != b->axe_traps[i].pillar_x || a->axe_traps[i].y != b->axe_traps[i].y ||
+            a->axe_traps[i].mode != b->axe_traps[i].mode) return 0;
+    for (int i = 0; i < a->circular_saw_count; i++)
+        if (a->circular_saws[i].x != b->circular_saws[i].x || a->circular_saws[i].y != b->circular_saws[i].y ||
+            a->circular_saws[i].patrol_x0 != b->circular_saws[i].patrol_x0 || a->circular_saws[i].patrol_x1 != b->circular_saws[i].patrol_x1 ||
+            a->circular_saws[i].direction != b->circular_saws[i].direction) return 0;
+    for (int i = 0; i < a->spike_row_count; i++)
+        if (a->spike_rows[i].x != b->spike_rows[i].x || a->spike_rows[i].count != b->spike_rows[i].count) return 0;
+    for (int i = 0; i < a->spike_platform_count; i++)
+        if (a->spike_platforms[i].x != b->spike_platforms[i].x || a->spike_platforms[i].y != b->spike_platforms[i].y ||
+            a->spike_platforms[i].tile_count != b->spike_platforms[i].tile_count) return 0;
+    for (int i = 0; i < a->spike_block_count; i++)
+        if (a->spike_blocks[i].rail_index != b->spike_blocks[i].rail_index ||
+            a->spike_blocks[i].t_offset != b->spike_blocks[i].t_offset || a->spike_blocks[i].speed != b->spike_blocks[i].speed) return 0;
+    for (int i = 0; i < a->blue_flame_count; i++)
+        if (a->blue_flames[i].x != b->blue_flames[i].x) return 0;
+    for (int i = 0; i < a->fire_flame_count; i++)
+        if (a->fire_flames[i].x != b->fire_flames[i].x) return 0;
+    for (int i = 0; i < a->float_platform_count; i++)
+        if (a->float_platforms[i].mode != b->float_platforms[i].mode || a->float_platforms[i].x != b->float_platforms[i].x ||
+            a->float_platforms[i].y != b->float_platforms[i].y || a->float_platforms[i].tile_count != b->float_platforms[i].tile_count ||
+            a->float_platforms[i].rail_index != b->float_platforms[i].rail_index ||
+            a->float_platforms[i].t_offset != b->float_platforms[i].t_offset ||
+            a->float_platforms[i].speed != b->float_platforms[i].speed) return 0;
+    for (int i = 0; i < a->bridge_count; i++)
+        if (a->bridges[i].x != b->bridges[i].x || a->bridges[i].y != b->bridges[i].y ||
+            a->bridges[i].brick_count != b->bridges[i].brick_count) return 0;
+    for (int i = 0; i < a->bouncepad_small_count; i++)
+        if (a->bouncepads_small[i].x != b->bouncepads_small[i].x ||
+            a->bouncepads_small[i].launch_vy != b->bouncepads_small[i].launch_vy ||
+            a->bouncepads_small[i].pad_type != b->bouncepads_small[i].pad_type) return 0;
+    for (int i = 0; i < a->bouncepad_medium_count; i++)
+        if (a->bouncepads_medium[i].x != b->bouncepads_medium[i].x ||
+            a->bouncepads_medium[i].launch_vy != b->bouncepads_medium[i].launch_vy ||
+            a->bouncepads_medium[i].pad_type != b->bouncepads_medium[i].pad_type) return 0;
+    for (int i = 0; i < a->bouncepad_high_count; i++)
+        if (a->bouncepads_high[i].x != b->bouncepads_high[i].x ||
+            a->bouncepads_high[i].launch_vy != b->bouncepads_high[i].launch_vy ||
+            a->bouncepads_high[i].pad_type != b->bouncepads_high[i].pad_type) return 0;
+    for (int i = 0; i < a->vine_count; i++)
+        if (a->vines[i].x != b->vines[i].x || a->vines[i].y != b->vines[i].y ||
+            a->vines[i].tile_count != b->vines[i].tile_count || a->vines[i].vine_type != b->vines[i].vine_type) return 0;
+    for (int i = 0; i < a->ladder_count; i++)
+        if (a->ladders[i].x != b->ladders[i].x || a->ladders[i].y != b->ladders[i].y ||
+            a->ladders[i].tile_count != b->ladders[i].tile_count) return 0;
+    for (int i = 0; i < a->rope_count; i++)
+        if (a->ropes[i].x != b->ropes[i].x || a->ropes[i].y != b->ropes[i].y ||
+            a->ropes[i].tile_count != b->ropes[i].tile_count) return 0;
+    for (int i = 0; i < a->background_layer_count; i++)
+        if (strcmp(a->background_layers[i].path, b->background_layers[i].path) != 0 ||
+            a->background_layers[i].speed != b->background_layers[i].speed) return 0;
+    for (int i = 0; i < a->foreground_layer_count; i++)
+        if (strcmp(a->foreground_layers[i].path, b->foreground_layers[i].path) != 0 ||
+            a->foreground_layers[i].speed != b->foreground_layers[i].speed) return 0;
+    for (int i = 0; i < a->fog_layer_count; i++)
+        if (strcmp(a->fog_layers[i].path, b->fog_layers[i].path) != 0 ||
+            a->fog_layers[i].speed != b->fog_layers[i].speed) return 0;
+    return 1;
+}
 
 static int fail(const char *msg)
 {
@@ -1264,7 +1433,7 @@ static int level_file_is_read_once_and_bounded(void)
         return fail("cannot read the shipped level into memory");
     int loaded = level_load_toml_text(text, size, "memory", &from_text, NULL, NULL);
     free(text);
-    if (loaded != 0 || memcmp(&from_file, &from_text, sizeof(from_file)) != 0)
+    if (loaded != 0 || !level_defs_equal(&from_file, &from_text))
         return fail("a level loaded from memory should equal the file's");
     return 0;
 }
@@ -1896,7 +2065,7 @@ static int rejects_invalid_format_versions_transactionally(void)
             return fail("invalid format_version should be rejected");
         }
         remove(path);
-        if (memcmp(&actual, &expected, sizeof(actual)) != 0)
+        if (!level_defs_equal(&actual, &expected))
             return fail("invalid format_version changed destination LevelDef");
     }
 
@@ -1996,7 +2165,7 @@ static int strict_v1_fixture_suite(void)
                     invalid_fixtures[i]);
             return 1;
         }
-        if (memcmp(&actual, &expected, sizeof(actual)) != 0) {
+        if (!level_defs_equal(&actual, &expected)) {
             fprintf(stderr,
                     "level_serializer_test: invalid fixture changed LevelDef %s\n",
                     invalid_fixtures[i]);
@@ -2047,7 +2216,7 @@ static int rejects_oversized_checkpoints_transactionally(void)
         return fail("oversized checkpoints array should fail");
     }
     remove(path);
-    if (memcmp(&actual, &expected, sizeof(actual)) != 0)
+    if (!level_defs_equal(&actual, &expected))
         return fail("oversized checkpoints changed destination LevelDef");
     return 0;
 }
@@ -2598,12 +2767,8 @@ static int metadata_roundtrip_and_limits(void)
     return failed;
 }
 
-int serializer_io_edge_cases(void);  /* tests/serializer_io_test.c */
-
-int main(void)
+static int unsafe_numeric_cases(void)
 {
-    if (ensure_out_dir() != 0) return 1;
-    if (parser_boundary_test() || metadata_roundtrip_and_limits()) return 1;
     const char *numeric_cases[] = {
         "music_volume = nan\n", "music_volume = 1e30\n",
         "music_volume = 9223372036854775807\n", "floor_gaps = [nan]\n",
@@ -2613,44 +2778,125 @@ int main(void)
     for (size_t i = 0; i < sizeof(numeric_cases) / sizeof(numeric_cases[0]); i++) {
         if (expect_unsafe_toml_rejected(TEST_OUT "test_unsafe_numeric.toml", numeric_cases[i])) return 1;
     }
-    if (load_all_repo_levels() != 0) return 1;
-    if (explained_load_gives_schema_lines() != 0) return 1;
-    if (level_file_is_read_once_and_bounded() != 0) return 1;
-    if (legacy_file_warns_about_ignored_values() != 0) return 1;
-    if (string_fields_use_their_own_capacity() != 0) return 1;
-    if (roundtrip_repo_levels() != 0) return 1;
-    if (escaped_strings_roundtrip() != 0) return 1;
-    if (control_chars_roundtrip() != 0) return 1;
-    if (symlinked_save_updates_target() != 0) return 1;
-    if (half_done_replace_is_finished_or_kept() != 0) return 1;
-    if (rich_level_roundtrip() != 0) return 1;
-    if (independent_star_color_counts_roundtrip() != 0) return 1;
-    if (missing_physics_uses_engine_defaults() != 0) return 1;
-    if (last_star_at_origin_stays_there() != 0) return 1;
-    if (legacy_version_loads_as_current() != 0) return 1;
-    if (explicit_version_saves_first_and_roundtrips() != 0) return 1;
-    if (rejects_invalid_format_versions_transactionally() != 0) return 1;
-    if (header_and_checkpoint_rejects() != 0) return 1;
-    if (legacy_warnings_name_every_skipped_shape() != 0) return 1;
-    if (schema_dump_lists_every_kind_of_row() != 0) return 1;
-    if (level_wide_rows_keep_their_file_layout() != 0) return 1;
-    if (saves_refuse_invalid_levels_and_paths() != 0) return 1;
-    if (strict_v1_fixture_suite() != 0) return 1;
-    if (rejects_oversized_arrays() != 0) return 1;
-    if (rejects_oversized_checkpoints_transactionally() != 0) return 1;
-    if (rejects_bad_runtime_links() != 0) return 1;
-    if (rejects_unsafe_toml_paths() != 0) return 1;
-    if (legacy_wav_music_loads_as_qoa() != 0) return 1;
-    if (legacy_non_table_items_are_really_ignored() != 0) return 1;
-    if (legacy_unknown_enum_uses_the_default() != 0) return 1;
-    if (legacy_warnings_come_with_a_failed_load() != 0) return 1;
-    if (load_without_memory_leaves_the_level_alone() != 0) return 1;
-    if (legacy_errors_name_path_and_line() != 0) return 1;
-    if (messages_escape_control_bytes() != 0) return 1;
-    if (save_order_covers_every_schema_row() != 0) return 1;
-    if (physics_overrides_are_default_or_capped() != 0) return 1;
-    if (serializer_io_edge_cases() != 0) return 1;
-
-    puts("level_serializer_test: ok");
     return 0;
+}
+
+static int sl_serializer_contracts(void)
+{
+    int failed = 0;
+    const char *toml_src =
+        "format_version = 1\n"
+        "screen_count = 1\n"
+        "player_start_x = -50.0\n"
+        "player_start_y = 900.0\n"
+        "[last_star]\n"
+        "next_phase = \"levels/labs/01_collision.toml\"\n";
+    toml_result_t parsed = toml_parse(toml_src, (int)strlen(toml_src));
+    CHECK(parsed.ok);
+    /* SL-M1: player_start.x / player_start.y and root next_phase line lookups */
+    CHECK(serializer_toml_line(parsed.toptab, "player_start.x out of range") == 3);
+    CHECK(serializer_toml_line(parsed.toptab, "player_start.y out of range") == 4);
+    CHECK(serializer_toml_line(parsed.toptab, "next_phase must be in levels/") == 6);
+    toml_free(parsed);
+    parsed = (toml_result_t){0};
+
+    /* SL-M1 end-to-end explained load on bad player_start and next_phase */
+    {
+        static LevelDef def;
+        LoadProblemLog log = {0};
+        const char *bad_start = "format_version = 1\nscreen_count = 1\nplayer_start_x = -5.0\n";
+        level_def_init_defaults(&def);
+        CHECK(level_load_toml_text(bad_start, strlen(bad_start), "bad_start.toml",
+                                   &def, log_load_problem, &log) != 0);
+        CHECK(log.count > 0 && log.first_line == 3);
+
+        memset(&log, 0, sizeof(log));
+        level_def_init_defaults(&def);
+        const char *bad_next = "format_version = 1\nscreen_count = 1\n[last_star]\nnext_phase = \"levels/con.toml\"\n";
+        CHECK(level_load_toml_text(bad_next, strlen(bad_next), "bad_next.toml",
+                                   &def, log_load_problem, &log) != 0);
+        CHECK(log.count > 0 && log.first_line == 4);
+    }
+
+    /* SL-L5: embedded NUL in legacy enum warns rather than matching prefix */
+    {
+        const char *legacy_nul =
+            "name = \"Legacy\"\n"
+            "screen_count = 1\n"
+            "[[float_platforms]]\n"
+            "mode = \"STATIC\\u0000garbage\"\n"
+            "x = 100\ny = 100\ntile_count = 2\n";
+        WarningLog wlog = {0};
+        toml_result_t lp = toml_parse(legacy_nul, (int)strlen(legacy_nul));
+        CHECK(lp.ok);
+        int warns = serializer_legacy_warnings(lp.toptab, log_warning, &wlog);
+        toml_free(lp);
+        CHECK(warns == 1 && strstr(wlog.all, "has unknown value") != NULL);
+    }
+
+    /* SL-M6: saving a LevelDef with non-UTF-8 strings fails cleanly */
+    {
+        static LevelDef bad;
+        level_def_init_defaults(&bad);
+        strcpy(bad.name, "Invalid\xFFUtf8");
+        CHECK(level_save_toml(&bad, TEST_OUT "sl_bad_utf8.toml") != 0);
+        remove(TEST_OUT "sl_bad_utf8.toml");
+    }
+
+done:
+    toml_free(parsed);
+    return failed;
+}
+
+int serializer_io_edge_cases(void);  /* tests/serializer_io_test.c */
+
+int main(int argc, char **argv)
+{
+    static const TestCase cases[] = {
+        TEST_CASE(parser_boundary_test),
+        TEST_CASE(metadata_roundtrip_and_limits),
+        TEST_CASE(unsafe_numeric_cases),
+        TEST_CASE(sl_serializer_contracts),
+        TEST_CASE(load_all_repo_levels),
+        TEST_CASE(explained_load_gives_schema_lines),
+        TEST_CASE(level_file_is_read_once_and_bounded),
+        TEST_CASE(legacy_file_warns_about_ignored_values),
+        TEST_CASE(string_fields_use_their_own_capacity),
+        TEST_CASE(roundtrip_repo_levels),
+        TEST_CASE(escaped_strings_roundtrip),
+        TEST_CASE(control_chars_roundtrip),
+        TEST_CASE(symlinked_save_updates_target),
+        TEST_CASE(half_done_replace_is_finished_or_kept),
+        TEST_CASE(rich_level_roundtrip),
+        TEST_CASE(independent_star_color_counts_roundtrip),
+        TEST_CASE(missing_physics_uses_engine_defaults),
+        TEST_CASE(last_star_at_origin_stays_there),
+        TEST_CASE(legacy_version_loads_as_current),
+        TEST_CASE(explicit_version_saves_first_and_roundtrips),
+        TEST_CASE(rejects_invalid_format_versions_transactionally),
+        TEST_CASE(header_and_checkpoint_rejects),
+        TEST_CASE(legacy_warnings_name_every_skipped_shape),
+        TEST_CASE(schema_dump_lists_every_kind_of_row),
+        TEST_CASE(level_wide_rows_keep_their_file_layout),
+        TEST_CASE(saves_refuse_invalid_levels_and_paths),
+        TEST_CASE(strict_v1_fixture_suite),
+        TEST_CASE(rejects_oversized_arrays),
+        TEST_CASE(rejects_oversized_checkpoints_transactionally),
+        TEST_CASE(rejects_bad_runtime_links),
+        TEST_CASE(rejects_unsafe_toml_paths),
+        TEST_CASE(legacy_wav_music_loads_as_qoa),
+        TEST_CASE(legacy_non_table_items_are_really_ignored),
+        TEST_CASE(legacy_unknown_enum_uses_the_default),
+        TEST_CASE(legacy_warnings_come_with_a_failed_load),
+        TEST_CASE(load_without_memory_leaves_the_level_alone),
+        TEST_CASE(legacy_errors_name_path_and_line),
+        TEST_CASE(messages_escape_control_bytes),
+        TEST_CASE(save_order_covers_every_schema_row),
+        TEST_CASE(physics_overrides_are_default_or_capped),
+        TEST_CASE(serializer_io_edge_cases),
+    };
+    TestHooks hooks = { ensure_out_dir, NULL };
+    return test_run_cases("level_serializer_test", cases,
+                          sizeof(cases) / sizeof(cases[0]),
+                          hooks, argc, argv);
 }

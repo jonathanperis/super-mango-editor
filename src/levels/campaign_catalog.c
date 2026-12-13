@@ -6,7 +6,6 @@
 
 #include "campaign_catalog.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -72,13 +71,19 @@ static int campaign_copy_exact(char *dst, size_t dst_size,
     return 0;
 }
 
+static int is_ascii_space(unsigned char ch)
+{
+    return ch == ' ' || ch == '\t' || ch == '\n' ||
+           ch == '\r' || ch == '\v' || ch == '\f';
+}
+
 static int campaign_has_visible_text(const char *text, size_t capacity)
 {
     size_t length;
 
     if (campaign_cstring_length(text, capacity, &length) != 0) return 0;
     for (size_t i = 0; i < length; i++) {
-        if (!isspace((unsigned char)text[i])) return 1;
+        if (!is_ascii_space((unsigned char)text[i])) return 1;
     }
     return 0;
 }
@@ -141,8 +146,11 @@ static int campaign_paths_equal(const char *left, const char *right)
     size_t right_canonical_len;
 
     if (campaign_cstring_length(left, CAMPAIGN_LEVEL_PATH_SIZE, &left_len) != 0 ||
-        campaign_cstring_length(right, CAMPAIGN_LEVEL_PATH_SIZE, &right_len) != 0 ||
-        campaign_canonical_path(left, left_len, left_canonical,
+        campaign_cstring_length(right, CAMPAIGN_LEVEL_PATH_SIZE, &right_len) != 0)
+        return 0;
+    if (left_len == right_len && memcmp(left, right, left_len) == 0)
+        return 1;
+    if (campaign_canonical_path(left, left_len, left_canonical,
                                 sizeof(left_canonical)) != 0 ||
         campaign_canonical_path(right, right_len, right_canonical,
                                 sizeof(right_canonical)) != 0 ||
@@ -323,14 +331,7 @@ static int campaign_manifest_parse_text(const char *text, size_t size,
             goto done;
         }
         for (size_t previous = 0; previous < i; previous++) {
-            size_t previous_len;
-            if (campaign_cstring_length(staged->levels[previous].path,
-                                        sizeof(staged->levels[previous].path),
-                                        &previous_len) != 0)
-                continue;
-            if (previous_len == (size_t)item.u.str.len &&
-                memcmp(staged->levels[previous].path, item.u.str.ptr,
-                       previous_len) == 0) {
+            if (campaign_paths_equal(staged->levels[previous].path, item.u.str.ptr)) {
                 fprintf(stderr, "campaign: duplicate manifest level path '%s'\n",
                         item.u.str.ptr);
                 goto done;
@@ -533,7 +534,8 @@ static int campaign_paths_problem(const CampaignCatalog *catalog,
             return -1;
         }
         for (size_t previous = 0; previous < i; previous++) {
-            if (strcmp(catalog->levels[previous].path, catalog->levels[i].path) == 0) {
+            if (campaign_paths_equal(catalog->levels[previous].path,
+                                     catalog->levels[i].path)) {
                 if (err && err_size > 0)
                     snprintf(err, err_size, "levels[%zu] repeats levels[%zu] (%s)",
                              i, previous, catalog->levels[i].path);

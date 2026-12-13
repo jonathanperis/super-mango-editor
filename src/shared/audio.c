@@ -12,6 +12,8 @@
  * matching the SNES S-DSP voice limit. Each alias owns independent playback
  * state while sharing its owner's decoded sample. */
 #define EFFECT_VOICES 7
+_Static_assert(EFFECT_VOICES + 1 == 8,
+               "S-DSP audio voice limit requires 7 effect voices + 1 music stream == 8");
 typedef struct {
     Sound alias;
     SoundEffect *owner;
@@ -19,6 +21,14 @@ typedef struct {
 } EffectVoice;
 static EffectVoice voices[EFFECT_VOICES];
 static MusicTrack *current_music;
+static int s_music_volume = 128;
+
+static int clamp_volume(int volume)
+{
+    if (volume < 0) return 0;
+    if (volume > 128) return 128;
+    return volume;
+}
 
 #ifdef MANGO_TESTING
 /* Test builds count sound and music files loaded and still alive (audio.h). */
@@ -117,7 +127,7 @@ void sound_play_ex(SoundEffect *sound, int volume, float pan, float pitch)
         voice_clear(voice);
         Sound alias = LoadSoundAlias(sound->sample);
         if (!IsSoundValid(alias)) return;
-        *voice = (EffectVoice){alias, sound, volume / 128.0f};
+        *voice = (EffectVoice){alias, sound, clamp_volume(volume) / 128.0f};
         /* Multiplication combines user/sample loudness with this play's
          * distance attenuation. Dividing by 128 maps saved units to 0..1. */
         SetSoundVolume(alias, sound->volume * voice->volume);
@@ -133,7 +143,7 @@ void sound_play_ex(SoundEffect *sound, int volume, float pan, float pitch)
 void sound_set_volume(SoundEffect *sound, int volume)
 {
     if (!sound) return;
-    sound->volume = volume / 128.0f;
+    sound->volume = clamp_volume(volume) / 128.0f;
     for (int i = 0; i < EFFECT_VOICES; i++)
         if (voices[i].owner == sound)
             SetSoundVolume(voices[i].alias, sound->volume * voices[i].volume);
@@ -184,7 +194,10 @@ void music_play(MusicTrack *music)
 {
     music_stop();
     current_music = music;
-    if (music) PlayMusicStream(music->stream);
+    if (music) {
+        SetMusicVolume(music->stream, s_music_volume / 128.0f);
+        PlayMusicStream(music->stream);
+    }
 }
 
 void music_pause(void)
@@ -203,5 +216,6 @@ void music_update(void)
 }
 void music_set_volume(int volume)
 {
-    if (current_music) SetMusicVolume(current_music->stream, volume / 128.0f);
+    s_music_volume = clamp_volume(volume);
+    if (current_music) SetMusicVolume(current_music->stream, s_music_volume / 128.0f);
 }

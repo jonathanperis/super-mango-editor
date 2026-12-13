@@ -11,6 +11,7 @@
 #include "serializer_io.h"
 #include "serializer_types.h"
 #include "../levels/level_loader.h"
+#include "../levels/level_validate.h"
 
 /*
  * s_key_order — the level-wide keys, in the order a saved level lists
@@ -298,7 +299,7 @@ static int level_save_toml_internal(const LevelDef *def, const char *path,
     s_kept_temp_path[0] = '\0';
     if (!def || !path) return -1;
     {
-        char err[128];
+        char err[LEVEL_VALIDATE_ERR_SIZE];
         if (level_validate_runtime(def, err, sizeof(err)) != 0) {
             fprintf(stderr, "serializer: invalid level for save '%s': %s\n", path, err);
             return -1;
@@ -338,7 +339,7 @@ int level_write_temp(const LevelDef *def, const char *path,
                      char *temp_path, size_t temp_path_size)
 {
     LevelEmit level = { def, NULL };
-    char err[128];
+    char err[LEVEL_VALIDATE_ERR_SIZE];
 
     if (!def || !path) return -1;
     if (level_validate_runtime(def, err, sizeof(err)) != 0) {
@@ -501,9 +502,11 @@ static void write_field(FILE *fp, const SerializerFieldSpec *field, const char *
     }
     case SERIALIZER_STORE_STRING:
         if (member[0] == '\0' && field->omit == SERIALIZER_OMIT_EMPTY) break;
-        if (member[0] == '\0' && field->omit == SERIALIZER_WRITE_UNTITLED_IF_EMPTY)
-            member = LEVEL_UNTITLED_NAME;
-        write_toml_key_string(fp, field->name, member);
+        if (member[0] == '\0' && field->omit == SERIALIZER_WRITE_UNTITLED_IF_EMPTY) {
+            write_toml_key_string(fp, field->name, LEVEL_UNTITLED_NAME);
+            break;
+        }
+        write_toml_key_nstring(fp, field->name, member, field->string_capacity);
         break;
     case SERIALIZER_STORE_ENUM: {
         int value;

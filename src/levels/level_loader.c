@@ -29,6 +29,7 @@
 
 #include "level_loader.h"
 #include "level_physics.h"
+#include "level_validate.h"
 
 /* Include every entity header so we can fill their structs directly. */
 #include "../player/player.h"
@@ -714,7 +715,7 @@ static const LevelLoader s_level_loaders[] = {
  */
 int level_load(GameState *gs, const LevelDef *def)
 {
-    char err[128];
+    char err[LEVEL_VALIDATE_ERR_SIZE];
     if (level_validate_runtime(def, err, sizeof(err)) != 0) {
         fprintf(stderr, "level_load: invalid level definition: %s\n", err);
         return -1;

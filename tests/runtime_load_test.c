@@ -4,6 +4,7 @@
 #include "levels/level_loader.h"
 #include "game.h"  /* GameState: this file reads its fields */
 #include "shared/graphics.h"  /* display_open */
+#include "check.h"
 
 #define TEST_PLAYER_W 48
 #define TEST_PLAYER_H 48
@@ -558,16 +559,18 @@ done:
     return failed;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (load_applies_runtime_state() != 0) return 1;
-    if (reset_restores_mutable_state_only() != 0) return 1;
-    if (load_applies_defaults_for_missing_optional_config() != 0) return 1;
-    if (load_keeps_last_star_at_origin() != 0) return 1;
-    if (load_rejects_invalid_runtime_level_without_exiting() != 0) return 1;
-    if (load_keeps_flames_at_world_edge_gap() != 0) return 1;
-    if (load_shares_one_texture_per_tile_path() != 0) return 1;
-
-    puts("runtime_load_test: ok");
-    return 0;
+    static const TestCase cases[] = {
+        TEST_CASE(load_applies_runtime_state),
+        TEST_CASE(reset_restores_mutable_state_only),
+        TEST_CASE(load_applies_defaults_for_missing_optional_config),
+        TEST_CASE(load_keeps_last_star_at_origin),
+        TEST_CASE(load_rejects_invalid_runtime_level_without_exiting),
+        TEST_CASE(load_keeps_flames_at_world_edge_gap),
+        TEST_CASE(load_shares_one_texture_per_tile_path),
+    };
+    return test_run_cases("runtime_load_test", cases,
+                          sizeof(cases) / sizeof(cases[0]),
+                          (TestHooks){0}, argc, argv);
 }

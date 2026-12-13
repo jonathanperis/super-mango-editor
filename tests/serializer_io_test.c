@@ -107,6 +107,20 @@ static int reads_refuse_folders_oversize_and_nul_bytes(void)
     text = NULL;
     CHECK(serializer_read_file(SIO_FILE, 64, &text) == SERIALIZER_PATH_ERROR && text == NULL);
 
+    /* Large file (> 4096 initial fallback buffer) via fstat-sized path */
+    {
+        char big[6000];
+        memset(big, 'x', sizeof(big));
+        CHECK(write_bytes(SIO_FILE, big, sizeof(big)) == 0);
+        CHECK(serializer_read_bytes(SIO_FILE, sizeof(big) + 16, &text, &size, &too_large) == SERIALIZER_PATH_EXISTING);
+        CHECK(text != NULL && size == sizeof(big) && too_large == 0);
+        CHECK(memcmp(text, big, sizeof(big)) == 0 && text[size] == '\0');
+        free(text);
+        text = NULL;
+        CHECK(serializer_read_bytes(SIO_FILE, sizeof(big), &text, &size, &too_large) == SERIALIZER_PATH_ERROR);
+        CHECK(text == NULL && too_large == 1);
+    }
+
 #ifndef _WIN32
     CHECK(serializer_probe_path_utf8(SIO_FILE "/inside") == SERIALIZER_PATH_MISSING);  /* ENOTDIR */
 #endif
