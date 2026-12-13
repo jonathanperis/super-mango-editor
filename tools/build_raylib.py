@@ -124,7 +124,8 @@ def main() -> None:
     # 3D models, other file formats, image export and procedural images, the
     # compression/hash helpers, input recording, gestures, the 3D camera,
     # clipboard images, and the F12 screenshot shortcut.
-    flags = ["-DSUPPORT_SCREEN_CAPTURE=0", "-DSUPPORT_MODULE_RMODELS=0",
+    flags = ["-ffp-contract=off",
+             "-DSUPPORT_SCREEN_CAPTURE=0", "-DSUPPORT_MODULE_RMODELS=0",
              *(f"-DSUPPORT_FILEFORMAT_{name}=0" for name in
                ("BMP", "GIF", "QOI", "DDS", "TTF", "FNT", "OGG", "MP3", "XM", "MOD")),
              "-DSUPPORT_IMAGE_EXPORT=0", "-DSUPPORT_IMAGE_GENERATION=0",

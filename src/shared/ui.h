@@ -198,7 +198,8 @@ typedef struct {
     /* The lowest widget edge (y + h) drawn since an owner last set this to
      * 0: how tall a panel's content turned out, for scrolling it. */
     int widgets_bottom;
-    const char *tooltip_text;   /* borrowed until ui_draw_overlays */
+    const char *tooltip_text;   /* NULL or points into tooltip_buf       */
+    char tooltip_buf[UI_EDIT_BUFFER_SIZE];
     int tooltip_x, tooltip_y, tooltip_w, tooltip_h;
     uint32_t tooltip_since_ms;
     int tooltip_seen;           /* a tip was asked for this frame        */
@@ -319,8 +320,8 @@ void ui_button_disabled(UIState *ui, int x, int y, int w, int h, const char *lab
  * Give the widget drawn just before this call a tooltip: once the pointer
  * has rested on it for UI_TOOLTIP_DELAY_MS, ui_draw_overlays shows `text`
  * in a box by the pointer.  Pressing the mouse on the widget hides the tip
- * until the pointer moves to another widget.  The text is borrowed until
- * ui_draw_overlays (a string literal is the usual choice).
+ * until the pointer moves to another widget.  The text is copied into
+ * UIState so callers may pass temporary or stack-allocated buffers.
  */
 #define UI_TOOLTIP_DELAY_MS 500u
 void ui_tooltip(UIState *ui, const char *text);
@@ -330,11 +331,11 @@ void ui_label(UIState *ui, int x, int y, const char *text);
 void ui_label_color(UIState *ui, int x, int y, const char *text, Color color);
 /* ui_label_color kept to max_w pixels: text that does not fit is cut at a
  * character boundary and ends in "...", and resting the pointer on it shows
- * the whole text as a tooltip (text is borrowed until ui_draw_overlays).
+ * the whole text as a tooltip (copied into UIState).
  * Returns 1 when the text was cut. */
 int ui_label_fit(UIState *ui, int x, int y, int max_w, const char *text, Color color);
 /* A label that explains itself: resting the pointer on it shows `tip`
- * (borrowed until ui_draw_overlays), like a widget's ui_tooltip. */
+ * (copied into UIState), like a widget's ui_tooltip. */
 void ui_label_tip(UIState *ui, int x, int y, const char *text, const char *tip);
 /* Decorative background only: panels do not own widgets or handle input. */
 void ui_panel(UIState *ui, int x, int y, int w, int h);

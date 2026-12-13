@@ -65,8 +65,7 @@ typedef struct {
 const EditorShortcut *editor_shortcut(EditorShortcutId id);
 
 /* "<tip> (<keys><tip_more>)", e.g. "Save (Ctrl+S)"; the text lives as long
- * as the program (ui_tooltip keeps the pointer). NULL for a row without a
- * tip. */
+ * as the program. NULL for a row without a tip. */
 const char *editor_shortcut_tooltip(EditorShortcutId id);
 
 /* Open or close the F1 sheet, and take the input that belongs to it: F1
