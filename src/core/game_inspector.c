@@ -28,6 +28,9 @@ static const PhysicsField fields[] = {
 };
 #undef FIELD
 _Static_assert(sizeof(fields) / sizeof(fields[0]) == INSPECTOR_PHYSICS_COUNT, "physics tape layout");
+_Static_assert(sizeof(((GameState *)0)->screen.inspector.authored_physics) ==
+               INSPECTOR_PHYSICS_COUNT * sizeof(float),
+               "inspector authored_physics cache size");
 
 void game_inspector_physics(Player *player, float *values, int apply)
 {
@@ -80,10 +83,12 @@ int game_inspector_event(GameState *gs, const InputEvent *event)
         gs->screen.inspector.physics_field = (gs->screen.inspector.physics_field + 1) % INSPECTOR_PHYSICS_COUNT;
         show_tuning(gs);
         return 1;
-    case KEY_F10:
-        gs->screen.inspector.entity_index = (gs->screen.inspector.entity_index + 1) %
-            (1 + gs->world.fish_count + gs->world.float_platform_count + gs->world.circular_saw_count);
+    case KEY_F10: {
+        int total = 1 + gs->world.fish_count + gs->world.faster_fish_count +
+                    gs->world.float_platform_count + gs->world.circular_saw_count;
+        gs->screen.inspector.entity_index = (gs->screen.inspector.entity_index + 1) % total;
         return 1;
+    }
     case KEY_F7:
         if (!gs->screen.experiment || !gs->screen.experiment->replaying) game_inspector_reset_physics(gs);
         show_tuning(gs);
@@ -131,25 +136,44 @@ int game_inspector_steps(GameState *gs, float frame_seconds)
 /*
  * describe_inspected — Text for the entity chosen with F10, or NULL when the
  * player is selected (the player already has its own bottom-right readout).
- * entity_index counts the player first, then fish, platforms and saws.
+ * entity_index counts the player first, then fish, faster fish, platforms and saws.
  */
-static const char *describe_inspected(const GameState *gs, char *out, size_t size)
+static const char *describe_inspected(GameState *gs, char *out, size_t size)
 {
+    int fish_n = gs->world.fish_count > 0 ? gs->world.fish_count : 0;
+    if (fish_n > MAX_FISH) fish_n = MAX_FISH;
+    int ffish_n = gs->world.faster_fish_count > 0 ? gs->world.faster_fish_count : 0;
+    if (ffish_n > MAX_FASTER_FISH) ffish_n = MAX_FASTER_FISH;
+    int fp_n = gs->world.float_platform_count > 0 ? gs->world.float_platform_count : 0;
+    if (fp_n > MAX_FLOAT_PLATFORMS) fp_n = MAX_FLOAT_PLATFORMS;
+    int saw_n = gs->world.circular_saw_count > 0 ? gs->world.circular_saw_count : 0;
+    if (saw_n > MAX_CIRCULAR_SAWS) saw_n = MAX_CIRCULAR_SAWS;
+
+    int total = 1 + fish_n + ffish_n + fp_n + saw_n;
+    if (gs->screen.inspector.entity_index < 0) gs->screen.inspector.entity_index = 0;
+    if (gs->screen.inspector.entity_index >= total) gs->screen.inspector.entity_index = total - 1;
+
     int index = gs->screen.inspector.entity_index - 1;
     if (index < 0) return NULL;
-    if (index < gs->world.fish_count) {
+    if (index < fish_n) {
         const Fish *fish = &gs->world.fish[index];
         snprintf(out, size, "FISH %d  y %.0f vy %.0f wait %.2f", index, fish->y, fish->vy, fish->jump_timer);
         return out;
     }
-    index -= gs->world.fish_count;
-    if (index < gs->world.float_platform_count) {
+    index -= fish_n;
+    if (index < ffish_n) {
+        const FasterFish *fish = &gs->world.faster_fish[index];
+        snprintf(out, size, "FASTER_FISH %d  y %.0f vy %.0f wait %.2f", index, fish->y, fish->vy, fish->jump_timer);
+        return out;
+    }
+    index -= ffish_n;
+    if (index < fp_n) {
         const FloatPlatform *fp = &gs->world.float_platforms[index];
         snprintf(out, size, "PLATFORM %d  t %.2f fall %d stand %.2f", index, fp->t, fp->falling, fp->stand_timer);
         return out;
     }
-    index -= gs->world.float_platform_count;
-    if (index < gs->world.circular_saw_count) {
+    index -= fp_n;
+    if (index < saw_n) {
         const CircularSaw *saw = &gs->world.circular_saws[index];
         snprintf(out, size, "SAW %d  x %.0f dir %d angle %.0f", index, saw->x, saw->direction, saw->spin_angle);
         return out;
@@ -193,11 +217,19 @@ void game_inspector_render(GameState *gs)
     if (tape && tape->recording && !tape->replaying) status_color = red;
 
     /* ---- Tuning line: while being changed, or while it differs ----- */
-    float values[INSPECTOR_PHYSICS_COUNT], authored[INSPECTOR_PHYSICS_COUNT];
-    Player level_player = gs->world.player;
-    level_apply_player_physics(&level_player, gs->world.runtime.current_level);
+    float values[INSPECTOR_PHYSICS_COUNT];
+    if (!gs->screen.inspector.authored_cached ||
+        gs->screen.inspector.authored_level != gs->world.runtime.current_level ||
+        gs->screen.inspector.authored_hash != gs->world.source_level_hash) {
+        Player level_player = gs->world.player;
+        level_apply_player_physics(&level_player, gs->world.runtime.current_level);
+        game_inspector_physics(&level_player, gs->screen.inspector.authored_physics, 0);
+        gs->screen.inspector.authored_cached = 1;
+        gs->screen.inspector.authored_level = gs->world.runtime.current_level;
+        gs->screen.inspector.authored_hash = gs->world.source_level_hash;
+    }
+    const float *authored = gs->screen.inspector.authored_physics;
     game_inspector_physics(&gs->world.player, values, 0);
-    game_inspector_physics(&level_player, authored, 0);
     int field = gs->screen.inspector.physics_field;
     /* Tuning moves values in steps of 25 units, so "tuned" means differing
      * by more than half a unit, not exact float inequality. */

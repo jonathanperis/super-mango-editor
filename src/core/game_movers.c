@@ -8,6 +8,7 @@
 #include <string.h>   /* memcpy */
 
 #include "../game.h"
+#include "entity_utils.h"  /* on_screen_x */
 #include "game_timing.h"   /* GAME_INTERP_MAX_JUMP */
 
 /* How one blended float behaves. */
@@ -195,14 +196,94 @@ static float blend_angle(float from, float to, float t)
     return to - d * (1.0f - t);
 }
 
+/* Check if a mover's horizontal range at now_x or prev_x overlaps the camera viewport. */
+static int mover_span_visible(int cam_x, float x_now, float x_prev, int left_pad, int w)
+{
+    int min_x = (int)(x_now < x_prev ? x_now : x_prev) - left_pad;
+    int max_x = (int)(x_now > x_prev ? x_now : x_prev) - left_pad + w;
+    return on_screen_x(min_x - cam_x, max_x - min_x);
+}
+
+/* Return 1 when mover `kind` item is active and horizontally on screen (at now or prev). */
+static int mover_is_visible(GameMoverKind kind, const void *item, const float *prev, int cam_x)
+{
+    switch (kind) {
+    case MOVER_SPIDERS: {
+        const Spider *s = (const Spider *)item;
+        return mover_span_visible(cam_x, s->x, prev[0], 0, SPIDER_FRAME_W);
+    }
+    case MOVER_JUMPING_SPIDERS: {
+        const JumpingSpider *s = (const JumpingSpider *)item;
+        return mover_span_visible(cam_x, s->x, prev[0], 0, JSPIDER_FRAME_W);
+    }
+    case MOVER_BIRDS: {
+        const Bird *b = (const Bird *)item;
+        return mover_span_visible(cam_x, b->x, prev[0], 0, BIRD_FRAME_W);
+    }
+    case MOVER_FASTER_BIRDS: {
+        const FasterBird *b = (const FasterBird *)item;
+        return mover_span_visible(cam_x, b->x, prev[0], 0, FBIRD_FRAME_W);
+    }
+    case MOVER_FISH: {
+        const Fish *f = (const Fish *)item;
+        return mover_span_visible(cam_x, f->x, prev[0], 0, FISH_FRAME_W);
+    }
+    case MOVER_FASTER_FISH: {
+        const FasterFish *f = (const FasterFish *)item;
+        return mover_span_visible(cam_x, f->x, prev[0], 0, FISH_FRAME_W);
+    }
+    case MOVER_SPIKE_BLOCKS: {
+        const SpikeBlock *sb = (const SpikeBlock *)item;
+        if (!sb->active) return 0;
+        int w = sb->w > 0 ? sb->w : SPIKE_DISPLAY_W;
+        return mover_span_visible(cam_x, sb->x, prev[0], w / 2, w * 2);
+    }
+    case MOVER_FLOAT_PLATFORMS: {
+        const FloatPlatform *fp = (const FloatPlatform *)item;
+        if (!fp->active) return 0;
+        int w = fp->w > 0 ? fp->w : FLOAT_PLATFORM_PIECE_W;
+        return mover_span_visible(cam_x, fp->x, prev[0], 0, w);
+    }
+    case MOVER_CIRCULAR_SAWS: {
+        const CircularSaw *saw = (const CircularSaw *)item;
+        if (!saw->active) return 0;
+        int w = saw->w > 0 ? saw->w : SAW_DISPLAY_W;
+        return mover_span_visible(cam_x, saw->x, prev[0], w, w * 3);
+    }
+    case MOVER_AXE_TRAPS: {
+        const AxeTrap *axe = (const AxeTrap *)item;
+        return axe->active && on_screen_x((int)axe->x - AXE_DISPLAY_W * 2 - cam_x, AXE_DISPLAY_W * 4);
+    }
+    case MOVER_BLUE_FLAMES:
+    case MOVER_FIRE_FLAMES: {
+        const BlueFlame *bf = (const BlueFlame *)item;
+        int w = bf->w > 0 ? bf->w : BLUE_FLAME_DISPLAY_W;
+        return bf->active && on_screen_x((int)bf->x - w - cam_x, w * 3);
+    }
+    case MOVER_BRIDGES: {
+        const Bridge *br = (const Bridge *)item;
+        int any_active = 0;
+        for (int b = 0; b < br->brick_count && b < MAX_BRIDGE_BRICKS; b++) {
+            if (br->bricks[b].active) { any_active = 1; break; }
+        }
+        if (!any_active) return 0;
+        int w = (br->brick_count > 0 ? br->brick_count : 1) * BRIDGE_TILE_W;
+        return on_screen_x((int)br->x - cam_x, w);
+    }
+    default:
+        return 1;
+    }
+}
+
 const void *game_movers_shown(const GameState *gs, GameMoverKind kind, float t,
                               void *shown, size_t shown_size, int *count)
 {
     const Mover *m;
     const void *items;
     const float *prev;
-    char *item;
-    int n;
+    const char *src;
+    char *dst;
+    int n, out = 0, cam_x, stride;
 
     *count = 0;
     if ((int)kind < 0 || kind >= MOVER_KIND_COUNT) return NULL;
@@ -217,12 +298,23 @@ const void *game_movers_shown(const GameState *gs, GameMoverKind kind, float t,
         return items;
     if (t < 0.0f) t = 0.0f;
 
-    memcpy(shown, items, (size_t)n * m->item_size);
+    float cam_prev = gs->screen.loop.prev_camera_x;
+    float cam_now = gs->world.camera.x;
+    float cam_dx = cam_now - cam_prev;
+    cam_x = (cam_dx > GAME_INTERP_MAX_JUMP || cam_dx < -GAME_INTERP_MAX_JUMP)
+                ? (int)cam_now
+                : (int)(cam_prev + cam_dx * t);
+
+    src = items;
+    dst = shown;
     prev = (const float *)((const char *)&gs->screen.loop.movers + m->prev_offset);
-    item = shown;
-    for (int i = 0; i < n; i++, item += m->item_size) {
-        for (int p = 0; p < m->parts; p++, prev += m->value_count) {
-            char *part = item + m->part_offset + (size_t)p * m->part_stride;
+    stride = floats_per_item(m);
+    for (int i = 0; i < n; i++, src += m->item_size, prev += stride) {
+        if (!mover_is_visible(kind, src, prev, cam_x)) continue;
+        memcpy(dst, src, m->item_size);
+        const float *item_prev = prev;
+        for (int p = 0; p < m->parts; p++, item_prev += m->value_count) {
+            char *part = dst + m->part_offset + (size_t)p * m->part_stride;
             float now[MOVER_MAX_VALUES];
             int jumped = 0;
 
@@ -232,7 +324,7 @@ const void *game_movers_shown(const GameState *gs, GameMoverKind kind, float t,
              * belong to the same jump, so if either position did, every
              * position of this piece is shown where it is now. */
             for (int v = 0; v < m->value_count; v++) {
-                float d = now[v] - prev[v];
+                float d = now[v] - item_prev[v];
                 if (m->values[v].kind == VALUE_POSITION &&
                     (d > GAME_INTERP_MAX_JUMP || d < -GAME_INTERP_MAX_JUMP))
                     jumped = 1;
@@ -240,12 +332,15 @@ const void *game_movers_shown(const GameState *gs, GameMoverKind kind, float t,
             for (int v = 0; v < m->value_count; v++) {
                 float value = now[v];
                 if (m->values[v].kind == VALUE_ANGLE)
-                    value = blend_angle(prev[v], now[v], t);
+                    value = blend_angle(item_prev[v], now[v], t);
                 else if (!jumped)
-                    value = prev[v] + (now[v] - prev[v]) * t;
+                    value = item_prev[v] + (now[v] - item_prev[v]) * t;
                 memcpy(part + m->values[v].offset, &value, sizeof(float));
             }
         }
+        dst += m->item_size;
+        out++;
     }
+    *count = out;
     return shown;
 }

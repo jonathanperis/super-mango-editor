@@ -9,6 +9,7 @@
 #include "game_web_input.h"
 
 #include "input_backend.h"
+#include <math.h>
 
 static int s_test_physical_override;
 static GameInputPhysicalState s_test_physical_state;
@@ -30,14 +31,20 @@ void game_input_test_clear_physical_state(void)
 }
 #endif
 
+#define GAME_INPUT_KEYS_LEN 512
+
 unsigned int game_input_keyboard_mask(const uint8_t *keys, const GameSettings *settings)
 {
     static const GameSettings defaults = GAME_SETTINGS_DEFAULTS;
+    if (!keys) return 0;
     const GameSettings *s = settings ? settings : &defaults;
     unsigned int mask = 0;
     /* Action order matches PLAYER_INPUT_* bit positions. Arrows remain fixed
      * alternatives so remapping can never strand menu/navigation controls. */
-    for (int i = 0; i < PROFILE_ACTION_COUNT; i++) if (keys[s->keys[i]]) mask |= 1u << i;
+    for (int i = 0; i < PROFILE_ACTION_COUNT; i++) {
+        int b = s->keys[i];
+        if (b >= 0 && b < GAME_INPUT_KEYS_LEN && keys[b]) mask |= 1u << i;
+    }
     if (keys[BINDING_KEY_LEFT]) mask |= PLAYER_INPUT_LEFT;
     if (keys[BINDING_KEY_RIGHT]) mask |= PLAYER_INPUT_RIGHT;
     if (keys[BINDING_KEY_UP]) mask |= PLAYER_INPUT_UP;
@@ -52,9 +59,13 @@ unsigned int game_input_controller_mask(const uint8_t *buttons, int16_t x, int16
                                          const GameSettings *settings)
 {
     static const GameSettings defaults = GAME_SETTINGS_DEFAULTS;
+    if (!buttons) return 0;
     const GameSettings *s = settings ? settings : &defaults;
     unsigned int mask = 0;
-    for (int i = 0; i < PROFILE_ACTION_COUNT; i++) if (buttons[s->buttons[i]]) mask |= 1u << i;
+    for (int i = 0; i < PROFILE_ACTION_COUNT; i++) {
+        int b = s->buttons[i];
+        if (b >= 0 && b < PAD_COUNT && buttons[b]) mask |= 1u << i;
+    }
     if (buttons[PAD_A] || buttons[PAD_START]) mask |= GAME_INPUT_CONFIRM;
     if (x < -s->dead_zone) mask |= PLAYER_INPUT_LEFT;
     if (x > s->dead_zone) mask |= PLAYER_INPUT_RIGHT;
@@ -63,10 +74,24 @@ unsigned int game_input_controller_mask(const uint8_t *buttons, int16_t x, int16
     return mask;
 }
 
+static int16_t clamp_axis_i16(float v)
+{
+    if (!isfinite(v)) return 0;
+    if (v < -1.0f) v = -1.0f;
+    if (v > 1.0f) v = 1.0f;
+    return (int16_t)(v * (v < 0.0f ? 32768.0f : 32767.0f));
+}
+
 void game_input_read_bound(int controller, const GameSettings *settings,
                             GameInputPhysicalState *state)
 {
-    uint8_t keys[512] = {0};
+    static const GameSettings defaults = GAME_SETTINGS_DEFAULTS;
+    static const int fixed_bindings[] = {
+        BINDING_KEY_LEFT, BINDING_KEY_RIGHT, BINDING_KEY_UP, BINDING_KEY_DOWN,
+        BINDING_KEY_RIGHT_SHIFT, BINDING_KEY_SPACE, BINDING_KEY_ENTER, BINDING_KEY_KP_ENTER
+    };
+    const GameSettings *s = settings ? settings : &defaults;
+    uint8_t keys[GAME_INPUT_KEYS_LEN] = {0};
 
     if (!state) return;
     state->keyboard_mask = 0;
@@ -77,8 +102,15 @@ void game_input_read_bound(int controller, const GameSettings *settings,
         return;
     }
 
-    for (int binding = 4; binding <= 290; binding++) keys[binding] = (uint8_t)input_key_down(binding);
-    state->keyboard_mask = game_input_keyboard_mask(keys, settings);
+    for (int i = 0; i < PROFILE_ACTION_COUNT; i++) {
+        int b = s->keys[i];
+        if (b >= 0 && b < GAME_INPUT_KEYS_LEN) keys[b] = (uint8_t)input_key_down(b);
+    }
+    for (size_t i = 0; i < sizeof(fixed_bindings) / sizeof(fixed_bindings[0]); i++) {
+        int b = fixed_bindings[i];
+        keys[b] = (uint8_t)input_key_down(b);
+    }
+    state->keyboard_mask = game_input_keyboard_mask(keys, s);
 
     if (!controller || !IsWindowReady() || !IsGamepadAvailable(controller-1)) return;
     uint8_t buttons[PAD_COUNT] = {0};
@@ -88,9 +120,8 @@ void game_input_read_bound(int controller, const GameSettings *settings,
     }
     float x = GetGamepadAxisMovement(controller-1, GAMEPAD_AXIS_LEFT_X);
     float y = GetGamepadAxisMovement(controller-1, GAMEPAD_AXIS_LEFT_Y);
-    state->controller_mask = game_input_controller_mask(buttons,
-        (int16_t)(x*(x < 0 ? 32768.0f : 32767.0f)),
-        (int16_t)(y*(y < 0 ? 32768.0f : 32767.0f)), settings);
+    state->controller_mask = game_input_controller_mask(
+        buttons, clamp_axis_i16(x), clamp_axis_i16(y), s);
 }
 
 void game_input_read_physical(int controller, GameInputPhysicalState *state)

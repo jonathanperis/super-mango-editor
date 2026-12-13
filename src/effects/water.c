@@ -5,6 +5,7 @@
  */
 #include "water.h"
 #include "game_constants.h" /* GAME_W, GAME_H */
+#include <math.h>
 #include <stdio.h>
 
 #define WATER_DEFAULT_PATH "assets/sprites/foregrounds/water.png"
@@ -27,15 +28,20 @@ int water_init(Water *w, AssetCache *cache)
 /*
  * water_reload_texture — Draw a different strip from now on.
  * Used when the level's foreground layers specify lava or another strip
- * instead of the default water.  Keeps scroll state intact.
- *
- * The new strip is acquired before the old one is released, and only a
- * successful acquire replaces anything: a strip that fails to load leaves
- * the current one on screen.
+ * instead of the default water.  Passing NULL or "" reverts to default_strip.
+ * Keeps scroll state intact.
  */
 void water_reload_texture(Water *w, AssetCache *cache, const char *path)
 {
-    if (!path || path[0] == '\0') return;
+    if (!w) return;
+    if (!path || path[0] == '\0') {
+        if (w->level_strip) {
+            asset_cache_texture_release(cache, w->level_strip);
+            w->level_strip = NULL;
+        }
+        w->texture = w->default_strip;
+        return;
+    }
 
     Texture2D *new_tex = asset_cache_texture_acquire(cache, path);
     if (new_tex) {
@@ -49,14 +55,16 @@ void water_reload_texture(Water *w, AssetCache *cache, const char *path)
 
 void water_update(Water *w, float dt)
 {
-    /* Advance rightward; wrap at the 128-px pattern period. */
+    /* Advance rightward; wrap cleanly within [0, WATER_PERIOD). */
+    if (!w) return;
     w->scroll_x += WATER_SCROLL_SPEED * dt;
-    if (w->scroll_x >= (float)WATER_PERIOD)
-        w->scroll_x -= (float)WATER_PERIOD;
+    w->scroll_x = fmodf(w->scroll_x, (float)WATER_PERIOD);
+    if (w->scroll_x < 0.0f) w->scroll_x += (float)WATER_PERIOD;
 }
 
 void water_render(const Water *w)
 {
+    if (!w || !w->texture) return;
     /*
      * Each frame in Water.png has its 16-px art at x=16..31 inside a 48-px
      * slot — 16 px transparent on each side.  Rendering the full 48-px slot

@@ -11,6 +11,7 @@
 #pragma once
 
 #include "../game_fwd.h"  /* GameState, used by pointer only */
+#include <stddef.h>       /* size_t */
 
 /*
  * GameReplayEvent — one line of a script.
@@ -37,6 +38,8 @@ typedef struct GameReplayEvent {
  * having freed the array already.
  */
 int game_replay_load(GameState *gs);
+/* Parse an in-memory replay script buffer of `size` bytes (same grammar). */
+int game_replay_load_text(GameState *gs, const char *text, size_t size);
 
 /* Free gs->screen.replay_events and reset the replay cursor.  Safe to call
  * when no replay was loaded, and more than once. */

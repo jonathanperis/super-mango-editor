@@ -113,6 +113,8 @@ IntRect bird_get_hitbox(const Bird *b)
 void bird_variant_render(const BirdSpec *spec, const Bird *birds, int count,
                          Texture2D *tex, int cam_x)
 {
+    if (!tex) return;
+
     for (int i = 0; i < count; i++) {
         const Bird *b = &birds[i];
         IntRect src;
@@ -125,7 +127,9 @@ void bird_variant_render(const BirdSpec *spec, const Bird *birds, int count,
         src.w = spec->frame_w;
         src.h = spec->art_h;
 
-        dst.x = (int)b->x - cam_x;
+        /* Base art spans cols 17..31 inside the 48-px frame; mirroring flips
+         * to cols 16..30, so shift right-facing sprites +1 px to match hitbox. */
+        dst.x = (int)b->x - cam_x + (b->vx > 0.0f ? 1 : 0);
         dst.w = spec->frame_w;
         if (!on_screen_x(dst.x, dst.w)) continue;
         dst.y = (int)bird_screen_y(spec, b->x, b->base_y);

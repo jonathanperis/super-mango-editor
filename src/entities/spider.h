@@ -15,7 +15,7 @@
  *   - The sprite is flipped horizontally when walking right (base sprite
  *     faces left).
  *   - Animation cycles through 3 frames at SPIDER_FRAME_MS ms per frame.
- *   - No collision with the player is implemented in this version.
+ *   - Player collision is handled separately in game_collision.
  */
 #pragma once
 
@@ -30,7 +30,7 @@
 /*
  * Spider — state for one spider enemy instance.
  *
- * x            : left edge of the 48-px frame slot in logical space.
+ * x            : left edge of the 64-px frame slot in logical space.
  * vx           : horizontal velocity (px/s); sign encodes direction.
  * patrol_x0/x1 : left and right patrol boundary; reverses on contact.
  * frame_index  : which column of Spider_1.png is currently displayed.
@@ -59,7 +59,7 @@ void spiders_update(Spider *spiders, int count, float dt,
  * spiders_render — Draw all active spiders using the shared texture.
  *
  * Blits the current animation frame for each spider, flipping the sprite
- * horizontally when the spider is walking left (vx < 0).
+ * horizontally when the spider is walking right (vx > 0).
  * cam_x is the camera left-edge offset (world px); subtract it from dst.x
  * to convert world coordinates to screen coordinates.
  */

@@ -55,6 +55,7 @@
 #ifndef MANGO_TESTS_CHECK_H
 #define MANGO_TESTS_CHECK_H
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,12 +106,24 @@ static inline uint32_t check_next_random(uint32_t *state)
     return *state = x;
 }
 
-/* Parse a seed; "random" (or nothing) picks one from the clock. */
-static inline uint32_t check_parse_seed(const char *text)
+/* Parse a seed; "random" (or nothing) picks a nonzero seed from the clock.
+ * Explicit invalid, zero, or overflowing seeds return -1. */
+static inline int check_parse_seed(const char *text, uint32_t *out)
 {
-    if (!text || !*text || strcmp(text, "random") == 0)
-        return (uint32_t)time(NULL) ^ (uint32_t)clock();
-    return (uint32_t)strtoul(text, NULL, 10);
+    if (!out) return -1;
+    if (!text || !*text || strcmp(text, "random") == 0) {
+        uint32_t v = (uint32_t)time(NULL) ^ (uint32_t)clock();
+        *out = v ? v : 1u;
+        return 0;
+    }
+    if (text[0] < '0' || text[0] > '9') return -1;
+    errno = 0;
+    char *end = NULL;
+    unsigned long parsed = strtoul(text, &end, 10);
+    if (errno || end == text || *end != '\0' || parsed == 0 || parsed > UINT32_MAX)
+        return -1;
+    *out = (uint32_t)parsed;
+    return 0;
 }
 
 /*
@@ -130,16 +143,31 @@ static inline int test_run_cases(const char *suite, const TestCase *cases, size_
     size_t wanted_count = 0;
 
     if (!order || !wanted) goto out;
-    if (env && *env) { shuffle = 1; seed = check_parse_seed(env); }
+    if (env && *env) {
+        shuffle = 1;
+        if (check_parse_seed(env, &seed) != 0) {
+            fprintf(stderr, "%s: invalid MANGO_TEST_SHUFFLE seed '%s'\n", suite, env);
+            goto out;
+        }
+    }
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
         if (strcmp(arg, "--list") == 0) {
             list = 1;
         } else if (strcmp(arg, "--shuffle") == 0) {
-            shuffle = 1; seed = check_parse_seed(NULL);
+            shuffle = 1;
+            (void)check_parse_seed(NULL, &seed);
         } else if (strncmp(arg, "--shuffle=", 10) == 0) {
-            shuffle = 1; seed = check_parse_seed(arg + 10);
-        } else if (strcmp(arg, "--case") == 0 && i + 1 < argc) {
+            shuffle = 1;
+            if (check_parse_seed(arg + 10, &seed) != 0) {
+                fprintf(stderr, "%s: invalid --shuffle seed '%s'\n", suite, arg + 10);
+                goto out;
+            }
+        } else if (strcmp(arg, "--case") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "%s: --case requires a case name\n", suite);
+                goto out;
+            }
             const char *name = argv[++i];
             size_t c = 0;
             while (c < count && strcmp(cases[c].name, name) != 0) c++;

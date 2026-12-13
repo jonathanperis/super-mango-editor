@@ -8,9 +8,7 @@
  *
  * Behaviour:
  *   - Patrols horizontally on the ground floor like a regular spider.
- *   - Periodically jumps in a short arc while continuing to walk,
- *     making it harder to avoid than a ground-only spider.
- *   - Respects sea gaps — reverses at gap edges.
+ *   - Leaps over sea gaps when its art centre reaches a gap edge.
  *   - The sprite is flipped horizontally when walking right.
  */
 #pragma once
@@ -44,7 +42,7 @@ typedef struct {
     float  vy;             /* vertical velocity (px/s); 0 when on ground    */
     float  patrol_x0;      /* left patrol boundary                          */
     float  patrol_x1;      /* right patrol boundary                         */
-    float  jump_timer;     /* seconds until next jump; counts down each frame*/
+    float  jump_timer;     /* legacy unused field (cleared on load)          */
     int    on_ground;       /* 1 = walking on floor, 0 = mid-jump           */
     int    frame_index;    /* current animation frame (0–2)                  */
     float  anim_timer_ms;  /* ms accumulated toward the next frame advance */

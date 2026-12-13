@@ -5,6 +5,7 @@
 #include "player_animation.h"
 
 #include "player_internal.h"  /* PLAYER_FRAME_W/H */
+#include <math.h>             /* floorf, fmodf */
 
 /*
  * Animation tables — indexed by AnimState (0=IDLE, 1=WALK, 2=JUMP, 3=FALL).
@@ -78,13 +79,16 @@ void player_animate(Player *player, float dt_ms)
      */
     if (player->anim_state == ANIM_CLIMB && player->vy == 0.0f) {
         /* Freeze — do not advance the timer or frame index */
-    } else {
+    } else if (dt_ms > 0.0f) {
         player->anim_timer_ms += dt_ms;
         float frame_duration = (float)ANIM_FRAME_MS[player->anim_state];
-        while (player->anim_timer_ms >= frame_duration) {
-            player->anim_timer_ms -= frame_duration;
-            player->anim_frame_index =
-                (player->anim_frame_index + 1) % ANIM_FRAME_COUNT[player->anim_state];
+        int frame_count = ANIM_FRAME_COUNT[player->anim_state];
+        if (frame_duration > 0.0f && frame_count > 0 &&
+            player->anim_timer_ms >= frame_duration) {
+            int steps = (int)fmodf(floorf(player->anim_timer_ms / frame_duration),
+                                   (float)frame_count);
+            player->anim_timer_ms = fmodf(player->anim_timer_ms, frame_duration);
+            player->anim_frame_index = (player->anim_frame_index + steps) % frame_count;
         }
     }
 

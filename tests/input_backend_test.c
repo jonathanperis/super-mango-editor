@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static int window_ready, prior_keys, prior_chars, prior_buttons;
+static int window_ready, prior_keys, prior_chars, prior_buttons, prior_cursors, prior_scrolls;
 static int screen_w = 800, screen_h = 600;
 static GLFWkeyfun key_handler;
 static GLFWcharfun char_handler;
@@ -52,13 +52,24 @@ static void original_button(GLFWwindow *w, int button, int action, int mods)
 {
     (void)w; (void)button; (void)action; (void)mods; prior_buttons++;
 }
+static void original_cursor(GLFWwindow *w, double x, double y)
+{
+    (void)w; (void)x; (void)y; prior_cursors++;
+}
+static void original_scroll(GLFWwindow *w, double x, double y)
+{
+    (void)w; (void)x; (void)y; prior_scrolls++;
+}
 
 int input_backend_contract_test(void)
 {
     window_ready = 1;
+    prior_keys = prior_chars = prior_buttons = prior_cursors = prior_scrolls = 0;
     key_handler = original_key;
     char_handler = original_char;
     button_handler = original_button;
+    cursor_handler = original_cursor;
+    scroll_handler = original_scroll;
     input_open(400, 300);
     input_open(400, 300); /* Reinitialization must not chain a callback to itself. */
     GLFWwindow *window = test_input_current_context();
@@ -69,26 +80,52 @@ int input_backend_contract_test(void)
     key_handler(window, KEY_LEFT_CONTROL, 0, GLFW_RELEASE, 0);
     button_handler(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
     button_handler(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+    cursor_handler(window, 401.9, 369.9);
+    scroll_handler(window, 1.5, -2.0);
     InputEvent expected[] = {
         {.type=INPUT_KEY_DOWN,.key=KEY_SEVEN}, {.type=INPUT_TEXT},
         {.type=INPUT_KEY_DOWN,.key=KEY_LEFT_CONTROL,.mods=INPUT_CTRL},
         {.type=INPUT_KEY_DOWN,.key=KEY_S,.mods=INPUT_CTRL},
         {.type=INPUT_KEY_UP,.key=KEY_LEFT_CONTROL},
         {.type=INPUT_MOUSE_DOWN,.button=MOUSE_BUTTON_LEFT,.x=200,.y=184},
-        {.type=INPUT_MOUSE_UP,.button=MOUSE_BUTTON_LEFT,.x=200,.y=184}
+        {.type=INPUT_MOUSE_UP,.button=MOUSE_BUTTON_LEFT,.x=200,.y=184},
+        {.type=INPUT_MOUSE_MOVE,.x=200,.y=184},
+        {.type=INPUT_WHEEL,.x=200,.y=184}
     };
-    int failed = prior_keys != 4 || prior_chars != 1 || prior_buttons != 2;
+    int failed = prior_keys != 4 || prior_chars != 1 || prior_buttons != 2 ||
+                 prior_cursors != 1 || prior_scrolls != 1;
     for (size_t i = 0; i < sizeof(expected)/sizeof(expected[0]); i++) {
         InputEvent actual;
         if (!input_poll(&actual) || actual.type != expected[i].type ||
             actual.key != expected[i].key || actual.mods != expected[i].mods ||
             actual.x != expected[i].x || actual.y != expected[i].y ||
-            (actual.type == INPUT_TEXT && strcmp(actual.text, "7"))) failed = 1;
+            (actual.type == INPUT_TEXT && strcmp(actual.text, "7")) ||
+            (actual.type == INPUT_WHEEL && (actual.wheel != -2.0f || actual.wheel_x != 1.5f))) failed = 1;
     }
     InputEvent extra;
     if (input_poll(&extra)) failed = 1;
+
+    /* input_clear_keys drops pending queued commands cleanly without leaking state. */
+    if (input_push(&(InputEvent){.type = INPUT_KEY_DOWN, .key = KEY_SPACE}) != 1) failed = 1;
+    input_clear_keys();
+    if (input_poll(&extra)) failed = 1;
+    if (input_key_down(BINDING_KEY_SPACE) != 0) failed = 1;
+
+    /* Round-trip every valid USB HID binding <-> raylib key, plus buffer-safe naming. */
+    char name_buf[8];
+    for (int b = 4; b <= 290; b++) {
+        int key = input_key_from_binding(b);
+        if (key && input_binding_from_key(key) != b) failed = 1;
+    }
+    if (strcmp(input_binding_name_buf(BINDING_KEY_SPACE, name_buf, sizeof(name_buf)), "Space") != 0)
+        failed = 1;
+
     input_close();
-    if (key_handler != original_key || char_handler != original_char || button_handler != original_button) failed = 1;
+    if (key_handler != original_key || char_handler != original_char ||
+        button_handler != original_button || cursor_handler != original_cursor ||
+        scroll_handler != original_scroll) failed = 1;
+    key_handler = NULL; char_handler = NULL; button_handler = NULL;
+    cursor_handler = NULL; scroll_handler = NULL;
     window_ready = 0;
     if (failed) fprintf(stderr, "input backend: ordered callbacks/modifiers/quick click failed\n");
     return failed;
@@ -330,6 +367,31 @@ int input_queue_capacity_test(void)
     }
     if (!saw_down || post_moves == 0 || post_last_move.x != 599 || post_last_move.y != 200) failed = 1;
     if (wrap_last.type != INPUT_MOUSE_UP || wrap_last.button != MOUSE_BUTTON_LEFT) failed = 1;
+
+    /* drop == 0 eviction path: noise (repeat) at index 0 followed by 255 discrete
+     * events gets evicted from slot 0 when a new discrete event arrives. */
+    input_clear();
+    if (input_push(&(InputEvent){.type = INPUT_KEY_DOWN, .key = KEY_Z, .repeat = 1}) != 1) failed = 1;
+    for (int i = 1; i < 256; i++) {
+        if (input_push(&(InputEvent){.type = INPUT_KEY_DOWN, .key = i}) != 1) failed = 1;
+    }
+    if (input_push(&(InputEvent){.type = INPUT_KEY_DOWN, .key = 900}) != 1) failed = 1;
+    InputEvent ev0 = {0};
+    if (!input_poll(&ev0) || ev0.key != 1) failed = 1;
+    for (int i = 2; i < 256; i++) {
+        if (!input_poll(&ev0) || ev0.key != i) failed = 1;
+    }
+    if (!input_poll(&ev0) || ev0.key != 900 || input_poll(&ev0)) failed = 1;
+
+    /* Coalescing of identical moves respects differing mods. */
+    if (input_push(&(InputEvent){.type = INPUT_MOUSE_MOVE, .x = 50, .y = 60, .mods = 0}) != 1 ||
+        input_push(&(InputEvent){.type = INPUT_MOUSE_MOVE, .x = 50, .y = 60, .mods = 0}) != 1 ||
+        input_push(&(InputEvent){.type = INPUT_MOUSE_MOVE, .x = 50, .y = 60, .mods = INPUT_SHIFT}) != 1)
+        failed = 1;
+    InputEvent mv0 = {0}, mv1 = {0};
+    if (!input_poll(&mv0) || mv0.mods != 0 ||
+        !input_poll(&mv1) || mv1.mods != INPUT_SHIFT || input_poll(&mv1))
+        failed = 1;
 
     input_close();
     window_ready = 0;

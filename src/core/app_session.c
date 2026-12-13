@@ -206,6 +206,9 @@ static void session_close_game(AppSession *session)
 static void session_profile_key(GameState *game, const char *source)
 {
     game->screen.profile_level_key[0] = 0;
+    if (source) {
+        while (source[0] == '.' && (source[1] == '/' || source[1] == '\\')) source += 2;
+    }
     if (game_profile_key_valid(source)) {
         copy_path(game->screen.profile_level_key, sizeof(game->screen.profile_level_key), source);
         return;
@@ -213,10 +216,12 @@ static void session_profile_key(GameState *game, const char *source)
     const char *base = strrchr(game->world.level_path, '/');
     const char *back = strrchr(game->world.level_path, '\\');
     if (!base || (back && back > base)) base = back;
-    char key[PROFILE_LEVEL_PATH], resolved[GAME_LEVEL_PATH_MAX];
+    char key[PROFILE_LEVEL_PATH], resolved[GAME_LEVEL_PATH_MAX], world_resolved[GAME_LEVEL_PATH_MAX];
     int size = snprintf(key, sizeof(key), "levels/%s", base ? base+1 : game->world.level_path);
     if (size > 0 && (size_t)size < sizeof(key) && game_profile_key_valid(key) &&
-        !level_resolve_path(key, resolved, sizeof(resolved)) && !strcmp(resolved, game->world.level_path))
+        !level_resolve_path(key, resolved, sizeof(resolved)) &&
+        !level_resolve_path(game->world.level_path, world_resolved, sizeof(world_resolved)) &&
+        !strcmp(resolved, world_resolved))
         copy_path(game->screen.profile_level_key, sizeof(game->screen.profile_level_key), key);
 }
 

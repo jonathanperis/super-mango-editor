@@ -241,13 +241,13 @@ void fog_update(FogSystem *fog, float dt)
 /*
  * fog_render — draw every active fog instance on top of the scene.
  *
- * Alpha envelope: each wave fades in linearly over the first FOG_FADE_TIME
- * seconds and fades out over the last FOG_FADE_TIME seconds, so waves
- * dissolve smoothly instead of appearing or disappearing abruptly.
+ * Alpha envelope: each wave fades in linearly over the first
+ * fade_duration = duration * FOG_FADE_RATIO seconds and fades out over the last
+ * fade_duration seconds, so waves dissolve smoothly instead of popping.
  *
- *   0 .. FOG_FADE_TIME         → alpha ramps 0 → FOG_ALPHA_MAX  (fade in)
- *   FOG_FADE_TIME .. (d-fade)  → alpha stays at FOG_ALPHA_MAX   (full)
- *   (d-fade) .. d              → alpha ramps FOG_ALPHA_MAX → 0  (fade out)
+ *   0 .. fade             → alpha ramps 0 → FOG_ALPHA_MAX  (fade in)
+ *   fade .. (d - fade)    → alpha stays at FOG_ALPHA_MAX   (full)
+ *   (d - fade) .. d       → alpha ramps FOG_ALPHA_MAX → 0  (fade out)
  */
 void fog_render(FogSystem *fog)
 {

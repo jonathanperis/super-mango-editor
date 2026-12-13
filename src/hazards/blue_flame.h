@@ -50,14 +50,6 @@
 #define BLUE_FLAME_RISE_DECEL   800.0f
 
 /*
- * BLUE_FLAME_APEX_Y — the world-space y coordinate the blue flame reaches at the top.
- *
- * Set to 60 px, which is well above the tallest 3-tile pillar top (y=124).
- * This makes the blue flame clearly erupting past all platforms.
- */
-#define BLUE_FLAME_APEX_Y  60.0f
-
-/*
  * BLUE_FLAME_FLIP_DURATION — seconds to rotate 180° at the apex.
  *
  * 0.12 s is very quick — the blue flame barely pauses before descending.
@@ -76,7 +68,7 @@
  * BlueFlameState — the four phases of the blue flame's eruption cycle.
  *
  * BLUE_FLAME_WAITING  : hidden below the floor, counting down to next eruption.
- * BLUE_FLAME_RISING   : moving upward from the sea gap toward BLUE_FLAME_APEX_Y.
+ * BLUE_FLAME_RISING   : moving upward from the sea gap toward the apex.
  * BLUE_FLAME_FLIPPING : at the apex, rotating 180° over BLUE_FLAME_FLIP_DURATION.
  * BLUE_FLAME_FALLING  : descending back into the sea gap, sprite upside-down.
  */

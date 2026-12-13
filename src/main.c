@@ -161,7 +161,7 @@ static ArgsResult parse_args(int argc, char **argv, AppSessionConfig *config,
                  "  --no-save        memory-only settings/results\n"
                  "  --experiment PATH --level PATH   replay a captured experiment\n"
                  "  --level PATH --start-x PX | --start-checkpoint N   start there\n"
-                 "Debug: F2 freeze, F3 step, F4 slow, F6 field, -/+ tune, F7 reset, F8 record, F9 export.\n"
+                 "Debug: F2 freeze, F3 step, F4 slow, F5 keys, F6 field, -/+ tune, F7 reset, F8 record, F9 export, F10 entity.\n"
                  "  --debug --seed N --smoke-test-frames N --replay-script NAME\n"
                  "  --replay-dir DIR  read replay scripts from DIR (default out/replays-smoke)\n"
                  "F1: settings (menu: gamepad Y; gameplay: Back).\n"
@@ -171,6 +171,9 @@ static ArgsResult parse_args(int argc, char **argv, AppSessionConfig *config,
             return ARGS_EXIT_SUCCESS;
         } else if (option[0] == '-') {
             fprintf(stderr, "Error: unknown option '%s'\n", option);
+            return ARGS_EXIT_FAILURE;
+        } else {
+            fprintf(stderr, "Error: unexpected argument '%s'\n", option);
             return ARGS_EXIT_FAILURE;
         }
     }
@@ -184,6 +187,10 @@ static ArgsResult parse_args(int argc, char **argv, AppSessionConfig *config,
  */
 static int check_arg_combinations(const AppSessionConfig *config, int level_typed)
 {
+    if (config->continue_last && config->level_path) {
+        fprintf(stderr, "Error: --continue cannot combine with --level or --sandbox\n");
+        return -1;
+    }
     if (config->experiment_path && (!config->level_path || config->replay_script_path)) {
         fprintf(stderr, "Error: --experiment requires --level and cannot combine with --replay-script\n");
         return -1;

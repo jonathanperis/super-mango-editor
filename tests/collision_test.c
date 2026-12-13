@@ -1,5 +1,6 @@
 #include <stdio.h>
 
+#include "check.h"
 #include "shared/geometry.h"
 
 #include "entities/fish.h"
@@ -87,13 +88,14 @@ static int circular_saw_hitbox_trims_corners(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (integer_intersection_edges_are_strict() != 0) return 1;
-    if (spike_platform_hitbox_extends_upward() != 0) return 1;
-    if (fish_hitbox_trims_transparent_padding() != 0) return 1;
-    if (circular_saw_hitbox_trims_corners() != 0) return 1;
-
-    puts("collision_test: ok");
-    return 0;
+    static const TestCase cases[] = {
+        TEST_CASE(integer_intersection_edges_are_strict),
+        TEST_CASE(spike_platform_hitbox_extends_upward),
+        TEST_CASE(fish_hitbox_trims_transparent_padding),
+        TEST_CASE(circular_saw_hitbox_trims_corners),
+    };
+    return test_run_cases("collision", cases, sizeof(cases) / sizeof(cases[0]),
+                          (TestHooks){0}, argc, argv);
 }

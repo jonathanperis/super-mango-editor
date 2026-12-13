@@ -57,9 +57,9 @@ int player_try_grab_climbable(Player *player,
  * and bottom y bounds used to clamp or detach while climbing.
  */
 void player_climb_get_bounds(const Player *player,
-                             const VineDecor *vines,
-                             const LadderDecor *ladders,
-                             const RopeDecor *ropes,
+                             const VineDecor *vines, int vine_count,
+                             const LadderDecor *ladders, int ladder_count,
+                             const RopeDecor *ropes, int rope_count,
                              IntRect *out_grab, float *out_top,
                              float *out_bottom);
 
@@ -70,7 +70,7 @@ void player_climb_get_bounds(const Player *player,
  * should be skipped.  Returns 0 when the player is not climbing.
  */
 int player_update_climbing(Player *player, float dt,
-                           const VineDecor *vines,
-                           const LadderDecor *ladders,
-                           const RopeDecor *ropes,
+                           const VineDecor *vines, int vine_count,
+                           const LadderDecor *ladders, int ladder_count,
+                           const RopeDecor *ropes, int rope_count,
                            int world_w);

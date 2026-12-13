@@ -55,9 +55,9 @@ int game_experiment_decode(const char *text, size_t size, const char *label,
 {
     int result = -1;
 
+    if (tape) memset(tape, 0, sizeof(*tape));
     if (!text || !tape || size >= EXPERIMENT_TEXT_MAX) return -1;
     if (!label) label = "(memory)";
-    memset(tape, 0, sizeof(*tape));
 
     toml_result_t parsed = toml_parse(text, (int)size);
     if (!parsed.ok) goto done;

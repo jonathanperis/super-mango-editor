@@ -34,10 +34,10 @@
  *   (1,1) = col 0, row 0  →  SOUTH only    (vertical   top   end cap)
  *   (1,3) = col 2, row 0  →  NORTH only    (vertical   bot   end cap)
  */
-static IntRect connection_to_src(int conn)
+IntRect rail_connection_src(uint8_t connections)
 {
     int col, row;
-    switch (conn & (RAIL_N | RAIL_E | RAIL_S | RAIL_W)) {
+    switch (connections & (RAIL_N | RAIL_E | RAIL_S | RAIL_W)) {
         /* ---- Two-direction: loop corners and straights ---- */
         case RAIL_E | RAIL_S:  col = 1; row = 0; break;  /* top-left  corner (1,2) */
         case RAIL_W | RAIL_S:  col = 3; row = 0; break;  /* top-right corner (1,4) */
@@ -189,10 +189,13 @@ static void build_horiz_rail(Rail *r, int x0, int y0, int w_tiles, int end_cap)
 void rail_init_from_placements(Rail *rails, int *count,
                                const RailPlacement *placements, int n)
 {
-    if (n < 0) n = 0;
+    if (!rails || !count) return;
+    if (!placements || n < 0) n = 0;
     if (n > MAX_RAILS) n = MAX_RAILS;
     for (int i = 0; i < n; i++) {
-        (void)rail_build(&rails[i], &placements[i]);
+        if (rail_build(&rails[i], &placements[i]) != 0) {
+            fprintf(stderr, "rail_init_from_placements: invalid rail placement %d\n", i);
+        }
     }
     *count = n;
 }
@@ -221,15 +224,26 @@ int rail_build(Rail *rail, const RailPlacement *p)
 /*
  * rails_render — Draw every tile of every rail loop.
  *
- * For each tile we call connection_to_src() to pick the correct 16×16 cell
+ * For each tile we call rail_connection_src() to pick the correct 16×16 cell
  * from Rails.png, then draws it at its world position
  * adjusted by the camera offset (world → screen: dst.x = tile.x − cam_x).
  */
 void rails_render(const Rail *rails, int count,
                   Texture2D *tex, int cam_x)
 {
+    if (!tex) return;
+
     for (int r = 0; r < count; r++) {
         const Rail *rail = &rails[r];
+        if (rail->count <= 0) continue;
+        int min_x = rail->tiles[0].x;
+        int max_x = rail->tiles[0].x;
+        for (int i = 1; i < rail->count; i++) {
+            if ((int)rail->tiles[i].x < min_x) min_x = rail->tiles[i].x;
+            if ((int)rail->tiles[i].x > max_x) max_x = rail->tiles[i].x;
+        }
+        if (!on_screen_x(min_x - cam_x, max_x - min_x + RAIL_TILE_W)) continue;
+
         for (int i = 0; i < rail->count; i++) {
             const RailTile *t = &rail->tiles[i];
 
@@ -245,7 +259,7 @@ void rails_render(const Rail *rails, int count,
              * src — the 16×16 region to cut from Rails.png.
              * Determined by the tile's connection bitmask.
              */
-            IntRect src = connection_to_src(t->connections);
+            IntRect src = rail_connection_src(t->connections);
 
             sprite_draw(tex, &src, &dst, 0, SPRITE_NORMAL, WHITE);
         }

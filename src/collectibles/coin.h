@@ -18,8 +18,8 @@
 /*
  * Coin — state for one coin collectible.
  *
- * x, y   : top-left position in logical pixels (400×300 space).
- * active : 1 = visible and collectible, 0 = already collected this phase.
+ * x, y   : top-left position in world-space logical pixels.
+ * active : 1 = visible and collectible, 0 = already collected.
  */
 typedef struct {
     float x;              /* horizontal position in logical pixels         */

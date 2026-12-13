@@ -59,7 +59,8 @@ static int climb_step(Player *p, unsigned int input,
         .ropes = ropes, .rope_count = rope_count,
     };
     player_handle_input(p, NULL, input, 0, &surfaces);
-    return player_update_climbing(p, GAME_FIXED_STEP, vines, ladders, ropes, TEST_WORLD_W);
+    return player_update_climbing(p, GAME_FIXED_STEP, vines, vine_count,
+                                  ladders, ladder_count, ropes, rope_count, TEST_WORLD_W);
 }
 
 /* ------------------------------------------------------------------ */
@@ -97,15 +98,15 @@ int climb_grab_zones_cover_every_tile(void)
     float top, bottom;
     p.climb_source = 0;
     p.vine_index = 0;
-    player_climb_get_bounds(&p, &vine, &ladder, &rope, &grab, &top, &bottom);
+    player_climb_get_bounds(&p, &vine, 1, &ladder, 1, &rope, 1, &grab, &top, &bottom);
     CHECK(grab.x == player_vine_grab_rect(&vine).x);
     CHECK(top == 40.0f && bottom == 40.0f + 2 * VINE_STEP + VINE_H);
     p.climb_source = 1;
-    player_climb_get_bounds(&p, &vine, &ladder, &rope, &grab, &top, &bottom);
+    player_climb_get_bounds(&p, &vine, 1, &ladder, 1, &rope, 1, &grab, &top, &bottom);
     CHECK(grab.x == 200 - GRAB_PAD);
     CHECK(top == 60.0f && bottom == 60.0f + 4 * LADDER_STEP + LADDER_H);
     p.climb_source = 2;
-    player_climb_get_bounds(&p, &vine, &ladder, &rope, &grab, &top, &bottom);
+    player_climb_get_bounds(&p, &vine, 1, &ladder, 1, &rope, 1, &grab, &top, &bottom);
     CHECK(grab.x == 300 - GRAB_PAD);
     CHECK(top == 20.0f && bottom == 20.0f + ROPE_STEP + ROPE_H);
 done:
@@ -174,7 +175,7 @@ int climb_update_moves_clamps_and_lets_go(void)
 
     Player p = player_at(108.0f, 70.0f);
     p.vy = -CLIMB_SPEED;
-    CHECK(player_update_climbing(&p, GAME_FIXED_STEP, NULL, &ladder, NULL, TEST_WORLD_W) == 0);
+    CHECK(player_update_climbing(&p, GAME_FIXED_STEP, NULL, 0, &ladder, 1, NULL, 0, TEST_WORLD_W) == 0);
     CHECK(p.y == 70.0f - PLAYER_PHYS_PAD_TOP);
 
     CHECK(player_try_grab_climbable(&p, NULL, 0, &ladder, 1, NULL, 0));
@@ -182,7 +183,7 @@ int climb_update_moves_clamps_and_lets_go(void)
     p.coyote_timer = 0.1f;
     p.jump_buffer_timer = 0.1f;
     float y = p.y;
-    CHECK(player_update_climbing(&p, GAME_FIXED_STEP, NULL, &ladder, NULL, TEST_WORLD_W) == 1);
+    CHECK(player_update_climbing(&p, GAME_FIXED_STEP, NULL, 0, &ladder, 1, NULL, 0, TEST_WORLD_W) == 1);
     CHECK(NEAR(y - p.y, CLIMB_SPEED / 60.0f, 0.001f));
     CHECK(p.coyote_timer == 0.0f && p.jump_buffer_timer == 0.0f);
     CHECK(p.anim_state == ANIM_CLIMB);
@@ -192,19 +193,19 @@ int climb_update_moves_clamps_and_lets_go(void)
     y = p.y;
     int frame = p.anim_frame_index;
     for (int i = 0; i < 30; i++)
-        player_update_climbing(&p, GAME_FIXED_STEP, NULL, &ladder, NULL, TEST_WORLD_W);
+        player_update_climbing(&p, GAME_FIXED_STEP, NULL, 0, &ladder, 1, NULL, 0, TEST_WORLD_W);
     CHECK(p.on_vine && p.y == y && p.anim_frame_index == frame);
 
     /* Past the top the hitbox top stops at the ladder top. */
     p.y = 40.0f - PLAYER_PHYS_PAD_TOP + 0.5f;
     p.vy = -CLIMB_SPEED;
-    player_update_climbing(&p, GAME_FIXED_STEP, NULL, &ladder, NULL, TEST_WORLD_W);
+    player_update_climbing(&p, GAME_FIXED_STEP, NULL, 0, &ladder, 1, NULL, 0, TEST_WORLD_W);
     CHECK(p.on_vine && p.y == 40.0f - PLAYER_PHYS_PAD_TOP && p.vy == 0.0f);
 
     /* Feet (y + h - PLAYER_FLOOR_SINK) passing the bottom let go when not climbing up. */
     p.y = bottom - (PLAYER_FRAME_H - PLAYER_FLOOR_SINK) - 0.5f;
     p.vy = CLIMB_SPEED;
-    player_update_climbing(&p, GAME_FIXED_STEP, NULL, &ladder, NULL, TEST_WORLD_W);
+    player_update_climbing(&p, GAME_FIXED_STEP, NULL, 0, &ladder, 1, NULL, 0, TEST_WORLD_W);
     CHECK(!p.on_vine && p.vy == 0.0f);
     CHECK(p.anim_state != ANIM_CLIMB);
 
@@ -231,7 +232,7 @@ int climb_update_moves_clamps_and_lets_go(void)
     p.vx = CLIMB_SPEED;
     int steps = 0;
     while (p.on_vine && steps < 60) {
-        CHECK(player_update_climbing(&p, GAME_FIXED_STEP, NULL, &ladder, NULL, TEST_WORLD_W) == 1);
+        CHECK(player_update_climbing(&p, GAME_FIXED_STEP, NULL, 0, &ladder, 1, NULL, 0, TEST_WORLD_W) == 1);
         steps++;
     }
     /* Clear once the hitbox's left edge (108 - 9 = 99) reaches the zone's
@@ -245,7 +246,7 @@ int climb_update_moves_clamps_and_lets_go(void)
     CHECK(player_try_grab_climbable(&p, &edge, 1, NULL, 0, NULL, 0));
     p.vx = -CLIMB_SPEED;
     for (int i = 0; i < 10; i++)
-        player_update_climbing(&p, GAME_FIXED_STEP, &edge, NULL, NULL, TEST_WORLD_W);
+        player_update_climbing(&p, GAME_FIXED_STEP, &edge, 1, NULL, 0, NULL, 0, TEST_WORLD_W);
     CHECK(p.on_vine && p.x == -(float)PLAYER_PHYS_PAD_X);
 done:
     return failed;

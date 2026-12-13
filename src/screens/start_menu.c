@@ -47,6 +47,7 @@ static void select_level(StartMenu *menu, int index)
     if (!menu->catalog || !menu->catalog->count) return;
     if (index < 0) index = (int)menu->catalog->count-1;
     if ((size_t)index >= menu->catalog->count) index = 0;
+    if (menu->selected_level != index) menu->error_message[0] = '\0';
     menu->selected_level = index;
     str_copy(menu->selected_level_path, menu->catalog->levels[index].path, sizeof(menu->selected_level_path));
 }
@@ -180,7 +181,7 @@ static IntRect continue_button(void)
 /* The strip at the bottom that opens the settings panel, as F1 / Y do. */
 static IntRect settings_button(void)
 {
-    return (IntRect){125, 270, 150, 24};
+    return (IntRect){125, 280, 150, 18};
 }
 
 /* route is MENU_ROUTE_PLAY (from the start) or MENU_ROUTE_CONTINUE. */

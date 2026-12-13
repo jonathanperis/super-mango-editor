@@ -1,6 +1,6 @@
 /* Experiments record simulation steps, not wall-clock frames. Pauses therefore
  * do not consume tape; each row holds one fixed GAME_FIXED_STEP step's semantic
- * input and movement tuning (format_version 3). Older captures are refused with
+ * input and movement tuning (format_version 4). Older captures are refused with
  * a "record it again" error (EXPERIMENT_FORMAT_VERSION says why for each).
  * Replays require unchanged level bytes and the same engine version. */
 #include "game_experiment.h"
@@ -9,6 +9,7 @@
 #include "game_camera.h"
 #include "game_completion.h"
 #include "game_timing.h"
+#include "../input/game_replay.h"
 #include "../levels/level_loader.h"
 #include "../levels/level_resources.h"
 #include "../shared/serializer_emit.h"
@@ -50,10 +51,20 @@ static void restart(GameState *gs, unsigned int seed)
     player_reset(&gs->world.player);
     game_completion_reset_summary(gs);
     gs->screen.completion.complete = gs->screen.game_over = 0;
+    gs->screen.start_point_run = 0;
+    gs->screen.resumed = 0;
+    gs->screen.replay_script_path[0] = '\0';
+    gs->screen.replay_input_mask = 0;
+    gs->screen.replay_held_mask = 0;
+    gs->screen.replay_frame = 0;
+    game_replay_cleanup(gs);
     gs->screen.loop.fp_prev_riding = -1;
+    gs->screen.loop.has_prev = 0;
     game_camera_snap(gs);  /* the restarted level's start, not x = 0 */
     gs->world.level_score_start = 0;
     gs->screen.profile_completion_recorded = 1; /* Experiments never become best results. */
+    gs->screen.inspector.entity_index = 0;
+    gs->screen.inspector.authored_cached = 0;
     gs->screen.inspector.frozen = gs->screen.inspector.step_requested = 0;
     game_timing_restart_clock(gs);
 }

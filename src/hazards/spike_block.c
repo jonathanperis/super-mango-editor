@@ -114,7 +114,7 @@ void spike_block_update(SpikeBlock *sb, float dt, int reveal_x)
     if (sb->detached) {
         /*
          * Apply gravity: accelerate downward at GRAVITY px/s².
-         * GRAVITY is defined in game.h (800.0f).
+         * GRAVITY is defined in game_constants.h (800.0f).
          */
         sb->fall_vy += GRAVITY * dt;
 
@@ -131,6 +131,9 @@ void spike_block_update(SpikeBlock *sb, float dt, int reveal_x)
         }
         return;
     }
+
+    /* Guard missing/empty rail before reading tiles. */
+    if (!sb->rail || sb->rail->count < 1) return;
 
     /* ---- State 2: closed loop ----------------------------------------- */
     if (sb->rail->closed) {
@@ -206,7 +209,7 @@ void spike_blocks_update(SpikeBlock *blocks, int count, float dt, int reveal_x)
 void spike_block_render(const SpikeBlock *sb,
                         Texture2D *tex, int cam_x)
 {
-    if (!sb->active) return;
+    if (!tex || !sb->active) return;
 
     /*
      * dst — destination on screen.
@@ -239,6 +242,7 @@ void spike_block_render(const SpikeBlock *sb,
 void spike_blocks_render(const SpikeBlock *blocks, int count,
                          Texture2D *tex, int cam_x)
 {
+    if (!tex) return;
     for (int i = 0; i < count; i++)
         spike_block_render(&blocks[i], tex, cam_x);
 }

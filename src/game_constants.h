@@ -132,7 +132,7 @@
  * CAM_LOOKAHEAD_MAX.  The camera therefore reveals more terrain the faster
  * the player is moving, and smoothly recentres when they stop.
  *
- * Example: factor 0.20 × 220 px/s (run max) = 44 px of lookahead.
+ * Example: factor 0.20 × 250 px/s (run max) = 50 px of lookahead.
  */
 #define CAM_LOOKAHEAD_VX_FACTOR  0.20f
 

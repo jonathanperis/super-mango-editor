@@ -7,6 +7,7 @@
  * for queue lifecycle; gameplay routing lives in game_events/game_input.
  */
 #include "input_backend.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "../shared/graphics.h"  /* display_viewport */
@@ -100,7 +101,7 @@ static InputEvent pointer_event(GLFWwindow *window, InputKind type)
     double x, y;
     glfwGetCursorPos(window, &x, &y);
     Vector2 point = input_pointer_to_logical((Vector2){(float)x,(float)y});
-    return (InputEvent){.type=type,.x=(int)point.x,.y=(int)point.y,.mods=input_modifiers()};
+    return (InputEvent){.type=type,.x=(int)floorf(point.x),.y=(int)floorf(point.y),.mods=input_modifiers()};
 }
 
 static void button_callback(GLFWwindow *window, int button, int action, int mods)
@@ -116,7 +117,7 @@ static void cursor_callback(GLFWwindow *window, double x, double y)
 {
     if (s_prior_cursor) s_prior_cursor(window, x, y);
     Vector2 point = input_pointer_to_logical((Vector2){(float)x,(float)y});
-    input_push(&(InputEvent){.type=INPUT_MOUSE_MOVE,.x=(int)point.x,.y=(int)point.y,.mods=input_modifiers()});
+    input_push(&(InputEvent){.type=INPUT_MOUSE_MOVE,.x=(int)floorf(point.x),.y=(int)floorf(point.y),.mods=input_modifiers()});
 }
 
 static void scroll_callback(GLFWwindow *window, double x, double y)
@@ -201,31 +202,83 @@ int input_key_from_binding(int b)
 int input_binding_from_key(int key)
 {
     if (!key) return 0;
-    for (int b = 4; b <= 290; b++) if (input_key_from_binding(b) == key) return b;
-    return 0;
+    if (key >= KEY_A && key <= KEY_Z) return 4 + key - KEY_A;
+    if (key >= KEY_ONE && key <= KEY_NINE) return 30 + key - KEY_ONE;
+    if (key >= KEY_F1 && key <= KEY_F12) return 58 + key - KEY_F1;
+    if (key >= KEY_KP_1 && key <= KEY_KP_9) return 89 + key - KEY_KP_1;
+    if (key >= 302 && key <= 313) return 104 + key - 302;
+    switch (key) {
+    case KEY_ZERO: return 39; case KEY_ENTER: return 40; case KEY_ESCAPE: return 41;
+    case KEY_BACKSPACE: return 42; case KEY_TAB: return 43; case KEY_SPACE: return 44;
+    case KEY_MINUS: return 45; case KEY_EQUAL: return 46; case KEY_LEFT_BRACKET: return 47;
+    case KEY_RIGHT_BRACKET: return 48; case KEY_BACKSLASH: return 49;
+    case KEY_SEMICOLON: return 51; case KEY_APOSTROPHE: return 52; case KEY_GRAVE: return 53;
+    case KEY_COMMA: return 54; case KEY_PERIOD: return 55; case KEY_SLASH: return 56;
+    case KEY_CAPS_LOCK: return 57; case KEY_PRINT_SCREEN: return 70; case KEY_SCROLL_LOCK: return 71;
+    case KEY_PAUSE: return 72; case KEY_INSERT: return 73; case KEY_HOME: return 74;
+    case KEY_PAGE_UP: return 75; case KEY_DELETE: return 76; case KEY_END: return 77;
+    case KEY_PAGE_DOWN: return 78; case KEY_RIGHT: return 79; case KEY_LEFT: return 80;
+    case KEY_DOWN: return 81; case KEY_UP: return 82; case KEY_NUM_LOCK: return 83;
+    case KEY_KP_DIVIDE: return 84; case KEY_KP_MULTIPLY: return 85; case KEY_KP_SUBTRACT: return 86;
+    case KEY_KP_ADD: return 87; case KEY_KP_ENTER: return 88; case KEY_KP_0: return 98;
+    case KEY_KP_DECIMAL: return 99; case KEY_KB_MENU: return 101; case KEY_KP_EQUAL: return 103;
+    case KEY_LEFT_CONTROL: return 224; case KEY_LEFT_SHIFT: return 225;
+    case KEY_LEFT_ALT: return 226; case KEY_LEFT_SUPER: return 227;
+    case KEY_RIGHT_CONTROL: return 228; case KEY_RIGHT_SHIFT: return 229;
+    case KEY_RIGHT_ALT: return 230; case KEY_RIGHT_SUPER: return 231;
+    default: return 0;
+    }
+}
+
+const char *input_binding_name_buf(int binding, char *out, size_t size)
+{
+    if (!out || size == 0) return "";
+    int key = input_key_from_binding(binding);
+    if (!key) {
+        snprintf(out, size, "Legacy key %d (unavailable)", binding);
+        return out;
+    }
+    if (binding >= 4 && binding <= 29) {
+        snprintf(out, size, "%c", 'A' + binding - 4);
+        return out;
+    }
+    if (key >= KEY_F1 && key <= 313) {
+        snprintf(out, size, "F%d", key - KEY_F1 + 1);
+        return out;
+    }
+    const char *fixed = NULL;
+    switch (key) {
+    case KEY_SPACE: fixed = "Space"; break;
+    case KEY_LEFT_SHIFT: fixed = "Left Shift"; break;
+    case KEY_RIGHT_SHIFT: fixed = "Right Shift"; break;
+    case KEY_LEFT_CONTROL: fixed = "Left Ctrl"; break;
+    case KEY_RIGHT_CONTROL: fixed = "Right Ctrl"; break;
+    case KEY_LEFT_ALT: fixed = "Left Alt"; break;
+    case KEY_RIGHT_ALT: fixed = "Right Alt"; break;
+    case KEY_LEFT_SUPER: fixed = "Left Super"; break;
+    case KEY_RIGHT_SUPER: fixed = "Right Super"; break;
+    case KEY_BACKSPACE: fixed = "Backspace"; break;
+    default: break;
+    }
+    if (fixed) {
+        snprintf(out, size, "%s", fixed);
+        return out;
+    }
+    if (IsWindowReady()) {
+        const char *name = GetKeyName(key);
+        if (name && name[0]) {
+            snprintf(out, size, "%s", name);
+            return out;
+        }
+    }
+    snprintf(out, size, "Key %d", binding);
+    return out;
 }
 
 const char *input_binding_name(int binding)
 {
     static char label[64];
-    int key = input_key_from_binding(binding);
-    if (!key) { snprintf(label, sizeof(label), "Legacy key %d (unavailable)", binding); return label; }
-    if (binding >= 4 && binding <= 29) { label[0] = (char)('A'+binding-4); label[1] = 0; return label; }
-    if (key >= KEY_F1 && key <= 313) { snprintf(label, sizeof(label), "F%d", key-KEY_F1+1); return label; }
-    switch (key) {
-    case KEY_SPACE: return "Space"; case KEY_LEFT_SHIFT: return "Left Shift";
-    case KEY_RIGHT_SHIFT: return "Right Shift"; case KEY_LEFT_CONTROL: return "Left Ctrl";
-    case KEY_RIGHT_CONTROL: return "Right Ctrl"; case KEY_LEFT_ALT: return "Left Alt";
-    case KEY_RIGHT_ALT: return "Right Alt"; case KEY_LEFT_SUPER: return "Left Super";
-    case KEY_RIGHT_SUPER: return "Right Super"; case KEY_BACKSPACE: return "Backspace";
-    default: break;
-    }
-    if (IsWindowReady()) {
-        const char *name = GetKeyName(key);
-        if (name && name[0]) return name;
-    }
-    snprintf(label, sizeof(label), "Key %d", binding);
-    return label;
+    return input_binding_name_buf(binding, label, sizeof(label));
 }
 
 int input_pad_button(int b)
@@ -391,9 +444,11 @@ Vector2 input_pointer_to_logical(Vector2 mouse)
     /* Invert display_present with the same viewport: remove the letterbox
      * margin, then divide by the scale. Do this once before widgets/world
      * hit testing. */
+    if (s_width <= 0 || s_height <= 0) return (Vector2){-1, -1};
     Rectangle view = display_viewport(GetScreenWidth(), GetScreenHeight(), s_width, s_height);
     if (view.width <= 0 || view.height <= 0) return (Vector2){-1, -1};
     float scale = view.width / s_width;
+    if (scale <= 0.0f) return (Vector2){-1, -1};
     return (Vector2){(mouse.x-view.x)/scale, (mouse.y-view.y)/scale};
 }
 

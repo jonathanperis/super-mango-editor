@@ -16,6 +16,7 @@ void reset_current_level(GameState *gs, int *fp_prev_riding)
     const LevelDef *def = (const LevelDef *)gs->world.runtime.current_level;
 
     *fp_prev_riding = -1;
+    gs->screen.loop.has_prev = 0;
 
     if (!def) return;
 

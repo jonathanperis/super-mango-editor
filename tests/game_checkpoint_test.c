@@ -1,5 +1,6 @@
 #include <stdio.h>
 
+#include "check.h"
 #include "core/game_checkpoint.h"
 #include "levels/level.h"
 
@@ -264,16 +265,18 @@ static int feedback_lasts_whole_steps(void)
     return expect_int("zero dt counts no step", (int)gs.world.sim_steps, 0);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (authored_checkpoints_advance_by_highest_x() != 0) return 1;
-    if (authored_checkpoints_disable_legacy_fallback() != 0) return 1;
-    if (stale_checkpoint_index_before_first_placement_is_ignored() != 0) return 1;
-    if (legacy_checkpoints_keep_screen_boundary_behavior() != 0) return 1;
-    if (legacy_checkpoints_skip_gaps_and_hazards_at_screen_edge() != 0) return 1;
-    if (feedback_save_and_expiry_are_explicit() != 0) return 1;
-    if (feedback_runs_on_simulated_time() != 0) return 1;
-    if (feedback_lasts_whole_steps() != 0) return 1;
-    puts("game_checkpoint_test: ok");
-    return 0;
+    static const TestCase cases[] = {
+        TEST_CASE(authored_checkpoints_advance_by_highest_x),
+        TEST_CASE(authored_checkpoints_disable_legacy_fallback),
+        TEST_CASE(stale_checkpoint_index_before_first_placement_is_ignored),
+        TEST_CASE(legacy_checkpoints_keep_screen_boundary_behavior),
+        TEST_CASE(legacy_checkpoints_skip_gaps_and_hazards_at_screen_edge),
+        TEST_CASE(feedback_save_and_expiry_are_explicit),
+        TEST_CASE(feedback_runs_on_simulated_time),
+        TEST_CASE(feedback_lasts_whole_steps),
+    };
+    return test_run_cases("game_checkpoint", cases, sizeof(cases) / sizeof(cases[0]),
+                          (TestHooks){0}, argc, argv);
 }

@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <limits.h>
 
+#include "check.h"
 #include "core/game_score.h"
 #include "game.h"
 
@@ -51,11 +52,8 @@ static int score_award_ignores_invalid_bonus_cadence(void)
     return 0;
 }
 
-int main(void)
+static int score_award_saturates_near_int_max(void)
 {
-    if (score_award_grants_every_crossed_bonus_life() != 0) return 1;
-    if (score_award_ignores_invalid_bonus_cadence() != 0) return 1;
-
     GameState gs = {0};
     gs.world.score = INT_MAX - 100;
     gs.world.score_life_next = INT_MAX - 100;
@@ -67,7 +65,16 @@ int main(void)
         expect_int("threshold exhausted", gs.world.score_life_next, 0)) return 1;
     game_award_score(&gs, 200);
     if (expect_int("exhausted does not wrap", gs.world.lives, INT_MAX)) return 1;
-
-    puts("gameplay_score_test: ok");
     return 0;
+}
+
+int main(int argc, char **argv)
+{
+    static const TestCase cases[] = {
+        TEST_CASE(score_award_grants_every_crossed_bonus_life),
+        TEST_CASE(score_award_ignores_invalid_bonus_cadence),
+        TEST_CASE(score_award_saturates_near_int_max),
+    };
+    return test_run_cases("gameplay_score", cases, sizeof(cases) / sizeof(cases[0]),
+                          (TestHooks){0}, argc, argv);
 }

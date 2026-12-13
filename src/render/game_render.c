@@ -240,8 +240,9 @@ static void render_spike_platforms(GameState *gs, int cam_x)
 static void render_bridges(GameState *gs, int cam_x)
 {
     /* A bridge stays put; its bricks fall one by one, each drawn between
-     * its last two steps like any other mover. */
-    Bridge shown[MAX_BRIDGES];
+     * its last two steps like any other mover. Static keeps the 5.3 KiB
+     * copy buffer off the frame stack. */
+    static Bridge shown[MAX_BRIDGES];
     int count;
     const Bridge *draw = game_movers_shown(gs, MOVER_BRIDGES, s_view.t,
                                            shown, sizeof(shown), &count);

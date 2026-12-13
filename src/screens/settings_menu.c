@@ -251,8 +251,8 @@ void settings_menu_render(SettingsMenu *menu, const GameProfile *profile,
     if (menu->ui.font != font) { ui_cleanup(&menu->ui); ui_init(&menu->ui, font); }
     menu->ui.style = settings_menu_style(profile->data.settings.high_contrast);
     if (!menu->open) {
-        DrawRectangle(8, 278, 384, 18, ui_color(&menu->ui, UI_COLOR_PANEL));
-        ui_label_color(&menu->ui,12,278+(18-TEXT_FONT_SIZE)/2,profile->error ? "Profile issue - F1: details" :
+        DrawRectangle(8, 262, 384, 16, ui_color(&menu->ui, UI_COLOR_PANEL));
+        ui_label_color(&menu->ui,12,262+(16-TEXT_FONT_SIZE)/2,profile->error ? "Profile issue - F1: details" :
                        unavailable ? "Binding unavailable - F1: remap" : "Saving profile...",
                        ui_color(&menu->ui, UI_COLOR_WARNING));
         return;

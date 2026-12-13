@@ -18,8 +18,11 @@ float coin_streak_pitch(CoinStreak *streak, uint32_t step)
     /* Unsigned subtraction: a step clock that went back is "before" the
      * last pickup, a huge gap, so a new streak. Level loads and respawns
      * also clear the streak (level_loader.c). */
-    if (streak->count > 0 && step - streak->last_step <= COIN_STREAK_GAP_STEPS) streak->count++;
-    else streak->count = 1;
+    if (streak->count > 0 && step - streak->last_step <= COIN_STREAK_GAP_STEPS) {
+        if (streak->count < COIN_STREAK_MAX_RISE + 1) streak->count++;
+    } else {
+        streak->count = 1;
+    }
     streak->last_step = step;
     int rise = streak->count - 1;
     if (rise > COIN_STREAK_MAX_RISE) rise = COIN_STREAK_MAX_RISE;
@@ -44,6 +47,8 @@ IntRect coin_get_hitbox(const Coin *coin)
 void coins_render(const Coin *coins, int count,
                   Texture2D *tex, int cam_x)
 {
+    if (!tex) return;
+
     for (int i = 0; i < count; i++) {
         if (!coins[i].active) continue;
 

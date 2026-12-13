@@ -159,6 +159,11 @@ static void draw_collision_boxes(const GameState *gs, int cam)
         int y=(int)f->water_y+24;
         DrawLine((int)f->patrol_x0+FISH_HITBOX_PAD_X-cam,y,(int)f->patrol_x1-FISH_HITBOX_PAD_X-cam,y,(Color){180,50,50,255});
     }
+    for (int i=0;i<gs->world.faster_fish_count;i++) {
+        const FasterFish *f=&gs->world.faster_fish[i];
+        int y=(int)f->water_y+24;
+        DrawLine((int)f->patrol_x0+FISH_HITBOX_PAD_X-cam,y,(int)f->patrol_x1-FISH_HITBOX_PAD_X-cam,y,(Color){200,80,140,255});
+    }
     /* An axe trap's pivot: a small cross where it hangs from. */
     for (int i = 0; i < gs->world.axe_trap_count; i++)
         if (gs->world.axe_traps[i].active) {

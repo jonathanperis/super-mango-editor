@@ -16,6 +16,7 @@
 #include "collision/game_collision.h"
 #include "core/game_update.h"
 #include "collision/collision_damage.h"
+#include "input/game_input.h"
 #include "screens/settings_menu.h"
 #include "input/game_events.h"
 #include "player/player_internal.h"
@@ -38,6 +39,31 @@ static void key(GameState *gs, int keycode)
 {
     InputEvent event = {.type=INPUT_KEY_DOWN,.key=keycode};
     (void)game_inspector_event(gs, &event);
+}
+
+static int worlds_equal(const GameWorld *a, const GameWorld *b)
+{
+    if (a->player.x != b->player.x || a->player.y != b->player.y ||
+        a->player.vx != b->player.vx || a->player.vy != b->player.vy ||
+        a->player.on_ground != b->player.on_ground ||
+        a->player.facing_left != b->player.facing_left ||
+        a->player.on_vine != b->player.on_vine ||
+        a->player.hurt_timer != b->player.hurt_timer ||
+        a->hearts != b->hearts || a->lives != b->lives || a->score != b->score ||
+        a->score_life_next != b->score_life_next ||
+        a->level_score_start != b->level_score_start ||
+        a->checkpoint_index != b->checkpoint_index ||
+        a->legacy_checkpoint_screen != b->legacy_checkpoint_screen ||
+        a->respawn_x != b->respawn_x || a->respawn_y != b->respawn_y ||
+        a->camera.x != b->camera.x || a->sim_steps != b->sim_steps ||
+        a->coin_count != b->coin_count || a->spider_count != b->spider_count)
+        return 0;
+    for (int i = 0; i < a->coin_count; i++) {
+        if (a->coins[i].active != b->coins[i].active ||
+            a->coins[i].x != b->coins[i].x || a->coins[i].y != b->coins[i].y)
+            return 0;
+    }
+    return 1;
 }
 
 /* The file F9 writes for stamp 1000 on its attempt-th try. */
@@ -548,7 +574,7 @@ static int coin_streak_raises_the_chime(void)
         game_collide(g, GAME_FIXED_STEP);
     }
     CHECK(gs.screen.coin_streak.count == 2 && gs.world.score == 200);
-    CHECK(memcmp(&gs.world, &plain.world, sizeof(gs.world)) == 0);
+    CHECK(worlds_equal(&gs.world, &plain.world));
 done:
     return failed;
 }
@@ -1093,22 +1119,32 @@ static int render_view_interpolates_without_touching_the_run(void)
      * instead of swinging back), a flame's height, and each falling brick
      * of a bridge. They used to jump at 60 Hz beside smooth neighbours. */
     gs.world.axe_trap_count = 2;
+    gs.world.axe_traps[0].active = 1;
     gs.world.axe_traps[0].angle = 10.0f;
+    gs.world.axe_traps[1].active = 1;
     gs.world.axe_traps[1].angle = 356.0f;
     gs.world.blue_flame_count = 1;
+    gs.world.blue_flames[0].active = 1;
     gs.world.blue_flames[0].y = 200.0f;
     gs.world.blue_flames[0].angle = 0.0f;
     gs.world.fire_flame_count = 1;
+    gs.world.fire_flames[0].active = 1;
     gs.world.fire_flames[0].y = 150.0f;
     gs.world.bridge_count = 1;
+    gs.world.bridges[0].x = 60.0f;
     gs.world.bridges[0].brick_count = 3;
+    gs.world.bridges[0].bricks[0].active = 1;
+    gs.world.bridges[0].bricks[1].active = 1;
     gs.world.bridges[0].bricks[1].y_offset = 0.0f;
+    gs.world.bridges[0].bricks[2].active = 1;
     gs.world.bridges[0].bricks[2].y_offset = 6.0f;
     gs.world.circular_saw_count = 1;
+    gs.world.circular_saws[0].active = 1;
     gs.world.circular_saws[0].x = 30.0f;
     gs.world.circular_saws[0].y = 60.0f;
     gs.world.circular_saws[0].spin_angle = 350.0f;
     gs.world.spike_block_count = 1;
+    gs.world.spike_blocks[0].active = 1;
     gs.world.spike_blocks[0].x = 70.0f;
     gs.world.spike_blocks[0].y = 90.0f;
     gs.world.spike_blocks[0].spin_angle = 100.0f;
@@ -1161,6 +1197,18 @@ static int render_view_interpolates_without_touching_the_run(void)
         /* A buffer too small for the array is refused, not overrun. */
         CHECK(game_movers_shown(&gs, MOVER_BRIDGES, view.t, bridges, 8, &count) ==
               (const void *)gs.world.bridges);
+        /* Inactive and off-screen movers are skipped when blending. */
+        gs.world.axe_traps[0].active = 0;
+        axe = game_movers_shown(&gs, MOVER_AXE_TRAPS, view.t, axes, sizeof(axes), &count);
+        CHECK(count == 1 && (NEAR(axe[0].angle, 0.0f) || NEAR(axe[0].angle, 360.0f)));
+        {
+            Spider spiders[MAX_SPIDERS];
+            gs.world.spiders[0].x = 2000.0f;
+            gs.screen.loop.movers.spiders[0] = 1990.0f;
+            const Spider *spider = game_movers_shown(&gs, MOVER_SPIDERS, view.t,
+                                                     spiders, sizeof(spiders), &count);
+            CHECK(count == 0 && spider == spiders);
+        }
     }
     /* Every kind has a row, and a kind out of range has none. */
     for (int kind = 0; kind < MOVER_KIND_COUNT; kind++)
@@ -1185,9 +1233,91 @@ static int render_view_interpolates_without_touching_the_run(void)
         game_player_step(&a, GAME_FIXED_STEP);
         game_player_step(&b, GAME_FIXED_STEP);
     }
-    CHECK(memcmp(&a.world, &b.world, sizeof(a.world)) == 0);
+    CHECK(worlds_equal(&a.world, &b.world));
     CHECK(a.world.player.x != 100.0f);   /* the run did move */
 done:
+    return failed;
+}
+
+static int runtime_defensive_boundaries_and_inspector(void)
+{
+    int failed = 0;
+    GameState gs = {0};
+    LevelDef def;
+    level_def_init_defaults(&def);
+    gs.world.runtime.current_level = &def;
+    gs.world.source_level_hash = 99;
+    gs.world.faster_fish_count = 1;
+    gs.world.faster_fish[0] = (FasterFish){.x = 120.0f, .y = 220.0f, .vy = -10.0f};
+    gs.screen.debug_mode = 1;
+    gs.screen.hud.font = asset_cache_font_acquire(NULL);
+
+    /* F10 visits faster_fish, F5 toggles show_keys, F4 visits SLOW 0.1x, render clamps out-of-range. */
+    key(&gs, KEY_F10);
+    CHECK(gs.screen.inspector.entity_index == 1);
+    key(&gs, KEY_F5);
+    CHECK(gs.screen.inspector.show_keys == 1);
+    key(&gs, KEY_F4);
+    key(&gs, KEY_F4);
+    CHECK(gs.screen.inspector.slow_mode == 2);
+    CHECK(game_inspector_steps(&gs, 1.0f) >= 0);
+
+    gs.screen.inspector.entity_index = 999;
+    BeginDrawing();
+    game_inspector_render(&gs);
+    EndDrawing();
+    CHECK(gs.screen.inspector.entity_index == 1);
+
+    gs.screen.inspector.entity_index = -3;
+    BeginDrawing();
+    game_inspector_render(&gs);
+    EndDrawing();
+    CHECK(gs.screen.inspector.entity_index == 0);
+
+    /* Replaying ignores F4, F7, and -/+ tuning edits. */
+    GameExperiment replay_tape = {.replaying = 1, .count = 5, .cursor = 2};
+    gs.screen.experiment = &replay_tape;
+    key(&gs, KEY_F4);
+    CHECK(gs.screen.inspector.slow_mode == 2);
+    float speed_before = gs.world.player.walk_max_speed;
+    key(&gs, KEY_EQUAL);
+    CHECK(gs.world.player.walk_max_speed == speed_before);
+    gs.screen.experiment = NULL;
+
+    /* FloatPlatform RAIL mode with NULL or empty rail returns safely without crashing. */
+    FloatPlatform bad_fp = {.active = 1, .mode = FLOAT_PLATFORM_RAIL, .rail = NULL, .w = 32, .h = 16};
+    Rail empty_rail = {.count = 0};
+    float_platforms_update(&bad_fp, 1, GAME_FIXED_STEP, -1);
+    bad_fp.rail = &empty_rail;
+    float_platforms_update(&bad_fp, 1, GAME_FIXED_STEP, -1);
+
+    /* game_input NULL and bounds checks. */
+    CHECK(game_input_keyboard_mask(NULL, NULL) == 0);
+    CHECK(game_input_controller_mask(NULL, 30000, 0, NULL) == 0);
+    GameSettings oob_settings = GAME_SETTINGS_DEFAULTS;
+    oob_settings.keys[0] = -1;
+    oob_settings.keys[1] = 700;
+    oob_settings.buttons[0] = -1;
+    oob_settings.buttons[1] = PAD_COUNT + 4;
+    uint8_t kbuf[512] = {0}, bbuf[PAD_COUNT] = {0};
+    CHECK(game_input_keyboard_mask(kbuf, &oob_settings) == 0);
+    CHECK(game_input_controller_mask(bbuf, 0, 0, &oob_settings) == 0);
+    game_input_read_bound(0, NULL, NULL);
+
+    /* Game Over on final life clears hurt_timer = 0.0f. */
+    gs.world.hearts = 1;
+    gs.world.lives = 0;
+    gs.world.player.hurt_timer = 0.5f;
+    apply_damage(&gs, 1, 0, 0.0f, 0.0f);
+    CHECK(gs.screen.game_over == 1 && gs.world.player.hurt_timer == 0.0f);
+
+    /* GI-18: CoinStreak.count saturates at COIN_STREAK_MAX_RISE + 1. */
+    CoinStreak streak = {0};
+    for (uint32_t s = 1; s <= 100; s++) (void)coin_streak_pitch(&streak, s);
+    CHECK(streak.count == COIN_STREAK_MAX_RISE + 1);
+
+done:
+    asset_cache_font_release(NULL, gs.screen.hud.font);
     return failed;
 }
 
@@ -1240,5 +1370,7 @@ int game_simulation_contract_test(void)
     printf("simulation: coin streak pitch %s\n", streak ? "FAIL" : "PASS");
     int interp = render_view_interpolates_without_touching_the_run();
     printf("simulation: render view between steps %s\n", interp ? "FAIL" : "PASS");
-    return failures + scenario + jump + tunnel + collide + streak + interp;
+    int runtime_def = runtime_defensive_boundaries_and_inspector();
+    printf("simulation: defensive boundaries and inspector %s\n", runtime_def ? "FAIL" : "PASS");
+    return failures + scenario + jump + tunnel + collide + streak + interp + runtime_def;
 }

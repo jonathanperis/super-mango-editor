@@ -95,6 +95,8 @@ void jumping_spiders_render(const JumpingSpider *spiders, int count,
                             Texture2D *tex,
                             int cam_x)
 {
+    if (!tex) return;
+
     for (int i = 0; i < count; i++) {
         const JumpingSpider *s = &spiders[i];
 

@@ -1,5 +1,7 @@
-# State after 900 frames of jump-right.replay on sandbox.toml, seed 7.
+# State after 1500 frames of jump-right.replay on sandbox.toml, seed 7.
 # Written by `make replay-state-update`; read by
 # committed_replay_reaches_the_recorded_state (tests/game_replay_test.c).
-hash ce6b2be3066c1f91
-state player 400.000,91.722 hearts 3 lives 5 score 400 camera 224.0 steps 900
+cp300 c0456f7a91a90547
+cp600 3c44d10dbd101ca9
+hash 67f7aab56c632d8b
+state player 942.940,220.000 hearts 2 lives 3 score 500 camera 766.9 steps 1500

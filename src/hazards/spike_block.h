@@ -2,8 +2,8 @@
  * spike_block.h — Public interface for the SpikeBlock entity.
  *
  * A SpikeBlock rides a Rail, moving clockwise at a constant speed.
- * It damages the player on contact (same rules as spider/fish) and also
- * applies a push impulse opposite to the player's movement direction.
+ * It damages the player on contact (same rules as spider/fish) and pushes
+ * the player away from the block.
  *
  * The block's world position is recomputed each frame via rail_get_world_pos.
  * No physics are applied to the block itself — the rail fully controls it.

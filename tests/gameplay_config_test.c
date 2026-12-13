@@ -1,5 +1,6 @@
 #include <stdio.h>
 
+#include "check.h"
 #include "core/game_camera.h"
 #include "game.h"  /* GameState: this file reads its fields */
 #include "levels/level_physics.h"
@@ -160,13 +161,14 @@ static int reveal_edge_matches_the_camera(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (camera_uses_default_for_negative_sentinel() != 0) return 1;
-    if (camera_allows_zero_override() != 0) return 1;
-    if (level_physics_resets_stale_overrides() != 0) return 1;
-    if (reveal_edge_matches_the_camera() != 0) return 1;
-
-    puts("gameplay_config_test: ok");
-    return 0;
+    static const TestCase cases[] = {
+        TEST_CASE(camera_uses_default_for_negative_sentinel),
+        TEST_CASE(camera_allows_zero_override),
+        TEST_CASE(level_physics_resets_stale_overrides),
+        TEST_CASE(reveal_edge_matches_the_camera),
+    };
+    return test_run_cases("gameplay_config", cases, sizeof(cases) / sizeof(cases[0]),
+                          (TestHooks){0}, argc, argv);
 }

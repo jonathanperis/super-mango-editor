@@ -13,14 +13,15 @@
 
 void game_bridges_update(GameState *gs, float dt, int bridge_landed_idx)
 {
-    float player_cx = gs->world.player.x + gs->world.player.w / 2.0f;
+    float player_left = gs->world.player.x + PLAYER_PHYS_PAD_X;
+    float player_right = gs->world.player.x + gs->world.player.w - PLAYER_PHYS_PAD_X;
 
     if (bridge_landed_idx < 0 || bridge_landed_idx >= gs->world.bridge_count) {
         bridge_landed_idx = -1;
     }
 
     int touched = bridges_update(gs->world.bridges, gs->world.bridge_count, dt,
-                                 bridge_landed_idx, player_cx);
+                                 bridge_landed_idx, player_left, player_right);
     if (touched >= 0 && gs->screen.debug_mode) {
         debug_log(&gs->screen.debug, "BRIDGE brick[%d] touched", touched);
     }

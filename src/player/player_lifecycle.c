@@ -148,6 +148,7 @@ int player_init(Player *player, AssetCache *cache)
 
     /* Not hurt at startup; timer counts down to 0 during invincibility */
     player->hurt_timer = 0.0f;
+    player->climb_grab_cooldown = 0.0f;
     return 0;
 }
 
@@ -239,6 +240,7 @@ void player_reset(Player *player)
     player->is_running = 0;
     player->air_is_running = 0;
     player->hurt_timer = 0.0f;
+    player->climb_grab_cooldown = 0.0f;
 
     player->frame.x = 0;
     player->frame.y = 0;

@@ -864,46 +864,48 @@ static int repeated_menu_game_ownership(void)
     AppSessionConfig config = {0};
     config.smoke_test_frames = 0;
     AppSession *session = session_create(&config);
+    Texture2D window = {0};
+    int result = 1;
 
     if (!session) {
         fprintf(stderr, "session_test: session_create menu failed\n");
         return 1;
     }
-    Texture2D window = context_probe_open();
+    window = context_probe_open();
     if (expect_int("starts in menu", session->screen, APP_SCREEN_MENU) != 0 ||
         expect_int("default menu owns campaign", session->catalog_loaded, 1) != 0 ||
         expect_int("menu consumes campaign", session->menu->catalog == &session->catalog, 1) != 0 ||
         expect_int("menu campaign count", (int)session->catalog.count, 3) != 0 ||
         expect_int("menu window ready", IsWindowReady(), 1) != 0)
-        return 1;
+        goto fail;
     session_frame(session);
     if (expect_int("menu presents once", session->menu_presented_count, 1) != 0)
-        return 1;
-    if (push_controller_button(PAD_RIGHT) != 0) return 1;
+        goto fail;
+    if (push_controller_button(PAD_RIGHT) != 0) goto fail;
     session_frame(session);
     if (expect_int("menu D-pad selects next level",
                    strcmp(session->menu->selected_level_path,
                             session->catalog.levels[1].path) == 0, 1) != 0)
-        return 1;
-    if (push_controller_button(PAD_A) != 0) return 1;
+        goto fail;
+    if (push_controller_button(PAD_A) != 0) goto fail;
     session_frame(session);
-    if (expect_int("menu opens game", session->screen, APP_SCREEN_GAME) != 0) return 1;
-    if (expect_int("menu closes once", session->menu_close_count, 1) != 0) return 1;
+    if (expect_int("menu opens game", session->screen, APP_SCREEN_GAME) != 0) goto fail;
+    if (expect_int("menu closes once", session->menu_close_count, 1) != 0) goto fail;
     if (expect_int("menu-to-game retains context", context_probe_alive(window), 1) != 0 ||
         expect_int("menu-to-game repairs web input", session->web_input_repair_count, 1) != 0)
-        return 1;
+        goto fail;
 
     session->game->screen.completion.complete = 1;
     session->game->screen.completion.pending_next_phase = 0;
     session->game->screen.terminal_action_index = 0;
-    if (!game_web_input_touch(GAME_TOUCH_RIGHT, 1)) return 1;
-    if (push_key(KEY_DOWN) != 0 || push_confirm() != 0) return 1;
+    if (!game_web_input_touch(GAME_TOUCH_RIGHT, 1)) goto fail;
+    if (push_key(KEY_DOWN) != 0 || push_confirm() != 0) goto fail;
     session_frame(session);
-    if (expect_int("level select opens menu", session->screen, APP_SCREEN_MENU) != 0) return 1;
-    if (expect_int("level select clears touch holds", game_web_input_take_touch_mask(), 0) != 0) return 1;
-    if (expect_int("game closes once", session->game_close_count, 1) != 0) return 1;
+    if (expect_int("level select opens menu", session->screen, APP_SCREEN_MENU) != 0) goto fail;
+    if (expect_int("level select clears touch holds", game_web_input_take_touch_mask(), 0) != 0) goto fail;
+    if (expect_int("game closes once", session->game_close_count, 1) != 0) goto fail;
     if (expect_int("level-select retains context", context_probe_alive(window), 1) != 0)
-        return 1;
+        goto fail;
 
     {
         StartMenu *failed_menu = session->menu;
@@ -920,7 +922,7 @@ static int repeated_menu_game_ownership(void)
                        session->menu == failed_menu, 1) != 0 ||
             expect_int("menu load failure reports error",
                        session->menu->error_message[0] != '\0', 1) != 0)
-            return 1;
+            goto fail;
         strncpy(failed_menu->selected_level_path,
                 session->catalog.levels[selected].path,
                 sizeof(failed_menu->selected_level_path) - 1);
@@ -931,43 +933,43 @@ static int repeated_menu_game_ownership(void)
     game_input_test_set_physical_state(PLAYER_INPUT_LEFT, 0);
     session->menu->route = MENU_ROUTE_PLAY;
     session_frame(session);
-    if (expect_int("second menu opens game", session->screen, APP_SCREEN_GAME) != 0) return 1;
-    if (expect_int("menu closes twice", session->menu_close_count, 2) != 0) return 1;
+    if (expect_int("second menu opens game", session->screen, APP_SCREEN_GAME) != 0) goto fail;
+    if (expect_int("menu closes twice", session->menu_close_count, 2) != 0) goto fail;
     if (expect_int("second game repairs web input", session->web_input_repair_count, 2) != 0 ||
         expect_int("second game retains context", context_probe_alive(window), 1) != 0)
-        return 1;
+        goto fail;
     if (expect_int("held menu direction gated", game_input_sample(session->game), 0) != 0)
-        return 1;
+        goto fail;
     game_input_test_set_physical_state(0, 0);
     (void)game_input_sample(session->game);
 
     session->game->screen.completion.complete = 1;
     session->game->screen.completion.pending_next_phase = 0;
     session->game->screen.terminal_action_index = 0;
-    if (push_confirm() != 0) return 1;
+    if (push_confirm() != 0) goto fail;
     session_frame(session);
-    if (expect_int("replay stays in game", session->screen, APP_SCREEN_GAME) != 0) return 1;
-    if (expect_int("replay closes old game", session->game_close_count, 2) != 0) return 1;
+    if (expect_int("replay stays in game", session->screen, APP_SCREEN_GAME) != 0) goto fail;
+    if (expect_int("replay closes old game", session->game_close_count, 2) != 0) goto fail;
     if (expect_int("replay repairs web input", session->web_input_repair_count, 3) != 0 ||
         expect_int("replay retains context", context_probe_alive(window), 1) != 0)
-        return 1;
+        goto fail;
 
     session->game->screen.completion.complete = 1;
     session->game->screen.completion.pending_next_phase = 1;
     session->game->screen.loop.clock_started = 1;
     session->game->screen.loop.accumulator = 0.2; /* time that must not be caught up */
     session->game->screen.terminal_action_index = 0;
-    if (push_confirm() != 0) return 1;
+    if (push_confirm() != 0) goto fail;
     {
         /* Bracket the frame with the real clock instead of bounding how long
          * it took: loading the next level under a sanitizer on a busy CI
          * runner can take longer than any fixed limit. */
         double frame_start = GetTime();
         session_frame(session);
-        if (expect_int("next level success keeps game", session->screen, APP_SCREEN_GAME) != 0) return 1;
+        if (expect_int("next level success keeps game", session->screen, APP_SCREEN_GAME) != 0) goto fail;
         if (session->game->screen.completion.complete != 0) {
             fprintf(stderr, "session_test: successful next level kept completion\n");
-            return 1;
+            goto fail;
         }
         /* The clock restarts at "now" (during this frame, not before it), so
          * the next frame measures normal time (no hitch) and the 0.2 s
@@ -976,11 +978,11 @@ static int repeated_menu_game_ownership(void)
                        session->game->screen.loop.prev_time >= frame_start &&
                        session->game->screen.loop.prev_time <= GetTime() &&
                        session->game->screen.loop.accumulator < GAME_FIXED_STEP, 1) != 0)
-            return 1;
+            goto fail;
     }
 
     {
-        LevelDef *def = (LevelDef *)session->game->world.runtime.current_level;
+        LevelDef *def = (LevelDef *)session->game->world.level_def;
         strncpy(def->next_phase, "levels/does-not-exist.toml",
                 sizeof(def->next_phase) - 1);
         def->next_phase[sizeof(def->next_phase) - 1] = '\0';
@@ -988,11 +990,11 @@ static int repeated_menu_game_ownership(void)
     session->game->screen.completion.complete = 1;
     session->game->screen.completion.pending_next_phase = 1;
     session->game->screen.terminal_action_index = 0;
-    if (push_confirm() != 0) return 1;
+    if (push_confirm() != 0) goto fail;
     session_frame(session);
-    if (expect_int("next failure keeps game", session->screen, APP_SCREEN_GAME) != 0) return 1;
-    if (expect_int("next failure keeps overlay", session->game->screen.completion.complete, 1) != 0) return 1;
-    if (expect_int("next failure clears request", session->game->screen.route, GAME_ROUTE_NONE) != 0) return 1;
+    if (expect_int("next failure keeps game", session->screen, APP_SCREEN_GAME) != 0) goto fail;
+    if (expect_int("next failure keeps overlay", session->game->screen.completion.complete, 1) != 0) goto fail;
+    if (expect_int("next failure clears request", session->game->screen.route, GAME_ROUTE_NONE) != 0) goto fail;
     {
         /* The failure is visible and the dead Next Level row is gone. */
         GameTerminalActionList actions;
@@ -1002,24 +1004,29 @@ static int repeated_menu_game_ownership(void)
             expect_int("next failure focuses replay", game_terminal_focused_action(session->game),
                        GAME_TERMINAL_ACTION_REPLAY) != 0 ||
             expect_int("next failure message", strcmp(session->status_message, "Next level failed to load"), 0) != 0)
-            return 1;
+            goto fail;
     }
 
     UnloadTexture(window);
-    if (push_key(KEY_ESCAPE) != 0) return 1;
+    window = (Texture2D){0};
+    if (push_key(KEY_ESCAPE) != 0) goto fail;
     session_frame(session);
-    if (expect_int("exit ends session", session->screen, APP_SCREEN_ENDED) != 0) return 1;
-    if (expect_int("runtime cleanup once", session->runtime_cleanup_count, 1) != 0) return 1;
+    if (expect_int("exit ends session", session->screen, APP_SCREEN_ENDED) != 0) goto fail;
+    if (expect_int("runtime cleanup once", session->runtime_cleanup_count, 1) != 0) goto fail;
     if (expect_int("window closed on exit", IsWindowReady(), 0) != 0 ||
         expect_int("input closed on exit", input_ready(), 0) != 0 ||
         expect_int("audio closed on exit", IsAudioDeviceReady(), 0) != 0)
-        return 1;
+        goto fail;
     session_destroy(&session);
     if (session != NULL) {
         fprintf(stderr, "session_test: destroy did not null owner\n");
-        return 1;
+        goto fail;
     }
-    return 0;
+    result = 0;
+fail:
+    if (window.id) UnloadTexture(window);
+    session_destroy(&session);
+    return result;
 }
 
 static void disable_integration_dynamic_collisions(GameState *game)
@@ -1072,7 +1079,7 @@ static int checkpoint_transitions_use_production_paths(void)
     }
 
     game = session->game;
-    def = (LevelDef *)game->world.runtime.current_level;
+    def = (LevelDef *)game->world.level_def;
     initial_x = game->world.respawn_x;
     initial_y = game->world.respawn_y;
 
@@ -1118,7 +1125,7 @@ static int checkpoint_transitions_use_production_paths(void)
         goto fail;
 
     /* Native Replay closes/reopens through AppSession, so TOML start wins. */
-    def = (LevelDef *)game->world.runtime.current_level;
+    def = (LevelDef *)game->world.level_def;
     def->checkpoint_count = 1;
     def->checkpoints[0].x = 220.0f;
     def->checkpoints[0].y = 100.0f;
@@ -1139,7 +1146,7 @@ static int checkpoint_transitions_use_production_paths(void)
         goto fail;
 
     /* Next Level loads real phase data and must not carry old CP progress. */
-    def = (LevelDef *)game->world.runtime.current_level;
+    def = (LevelDef *)game->world.level_def;
     _Static_assert(sizeof(expected_next_path) == sizeof(def->next_phase),
                    "next phase copy uses the same buffer size");
     memcpy(expected_next_path, def->next_phase, sizeof(expected_next_path));
@@ -1163,14 +1170,14 @@ static int checkpoint_transitions_use_production_paths(void)
                     strcmp(game->world.level_path, expected_next_path) == 0, 1) != 0)
         goto fail;
 
-    def = (LevelDef *)game->world.runtime.current_level;
+    def = (LevelDef *)game->world.level_def;
     level_effective_spawn(def, &expected_next_x, &expected_next_y);
     if (expect_float("next phase start x", game->world.respawn_x, expected_next_x) != 0 ||
         expect_float("next phase start y", game->world.respawn_y, expected_next_y) != 0)
         goto fail;
 
     /* A failed load must leave active phase and resolved checkpoint untouched. */
-    def = (LevelDef *)game->world.runtime.current_level;
+    def = (LevelDef *)game->world.level_def;
     def->checkpoint_count = 1;
     def->checkpoints[0].x = 400.0f;
     def->checkpoints[0].y = 112.0f;
@@ -1757,8 +1764,15 @@ static int level_select_lists_best_results(void)
     if (expect_int("menu buttons outlined", style.border_width, 1)) goto done;
     profile.data.settings.high_contrast = 1;
     style = start_menu_style(menu);
-    if (expect_int("menu follows high contrast",
-                   memcmp(&style, &UI_STYLE_HIGH_CONTRAST, sizeof(style)), 0) ||
+    int same_style = style.border_width == UI_STYLE_HIGH_CONTRAST.border_width;
+    for (int i = 0; i < UI_COLOR_COUNT && same_style; i++) {
+        if (style.color[i].r != UI_STYLE_HIGH_CONTRAST.color[i].r ||
+            style.color[i].g != UI_STYLE_HIGH_CONTRAST.color[i].g ||
+            style.color[i].b != UI_STYLE_HIGH_CONTRAST.color[i].b ||
+            style.color[i].a != UI_STYLE_HIGH_CONTRAST.color[i].a)
+            same_style = 0;
+    }
+    if (expect_int("menu follows high contrast", same_style, 1) ||
         expect_int("high-contrast frame presents", start_menu_frame(menu), 1))
         goto done;
     failed = 0;
@@ -2033,13 +2047,107 @@ static int experiment_export_goes_to_the_player_data_folder(void)
 
 done:
 #ifdef _WIN32
+    if (isolated) {
+        size_t base_len = strlen(EXPORT_HOME);
+        char clean_dir[4096];
+        snprintf(clean_dir, sizeof(clean_dir), "%s", isolated);
+        while (strlen(clean_dir) >= base_len && strncmp(clean_dir, EXPORT_HOME, base_len) == 0) {
+            size_t len = strlen(clean_dir);
+            while (len > 1 && (clean_dir[len - 1] == '/' || clean_dir[len - 1] == '\\'))
+                clean_dir[--len] = '\0';
+            _rmdir(clean_dir);
+            if (len == base_len) break;
+            char *sep = strrchr(clean_dir, '/');
+            char *bsep = strrchr(clean_dir, '\\');
+            if (!sep || (bsep && bsep > sep)) sep = bsep;
+            if (!sep) break;
+            *sep = '\0';
+        }
+        _rmdir(EXPORT_HOME);
+    }
     free(isolated);
+#else
+    if (folder) {
+        size_t base_len = strlen(EXPORT_HOME);
+        char clean_dir[4096];
+        snprintf(clean_dir, sizeof(clean_dir), "%s", folder);
+        while (strlen(clean_dir) >= base_len && strncmp(clean_dir, EXPORT_HOME, base_len) == 0) {
+            size_t len = strlen(clean_dir);
+            while (len > 1 && clean_dir[len - 1] == '/') clean_dir[--len] = '\0';
+            rmdir(clean_dir);
+            if (len == base_len) break;
+            char *sep = strrchr(clean_dir, '/');
+            if (!sep) break;
+            *sep = '\0';
+        }
+        rmdir(EXPORT_HOME);
+    }
 #endif
     free(folder);
     free(expected);
     restore_env("HOME", home, home_set);
     restore_env("XDG_DATA_HOME", xdg, xdg_set);
     return result;
+}
+
+static int session_profile_menu_and_experiment_contract(void)
+{
+    int failed = 1;
+    /* CR-01: leading ./ before level path still resolves profile_level_key. */
+    AppSessionConfig cfg_rel = {.level_path = "./levels/00_sandbox_01.toml", .profile_enabled = 0};
+    AppSession *session = session_create(&cfg_rel);
+    if (!session || !session->game ||
+        expect_int("CR-01 profile key strips ./",
+                   strcmp(session->game->screen.profile_level_key, "levels/00_sandbox_01.toml"), 0))
+        goto done;
+    session_destroy(&session);
+
+    /* CR-02 / CR-11: F8 after --start-x clears start_point_run, resumed, entity_index, replay. */
+    AppSessionConfig cfg_start = {.level_path = "levels/00_sandbox_01.toml",
+                                  .debug_mode = 1,
+                                  .profile_enabled = 0,
+                                  .start = {.kind = LEVEL_START_AT_X, .x = 220.0f}};
+    session = session_create(&cfg_start);
+    if (!session || !session->game ||
+        expect_int("start_point_run initially set", session->game->screen.start_point_run, 1))
+        goto done;
+    session->game->screen.resumed = 1;
+    session->game->screen.inspector.entity_index = 2;
+    if (expect_int("game_experiment_begin succeeds", game_experiment_begin(session->game), 0) ||
+        expect_int("F8 clears start_point_run", session->game->screen.start_point_run, 0) ||
+        expect_int("F8 clears resumed", session->game->screen.resumed, 0) ||
+        expect_int("F8 resets entity_index", session->game->screen.inspector.entity_index, 0) ||
+        expect_int("F8 clears loop has_prev", session->game->screen.loop.has_prev, 0))
+        goto done;
+    session_destroy(&session);
+
+    /* CR-10 & CR-04: StartMenu clears error_message when selection changes, and
+     * Settings (y=280..298) stays clear of closed banner (y=262..278) & HUD notice (y=286..296). */
+    AppSessionConfig cfg_menu = {.profile_enabled = 0};
+    session = session_create(&cfg_menu);
+    if (!session || !session->menu) goto done;
+    start_menu_set_error(session->menu, "temporary load failure");
+    if (expect_int("error populated", session->menu->error_message[0] != '\0', 1) ||
+        push_key(KEY_RIGHT) != 0)
+        goto done;
+    session_frame(session);
+    if (expect_int("CR-10 selection change clears error", session->menu->error_message[0], '\0'))
+        goto done;
+
+    /* Verify clicking closed banner (y=265) does NOT open settings button, whereas y=282 DOES. */
+    input_push(&(InputEvent){.type = INPUT_MOUSE_DOWN, .button = MOUSE_BUTTON_LEFT, .x = 200, .y = 265});
+    start_menu_frame(session->menu);
+    if (expect_int("closed banner y=265 clear of Settings button", session->settings.open, 0))
+        goto done;
+    input_push(&(InputEvent){.type = INPUT_MOUSE_DOWN, .button = MOUSE_BUTTON_LEFT, .x = 200, .y = 282});
+    start_menu_frame(session->menu);
+    if (expect_int("Settings button y=282 opens panel", session->settings.open, 1))
+        goto done;
+
+    failed = 0;
+done:
+    session_destroy(&session);
+    return failed;
 }
 
 /*
@@ -2134,7 +2242,8 @@ int main(int argc, char **argv)
         CASE(repeated_menu_game_ownership), CASE(checkpoint_transitions_use_production_paths),
         CASE(browser_replay_replaces_the_game_in_place),
         CASE(experiment_export_goes_to_the_player_data_folder),
-        CASE(experiment_rows_keep_the_physics_caps)
+        CASE(experiment_rows_keep_the_physics_caps),
+        CASE(session_profile_menu_and_experiment_contract)
 #undef CASE
     };
     TestHooks hooks = {.before_each = setup_raylib, .after_each = session_after_each};

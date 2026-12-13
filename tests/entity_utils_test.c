@@ -1,5 +1,6 @@
 #include <stdio.h>
 
+#include "check.h"
 #include "core/entity_utils.h"
 
 static int expect_int(const char *name, int actual, int expected)
@@ -139,16 +140,17 @@ static int pans_with_screen_position(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (advances_animation_and_preserves_leftover_time() != 0) return 1;
-    if (pans_with_screen_position() != 0) return 1;
-    if (fixed_steps_keep_fractional_milliseconds() != 0) return 1;
-    if (reverses_patrol_at_boundaries() != 0) return 1;
-    if (reverses_at_floor_gaps() != 0) return 1;
-    if (turns_keep_the_authored_speed() != 0) return 1;
-    if (computes_sound_falloff() != 0) return 1;
-
-    puts("entity_utils_test: ok");
-    return 0;
+    static const TestCase cases[] = {
+        TEST_CASE(advances_animation_and_preserves_leftover_time),
+        TEST_CASE(pans_with_screen_position),
+        TEST_CASE(fixed_steps_keep_fractional_milliseconds),
+        TEST_CASE(reverses_patrol_at_boundaries),
+        TEST_CASE(reverses_at_floor_gaps),
+        TEST_CASE(turns_keep_the_authored_speed),
+        TEST_CASE(computes_sound_falloff),
+    };
+    return test_run_cases("entity_utils", cases, sizeof(cases) / sizeof(cases[0]),
+                          (TestHooks){0}, argc, argv);
 }
