@@ -524,3 +524,107 @@ done:
     return failed;
 }
 
+static int canvas_zoom_cmd_wheel_handles_and_props_scroll(void)
+{
+    int failed = 0;
+    EditorState es;
+    PlacementData pd;
+
+    CHECK(open_editor(&es, NULL) == 0);
+    es.level.screen_count = 6;
+
+    /* EDUI-01: zoom=0 and NaN sky speed normalize/render safely without NaN/crash. */
+    es.camera.zoom = 0.0f;
+    es.level.background_layer_count = 1;
+    es.level.background_layers[0] = (LevelLayer){.path = "assets/sprites/backgrounds/sky.png", .speed = NAN};
+    ui_frame(&es, NEUTRAL_X, NEUTRAL_Y);
+    CHECK(isfinite(es.camera.x) && isfinite(es.camera.y));
+    es.camera.zoom = 1.0f;
+    es.level.background_layer_count = 0;
+
+    /* EDUI-04: Cmd+wheel (INPUT_SUPER) zooms the canvas. */
+    float z0 = es.camera.zoom;
+    push_wheel(200, 200, 2.0f, INPUT_SUPER);
+    ui_frame(&es, 200, 200);
+    CHECK(es.camera.zoom > z0);
+
+    /* EDUI-02: clicking palette title finishes an active config field edit cleanly. */
+    click_frame(&es, PANEL_FIELD_X, CFG_NAME_Y);
+    CHECK(es.ui.active_id != 0);
+    click_frame(&es, PANEL_LABEL_X, TOOLBAR_H + 8);
+    CHECK(es.ui.active_id == 0);
+
+    /* EDUI-06/13/19: open rail connections, ghost preview, negative rail_index safety. */
+    es.level.floor_gap_count = 1;
+    es.level.floor_gaps[0] = 320;
+    es.level.rail_count = 1;
+    es.level.rails[0] = (RailPlacement){RAIL_LAYOUT_HORIZ, 128, 128, 3, 2, 1};
+    es.level.float_platform_count = 1;
+    es.level.float_platforms[0] = (FloatPlatformPlacement){
+        .mode = FLOAT_PLATFORM_RAIL, .tile_count = 2, .rail_index = -1, .speed = 2.0f
+    };
+    es.palette_type = ENT_COIN;
+    es.tool = TOOL_PLACE;
+    ui_frame(&es, 160, 160);
+    CHECK(editor_default_placement(ENT_COIN, 160.0f, 160.0f, &pd) == 1);
+    {
+        EditorRect bounds;
+        CHECK(editor_placement_bounds(&es.level, ENT_COIN, &pd, &bounds) != 0);
+    }
+
+    /* EDUI-08/09: mixed multi-selection properties panel scrolls when > view_h. */
+    es.level.float_platform_count = 0;
+    es.level.coin_count = 2;
+    es.level.coins[0] = (CoinPlacement){100.0f, 120.0f};
+    es.level.coins[1] = (CoinPlacement){200.0f, 200.0f};
+    es.level.star_yellow_count = 1;
+    es.level.star_green_count = 1;
+    es.level.star_red_count = 1;
+    es.level.spider_count = 1;
+    es.level.bird_count = 1;
+    es.level.fish_count = 1;
+    es.level.platform_count = 1;
+    es.level.platform_count = 1;
+    es.level.platforms[0] = (PlatformPlacement){.x = 120.0f, .tile_width = 1, .tile_height = 1};
+    es.level.bridge_count = 1;
+    es.level.bridges[0] = (BridgePlacement){120.0f, 140.0f, 2};
+    es.level.vine_count = 1;
+    es.level.vines[0] = (VinePlacement){160.0f, 80.0f, 2, VINE_GREEN};
+    es.entity_list.open = 1;
+    CHECK(editor_select_items(&es, (Selection[]){
+        {ENT_COIN, 0}, {ENT_STAR_YELLOW, 0}, {ENT_STAR_GREEN, 0}, {ENT_STAR_RED, 0},
+        {ENT_SPIDER, 0}, {ENT_BIRD, 0}, {ENT_FISH, 0}, {ENT_PLATFORM, 0},
+        {ENT_BRIDGE, 0}, {ENT_VINE, 0}
+    }, 10) == 10);
+    es.tool = TOOL_SELECT;
+    ui_frame(&es, NEUTRAL_X, NEUTRAL_Y);
+    push_wheel(PANEL_FIELD_X, props_top(&es) + 60, -6.0f, 0);
+    ui_frame(&es, PANEL_FIELD_X, props_top(&es) + 60);
+    CHECK(es.props_scroll.offset > 0);
+    es.entity_list.open = 0;
+
+    /* EDUI-18: floor-gap arrow nudge steps by FLOOR_GAP_W and Shift+Alt+click toggles cleanly. */
+    editor_select_only(&es, ENT_FLOOR_GAP, 0);
+    int gap0 = es.level.floor_gaps[0];
+    key_frame(&es, KEY_RIGHT, 0);
+    CHECK(es.level.floor_gaps[0] == gap0 + FLOOR_GAP_W);
+
+    es.camera.zoom = 1.0f;
+    es.camera.x = 0.0f;
+    es.camera.y = 0.0f;
+    es.level.coins[0] = (CoinPlacement){200.0f, 200.0f};
+    es.level.coins[1] = (CoinPlacement){200.0f, 200.0f};
+    editor_select_only(&es, ENT_COIN, 0);
+    {
+        int sx = (int)((204.0f - es.camera.x) * es.camera.zoom);
+        int sy = TOOLBAR_H + (int)((204.0f - es.camera.y) * es.camera.zoom);
+        push_event(INPUT_MOUSE_DOWN, MOUSE_BUTTON_LEFT, INPUT_SHIFT | INPUT_ALT, sx, sy);
+        push_event(INPUT_MOUSE_UP, MOUSE_BUTTON_LEFT, INPUT_SHIFT | INPUT_ALT, sx, sy);
+        ui_frame(&es, sx, sy);
+        CHECK(editor_selection_count(&es) == 2);
+    }
+done:
+    close_editor(&es);
+    return failed;
+}
+

@@ -203,21 +203,30 @@ void editor_handle_dropped_files(EditorState *es)
  * the same array moves the ones after it up a slot, so earlier entries in
  * the list follow that shift first.
  */
-static void note_redone_place(Selection *placed, int *count, const Command *command)
+static void note_redone_step(Selection *placed, int *count, int *has_place,
+                             const Command *command)
 {
     EntityType type;
 
-    if (command->type != CMD_PLACE || *count >= EDITOR_MAX_SELECTION) return;
-    /* entity_type is an EntityType stored as an int on the command: check
-     * it is one before converting it back. */
+    if (*count >= EDITOR_MAX_SELECTION) return;
     if (command->entity_type < 0 || command->entity_type >= ENT_COUNT) return;
     type = (EntityType)command->entity_type;
-    for (int i = 0; i < *count; i++)
-        if (placed[i].type == type && placed[i].index >= command->entity_index)
-            placed[i].index++;
-    placed[*count].type = type;
-    placed[*count].index = command->entity_index;
-    (*count)++;
+    if (command->type == CMD_PLACE) {
+        *has_place = 1;
+        for (int i = 0; i < *count; i++)
+            if (placed[i].type == type && placed[i].index >= command->entity_index)
+                placed[i].index++;
+        placed[*count].type = type;
+        placed[*count].index = command->entity_index;
+        (*count)++;
+    } else if (command->group != 0 && command->type == CMD_MOVE &&
+               editor_entity_type_is_singleton(type)) {
+        for (int i = 0; i < *count; i++)
+            if (placed[i].type == type && placed[i].index == 0) return;
+        placed[*count].type = type;
+        placed[*count].index = 0;
+        (*count)++;
+    }
 }
 
 /* The status bar's account of one history step, in the Campaign view's
@@ -275,6 +284,7 @@ static void editor_history(EditorState *es, int redo)
      * change the document while a widget still points at its previous value. */
     static Selection placed[EDITOR_MAX_SELECTION];
     int placed_count = 0;
+    int has_place = 0;
     Command command;
     int group;
     if (es->drag.active) return;  /* see editor_key_while_dragging */
@@ -297,20 +307,21 @@ static void editor_history(EditorState *es, int redo)
     Command shown = {0};
     int have_shown = 0;
     editor_apply_undo_command(es, &command, redo ? 0 : 1);
-    if (redo) note_redone_place(placed, &placed_count, &command);
+    if (redo) note_redone_step(placed, &placed_count, &has_place, &command);
     if (!entry_removes(&command, redo)) { shown = command; have_shown = 1; }
     while (group != 0 &&
            (redo ? redo_top_group(es->undo) : undo_top_group(es->undo)) == group &&
            (redo ? redo_pop(es->undo, &command) : undo_pop(es->undo, &command))) {
         editor_apply_undo_command(es, &command, redo ? 0 : 1);
-        if (redo) note_redone_place(placed, &placed_count, &command);
+        if (redo) note_redone_step(placed, &placed_count, &has_place, &command);
         entries++;
         one_type &= command.entity_type == first_type;
         one_verb &= command.type == first_verb;
         if (!entry_removes(&command, redo)) { shown = command; have_shown = 1; }
     }
-    /* A redone group paste or duplicate selects every copy again. */
-    if (placed_count > 1) (void)editor_select_items(es, placed, placed_count);
+    /* A redone group paste or duplicate selects every copy again, including
+     * mixed pastes that moved a singleton alongside placed items. */
+    if (has_place && placed_count > 1) (void)editor_select_items(es, placed, placed_count);
     editor_refresh_dirty(es);
     reveal_step(es, have_shown ? &shown : NULL, redo);
     char what[96];
@@ -511,10 +522,9 @@ static void editor_ctrl_shortcut(EditorState *es, int key, int shift)
         editor_copy_selected(es);
         break;
     case KEY_X:
-        /* Cut: copy, then delete the selection. */
+        /* Cut: delete first and update the clipboard only for deleted items. */
         if (es->selection.index >= 0 && editor_finish_field_edit(es)) {
-            editor_copy_selected(es);
-            tools_delete_selected(es);
+            editor_cut_selected(es);
         }
         break;
     case KEY_A:
@@ -670,7 +680,7 @@ static void editor_canvas_wheel(EditorState *es, const InputEvent *event)
     float zoom = es->camera.zoom > 0.0f ? es->camera.zoom : 1.0f;
     float step = event->wheel * 48.0f / zoom;
 
-    if (event->mods & INPUT_CTRL) {
+    if (event->mods & (INPUT_CTRL | INPUT_SUPER)) {
         /* Zoom is one of the canvas's presets (startup, the toolbar and
          * this handler set them), or below them all after Fit on a very
          * long level; step through the presets. */

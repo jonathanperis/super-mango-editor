@@ -305,7 +305,13 @@ static void draw_prompt(EditorState *es, RenderTexture2D target, const char *tit
 /* Input the prompt read but does not own: a button released after the
  * press that opened it.  The editor gets it back afterwards, or it would
  * believe the button was still held. */
-#define MAX_RETURNED 4
+#define MAX_RETURNED 16
+
+/* Return 1 when byte b is printable ASCII/UTF-8 (no control bytes or DEL). */
+static int is_allowed_text_byte(unsigned char b)
+{
+    return b >= 0x20 && b != 0x7f;
+}
 
 /* Remove the last UTF-8 character of text (Backspace). */
 static void erase_last_char(char *text)
@@ -330,10 +336,10 @@ static void append_text(char *text, int size, const char *more)
     if (!text || size <= 0 || !more) return;
     have = strlen(text);
     for (const char *p = more; *p; p++)
-        if (*p != '\n' && *p != '\r') needed++;
+        if (is_allowed_text_byte((unsigned char)*p)) needed++;
     if (have + needed + 1 > (size_t)size) return;
     for (const char *p = more; *p; p++)
-        if (*p != '\n' && *p != '\r') text[have + out++] = *p;
+        if (is_allowed_text_byte((unsigned char)*p)) text[have + out++] = *p;
     text[have + out] = '\0';
 }
 
@@ -394,7 +400,12 @@ static int run_prompt(const char *title, const char *message, const char *const 
         ui_clip_end(&es->ui);
     }
     bound = es->drawing_target;
-    if (bound) EndTextureMode();
+    if (bound) {
+        EndTextureMode();
+        es->drawing_target = NULL;
+        EndDrawing();
+    }
+    es->mouse.space_held = 0;
     /* The arrow over the box, whatever the editor showed (an I-beam on
      * the field that asked, say); the editor's next frame sets its own. */
     ui_set_cursor(&es->ui, MOUSE_CURSOR_DEFAULT);
@@ -472,8 +483,16 @@ static int run_prompt(const char *title, const char *message, const char *const 
                 answer = cancel_index;
                 if (!es->quitting) quit_after = 1;
                 break;
+            case INPUT_KEY_UP:
+                if (event.key == KEY_SPACE) es->mouse.space_held = 0;
+                if (returned_count < MAX_RETURNED) returned[returned_count++] = event;
+                break;
+            case INPUT_FOCUS:
+                if (!event.focused) es->mouse.space_held = 0;
+                if (returned_count < MAX_RETURNED) returned[returned_count++] = event;
+                break;
             default:
-                break;   /* typing, the wheel, focus: nothing to do here */
+                break;   /* typing, the wheel, other events: nothing to do here */
             }
         }
         if (got) editor_note_input(es);
@@ -488,7 +507,11 @@ static int run_prompt(const char *title, const char *message, const char *const 
     for (int i = 0; i < returned_count; i++) (void)input_push(&returned[i]);
     if (quit_after) (void)input_push(&(InputEvent){.type = INPUT_QUIT});
     /* Back into the interrupted frame: its target, then its clip. */
-    if (bound) BeginTextureMode(*bound);
+    if (bound) {
+        BeginDrawing();
+        BeginTextureMode(*bound);
+        es->drawing_target = bound;
+    }
     if (clip) ui_clip_begin(&es->ui, clip_x, clip_y, clip_w, clip_h);
     es->prompt_open = 0;
     if (failed) return -1;

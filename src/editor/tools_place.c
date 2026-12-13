@@ -35,7 +35,7 @@
  *
  * Returns 1 when `type` is placeable, 0 otherwise.
  */
-static int default_placement(EntityType type, float world_x, float world_y,
+int editor_default_placement(EntityType type, float world_x, float world_y,
                              PlacementData *out)
 {
     memset(out, 0, sizeof(*out));
@@ -235,17 +235,22 @@ int editor_insert_checked(LevelDef *level, EntityType type,
 
     /* A rail rider needs an existing rail; say so before validation would
      * report it in schema terms. */
-    rail_index = rail_rider_index(type, pd);
-    if (rail_index >= 0 || type == ENT_SPIKE_BLOCK) {
-        if (level->rail_count == 0) {
-            snprintf(why, why_size, "Cannot %s %s: place a rail first", action,
-                     editor_entity_type_name(type));
-            return -1;
-        }
-        if (rail_index < 0 || rail_index >= level->rail_count) {
-            snprintf(why, why_size, "Cannot %s %s: rail %d does not exist in this level",
-                     action, editor_entity_type_name(type), rail_index);
-            return -1;
+    {
+        int is_rail_rider = (type == ENT_SPIKE_BLOCK) ||
+                            (type == ENT_FLOAT_PLATFORM &&
+                             pd->float_platform.mode == FLOAT_PLATFORM_RAIL);
+        rail_index = rail_rider_index(type, pd);
+        if (is_rail_rider) {
+            if (level->rail_count == 0) {
+                snprintf(why, why_size, "Cannot %s %s: place a rail first", action,
+                         editor_entity_type_name(type));
+                return -1;
+            }
+            if (rail_index < 0 || rail_index >= level->rail_count) {
+                snprintf(why, why_size, "Cannot %s %s: rail %d does not exist in this level",
+                         action, editor_entity_type_name(type), rail_index);
+                return -1;
+            }
         }
     }
 
@@ -289,11 +294,46 @@ int editor_insert_checked(LevelDef *level, EntityType type,
     return index;
 }
 
+static int record_placement_command(EditorState *es, EntityType type,
+                                    int index, int singleton,
+                                    const PlacementData *before,
+                                    const PlacementData *pd,
+                                    const char *action)
+{
+    Command cmd;
+
+    /*
+     * Push the undo command.  "after" holds the new entity data so redo can
+     * re-insert it; singletons also keep "before" so undo can move them back.
+     */
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type         = singleton ? CMD_MOVE : CMD_PLACE;
+    cmd.entity_type  = (int)type;
+    cmd.entity_index = index;
+    cmd.before       = *before;
+    cmd.after        = *pd;
+    if (!undo_try_push(es->undo, &cmd)) {
+        /* The placement could not be recorded, so take it back: an entity
+         * that undo does not know about would shift every later index in
+         * the history. */
+        if (singleton) (void)editor_entity_write(&es->level, type, 0, before);
+        else (void)editor_entity_remove(&es->level, type, index);
+        editor_set_status(es, "Cannot %s %s: no room in the undo history", action,
+                          editor_entity_type_name(type));
+        return -1;
+    }
+
+    /* Select the new entity for immediate inspection */
+    editor_select_only(es, type, index);
+    editor_refresh_dirty(es);
+    if (type == ENT_CHECKPOINT) editor_set_status(es, "Checkpoint placed");
+    return 0;
+}
+
 int editor_add_placement(EditorState *es, EntityType type,
                          const PlacementData *pd, const char *action)
 {
     PlacementData before;
-    Command cmd;
     char why[192];
     int singleton;
     int index;
@@ -306,33 +346,29 @@ int editor_add_placement(EditorState *es, EntityType type,
         editor_set_status(es, "%s", why);
         return -1;
     }
+    return record_placement_command(es, type, index, singleton, &before, pd, action);
+}
 
-    /*
-     * Push the undo command.  "after" holds the new entity data so redo can
-     * re-insert it; singletons also keep "before" so undo can move them back.
-     */
-    memset(&cmd, 0, sizeof(cmd));
-    cmd.type         = singleton ? CMD_MOVE : CMD_PLACE;
-    cmd.entity_type  = (int)type;
-    cmd.entity_index = index;
-    cmd.before       = before;
-    cmd.after        = *pd;
-    if (!undo_try_push(es->undo, &cmd)) {
-        /* The placement could not be recorded, so take it back: an entity
-         * that undo does not know about would shift every later index in
-         * the history. */
-        if (singleton) (void)editor_entity_write(&es->level, type, 0, &before);
-        else (void)editor_entity_remove(&es->level, type, index);
-        editor_set_status(es, "Cannot %s %s: no room in the undo history", action,
-                          editor_entity_type_name(type));
-        return -1;
+int editor_commit_planned_placement(EditorState *es, EntityType type,
+                                    const PlacementData *pd)
+{
+    PlacementData before;
+    int singleton;
+    int index;
+
+    if (!es || !pd || type < 0 || type >= ENT_COUNT) return -1;
+    singleton = editor_entity_type_is_singleton(type);
+    memset(&before, 0, sizeof(before));
+    if (singleton) {
+        index = 0;
+        before = editor_snapshot_entity(&es->level, type, 0);
+        (void)editor_entity_write(&es->level, type, 0, pd);
+    } else {
+        index = editor_entity_count(&es->level, type);
+        if (editor_entity_insert(&es->level, type, index, pd) != 0)
+            return -1;
     }
-
-    /* Select the new entity for immediate inspection */
-    editor_select_only(es, type, index);
-    editor_refresh_dirty(es);
-    if (type == ENT_CHECKPOINT) editor_set_status(es, "Checkpoint placed");
-    return 0;
+    return record_placement_command(es, type, index, singleton, &before, pd, "paste");
 }
 
 /*
@@ -438,7 +474,7 @@ int place_entity(EditorState *es, float world_x, float world_y)
     editor_snap_point(es, &world_x, &world_y);
     es->paint.x = world_x;
     es->paint.y = world_y;
-    if (!default_placement(type, world_x, world_y, &pd)) return -1;
+    if (!editor_default_placement(type, world_x, world_y, &pd)) return -1;
     if (type == ENT_SPIKE_BLOCK) {
         int rail = editor_nearest_rail(&es->level, world_x, world_y);
         /* With no rail at all, editor_add_placement explains the refusal. */
@@ -477,13 +513,22 @@ void begin_paint(EditorState *es, float world_x, float world_y)
 
 void paint_step(EditorState *es, float world_x, float world_y)
 {
-    const EditorEntityPreview *preview = editor_entity_preview(es->palette_type);
-    float step_w = preview && preview->w > 0 ? (float)preview->w : (float)TILE_SIZE;
-    float step_h = preview && preview->h > 0 ? (float)preview->h : (float)TILE_SIZE;
+    EditorRect placed;
+    float step_w, step_h;
     float x = world_x, y = world_y;
     float last_x = es->paint.x, last_y = es->paint.y;
 
     if (es->paint.count >= UNDO_GROUP_MAX) return;
+    if (es->paint.count > 0 &&
+        editor_placement_bounds(&es->level, es->palette_type, &es->paint.last, &placed) &&
+        placed.w > 0.0f && placed.h > 0.0f) {
+        step_w = placed.w;
+        step_h = placed.h;
+    } else {
+        const EditorEntityPreview *preview = editor_entity_preview(es->palette_type);
+        step_w = preview && preview->w > 0 ? (float)preview->w : (float)TILE_SIZE;
+        step_h = preview && preview->h > 0 ? (float)preview->h : (float)TILE_SIZE;
+    }
     editor_snap_point(es, &x, &y);
     if (fabsf(x - last_x) < step_w && fabsf(y - last_y) < step_h) return;
     if (place_entity(es, world_x, world_y) == 0) es->paint.count++;

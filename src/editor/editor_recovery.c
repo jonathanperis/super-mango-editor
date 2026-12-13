@@ -61,37 +61,15 @@
 
 #include "file_dialog.h"       /* dialog_choice (native button dialog) */
 #include "editor_files.h"      /* preference paths, atomic writes, loading */
+#include "editor_recovery_internal.h" /* path, hex, and metadata helpers */
 #include "editor_session.h"    /* editor_set_status, editor_document_hash */
 #include "editor_validation.h" /* editor_validate_level */
+#include "../levels/level_loader.h" /* level_validate_runtime */
 #include "../shared/serializer.h"    /* level_save_toml_recovery */
 #include "../shared/serializer_io.h" /* UTF-8 file I/O */
 
 #define EDITOR_AUTOSAVE_MS   30000u
 #define EDITOR_STATUS_HOLD_MS 5000u  /* keep a fresh status message this long */
-#define EDITOR_RECOVERY_PREFIX "editor_recovery_"
-/* An orphan snapshot younger than this may belong to an editor that is
- * between writing its .toml and its .meta; it is left alone. */
-#define EDITOR_ORPHAN_MIN_AGE_S (5 * 60)
-
-/*
- * A recovery metadata file holds one line:
- *     3 \t <id: 16 hex> \t <timestamp> \t <owner pid> \t <owner start>
- *       \t <source path: hex> \n
- * Older files are still read: version 2 has no owner start (the pid alone
- * decides), and version 1 has no owner at all.
- * The path is hex-encoded (2 characters per byte) so tabs and newlines in
- * a file name cannot break the format.  Buffers are sized from that layout
- * so the longest path the editor accepts (EDITOR_PATH_MAX - 1 bytes)
- * survives a write/read round trip:
- *     source hex : 2 * (EDITOR_PATH_MAX - 1) digits + NUL
- *     whole line : "3\t" (2) + id (16) + "\t" (1) + largest uint64 (20)
- *                  + "\t" (1) + largest uint64 pid (20) + "\t" (1)
- *                  + largest uint64 start (20) + "\t" (1)
- *                  + hex digits + "\n" (1) + NUL (1)
- */
-#define EDITOR_RECOVERY_SOURCE_HEX_MAX (2 * (EDITOR_PATH_MAX - 1) + 1)
-#define EDITOR_RECOVERY_LINE_MAX \
-    (2 + 16 + 1 + 20 + 1 + 20 + 1 + 20 + 1 + (EDITOR_RECOVERY_SOURCE_HEX_MAX - 1) + 1 + 1)
 
 static uint64_t editor_recovery_sequence;
 static int editor_recovery_seeded;
@@ -302,158 +280,44 @@ static uint64_t editor_new_recovery_id(const EditorState *es)
 
 int editor_set_recovery_document(EditorState *es, const char *document_path)
 {
+    char next_autosave[EDITOR_PATH_MAX];
     char name[80];
+    uint64_t next_id;
     int written;
 
+    /* document_path is validated up front even though recovery_original_path
+     * stays empty until an autosave snapshot is actually written. */
     if (!es || (document_path && !editor_path_fits(document_path))) return -1;
     if (es->recovery_root_path[0] == '\0' &&
         editor_preference_root_path(es, es->recovery_root_path,
                                     sizeof(es->recovery_root_path)) != 0) return -1;
-    es->recovery_document_id = editor_new_recovery_id(es);
-    if (!es->recovery_document_id) return -1;
-    written = snprintf(name, sizeof(name), "editor_recovery_%016llx.toml",
-                       (unsigned long long)es->recovery_document_id);
+    next_id = editor_new_recovery_id(es);
+    if (!next_id) return -1;
+    written = snprintf(name, sizeof(name), "%s%016llx.toml",
+                       EDITOR_RECOVERY_PREFIX, (unsigned long long)next_id);
     if (written < 0 || (size_t)written >= sizeof(name) ||
-        editor_preference_file_path(es, name, es->autosave_path,
-                                     sizeof(es->autosave_path)) != 0) {
-        es->autosave_path[0] = '\0';
+        editor_preference_file_path(es, name, next_autosave,
+                                    sizeof(next_autosave)) != 0)
         return -1;
-    }
+    es->recovery_document_id = next_id;
+    memcpy(es->autosave_path, next_autosave, strlen(next_autosave) + 1);
     es->recovery_original_path[0] = '\0';
     return 0;
 }
 
-static int editor_recovery_metadata_path(const EditorState *es, uint64_t id,
-                                         char *path, size_t path_size)
-{
-    char name[80];
-    int written;
-
-    if (!es || !path || path_size == 0 || es->recovery_root_path[0] == '\0')
-        return -1;
-    written = snprintf(name, sizeof(name), "%s%016llx.meta",
-                       EDITOR_RECOVERY_PREFIX, (unsigned long long)id);
-    if (written < 0 || (size_t)written >= sizeof(name)) return -1;
-    return editor_preference_file_path(es, name, path, path_size);
-}
-
-static int editor_recovery_snapshot_path(const EditorState *es, uint64_t id,
-                                         char *path, size_t path_size)
-{
-    char name[80];
-    int written;
-
-    if (!es || !path || path_size == 0 || es->recovery_root_path[0] == '\0')
-        return -1;
-    written = snprintf(name, sizeof(name), "%s%016llx.toml",
-                       EDITOR_RECOVERY_PREFIX, (unsigned long long)id);
-    if (written < 0 || (size_t)written >= sizeof(name)) return -1;
-    return editor_preference_file_path(es, name, path, path_size);
-}
-
 int editor_path_is_recovery(const char *path)
 {
-    const char *base;
-    size_t length;
-
-    if (!path || path[0] == '\0') return 0;
-    base = strrchr(path, '/');
-    {
-        const char *backslash = strrchr(path, '\\');
-        if (!base || (backslash && backslash > base)) base = backslash;
-    }
-    base = base ? base + 1 : path;
-    length = strlen(base);
-    if (length != 37 || strncmp(base, EDITOR_RECOVERY_PREFIX,
-                                 strlen(EDITOR_RECOVERY_PREFIX)) != 0 ||
-        strcmp(base + 32, ".toml") != 0) return 0;
-    for (size_t i = 16; i < 32; i++) {
-        unsigned char ch = (unsigned char)base[i];
-        if (!((ch >= '0' && ch <= '9') ||
-              (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) return 0;
-    }
-    return 1;
+    return editor_path_has_recovery_suffix(path, ".toml");
 }
 
 static int editor_path_is_recovery_metadata(const char *path)
 {
-    const char *base;
-    size_t length;
-
-    if (!path || path[0] == '\0') return 0;
-    base = strrchr(path, '/');
-    {
-        const char *backslash = strrchr(path, '\\');
-        if (!base || (backslash && backslash > base)) base = backslash;
-    }
-    base = base ? base + 1 : path;
-    length = strlen(base);
-    if (length != 37 || strncmp(base, EDITOR_RECOVERY_PREFIX,
-                                 strlen(EDITOR_RECOVERY_PREFIX)) != 0 ||
-        strcmp(base + 32, ".meta") != 0) return 0;
-    for (size_t i = strlen(EDITOR_RECOVERY_PREFIX); i < 32; i++) {
-        unsigned char ch = (unsigned char)base[i];
-        if (!((ch >= '0' && ch <= '9') ||
-              (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) return 0;
-    }
-    return 1;
+    return editor_path_has_recovery_suffix(path, ".meta");
 }
 
 /* ------------------------------------------------------------------ */
 /* Metadata files                                                      */
 /* ------------------------------------------------------------------ */
-
-static int recovery_hex_value(unsigned char ch)
-{
-    if (ch >= '0' && ch <= '9') return ch - '0';
-    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
-    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
-    return -1;
-}
-
-static int recovery_hex_encode(const char *source, char *out, size_t out_size)
-{
-    static const char digits[] = "0123456789abcdef";
-    size_t length;
-
-    if (!source || !out || out_size == 0) return -1;
-    length = strlen(source);
-    if (length == 0) {
-        if (out_size < 2) return -1;
-        out[0] = '-';
-        out[1] = '\0';
-        return 0;
-    }
-    if (length > (out_size - 1) / 2) return -1;
-    for (size_t i = 0; i < length; i++) {
-        unsigned char ch = (unsigned char)source[i];
-        out[i * 2] = digits[ch >> 4];
-        out[i * 2 + 1] = digits[ch & 15];
-    }
-    out[length * 2] = '\0';
-    return 0;
-}
-
-static int recovery_hex_decode(const char *encoded, char *out, size_t out_size)
-{
-    size_t length;
-
-    if (!encoded || !out || out_size == 0) return -1;
-    if (strcmp(encoded, "-") == 0) {
-        out[0] = '\0';
-        return 0;
-    }
-    length = strlen(encoded);
-    if (length == 0 || (length & 1) != 0 || length / 2 >= out_size) return -1;
-    for (size_t i = 0; i < length; i += 2) {
-        int high = recovery_hex_value((unsigned char)encoded[i]);
-        int low = recovery_hex_value((unsigned char)encoded[i + 1]);
-        if (high < 0 || low < 0 || (high == 0 && low == 0)) return -1;
-        out[i / 2] = (char)((high << 4) | low);
-    }
-    out[length / 2] = '\0';
-    return 0;
-}
 
 static int editor_recovery_entry_valid(const EditorRecoveryEntry *entry)
 {
@@ -490,34 +354,6 @@ static int editor_write_recovery_metadata(const EditorRecoveryEntry *entry)
         return -1;
     }
     return editor_commit_temp_file(fp, temp_path, entry->metadata_path);
-}
-
-static int editor_recovery_name_id(const char *name, uint64_t *id,
-                                   const char *suffix)
-{
-    char *end;
-    unsigned long long parsed;
-    size_t suffix_len;
-    size_t name_len;
-
-    if (!name || !id || !suffix) return -1;
-    suffix_len = strlen(suffix);
-    name_len = strlen(name);
-    if (name_len != strlen(EDITOR_RECOVERY_PREFIX) + 16 + suffix_len ||
-        strncmp(name, EDITOR_RECOVERY_PREFIX,
-                strlen(EDITOR_RECOVERY_PREFIX)) != 0 ||
-        strcmp(name + name_len - suffix_len, suffix) != 0) return -1;
-    for (size_t i = 0; i < 16; i++) {
-        unsigned char ch = (unsigned char)name[strlen(EDITOR_RECOVERY_PREFIX) + i];
-        if (!((ch >= '0' && ch <= '9') ||
-              (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) return -1;
-    }
-    errno = 0;
-    parsed = strtoull(name + strlen(EDITOR_RECOVERY_PREFIX), &end, 16);
-    if (errno == ERANGE || parsed == 0 || end != name + name_len - suffix_len)
-        return -1;
-    *id = (uint64_t)parsed;
-    return 0;
 }
 
 static int editor_read_recovery_metadata(const EditorState *es,
@@ -583,9 +419,14 @@ static int editor_read_recovery_metadata(const EditorState *es,
         owner_start = strtoull(start_text, &end, 10);
         if (errno == ERANGE || end == start_text || *end != '\0') return 0;
     }
-    errno = 0;
-    id = strtoull(id_text, &end, 16);
-    if (errno == ERANGE || id == 0 || end == id_text || *end != '\0') return 0;
+    {
+        unsigned long long body_id = 0;
+        errno = 0;
+        body_id = strtoull(id_text, &end, 16);
+        if (errno == ERANGE || body_id == 0 || end == id_text || *end != '\0' ||
+            (uint64_t)body_id != id)
+            return 0;
+    }
     errno = 0;
     timestamp = strtoull(timestamp_text, &end, 10);
     if (errno == ERANGE || timestamp == 0 || end == timestamp_text ||
@@ -1001,6 +842,25 @@ static int editor_add_recovery_entry(EditorState *es, const char *source_path)
     return 0;
 }
 
+static int editor_remove_recovery_files(const char *metadata_path,
+                                        const char *snapshot_path)
+{
+    SerializerPathStatus metadata_status = SERIALIZER_PATH_MISSING;
+    SerializerPathStatus snapshot_status = SERIALIZER_PATH_MISSING;
+
+    if (metadata_path && metadata_path[0] != '\0')
+        metadata_status = serializer_probe_path_utf8(metadata_path);
+    if (snapshot_path && snapshot_path[0] != '\0')
+        snapshot_status = serializer_probe_path_utf8(snapshot_path);
+    if (metadata_status == SERIALIZER_PATH_ERROR ||
+        snapshot_status == SERIALIZER_PATH_ERROR) return -1;
+    if (metadata_status == SERIALIZER_PATH_EXISTING &&
+        serializer_remove_utf8(metadata_path) != 0) return -1;
+    if (snapshot_status == SERIALIZER_PATH_EXISTING &&
+        serializer_remove_utf8(snapshot_path) != 0) return -1;
+    return 0;
+}
+
 static int editor_remove_recovery_entry(EditorState *es, int entry_index)
 {
     EditorRecoveryEntry target;
@@ -1021,65 +881,109 @@ static int editor_remove_recovery_entry(EditorState *es, int entry_index)
     }
     if (current_index < 0) return 0;
     target = es->recovery_entries[current_index];
-    {
-        SerializerPathStatus metadata_status =
-            serializer_probe_path_utf8(target.metadata_path);
-        SerializerPathStatus snapshot_status =
-            serializer_probe_path_utf8(target.snapshot_path);
-        if (metadata_status == SERIALIZER_PATH_ERROR ||
-            snapshot_status == SERIALIZER_PATH_ERROR) return -1;
-        if (metadata_status == SERIALIZER_PATH_EXISTING &&
-            serializer_remove_utf8(target.metadata_path) != 0) return -1;
-        if (snapshot_status == SERIALIZER_PATH_EXISTING &&
-            serializer_remove_utf8(target.snapshot_path) != 0) return -1;
-    }
+    if (editor_remove_recovery_files(target.metadata_path,
+                                     target.snapshot_path) != 0) return -1;
     return editor_discover_recoveries(es);
+}
+
+static int editor_read_recovery_metadata_by_id(const EditorState *es, uint64_t id,
+                                               EditorRecoveryEntry *entry)
+{
+    char meta_name[80];
+    int written;
+
+    if (!es || id == 0 || !entry || es->recovery_root_path[0] == '\0') return 0;
+    written = snprintf(meta_name, sizeof(meta_name), "%s%016llx.meta",
+                       EDITOR_RECOVERY_PREFIX, (unsigned long long)id);
+    if (written < 0 || (size_t)written >= sizeof(meta_name)) return 0;
+    return editor_read_recovery_metadata(es, meta_name, entry);
+}
+
+static void editor_retire_document(EditorState *es, const char *destination)
+{
+    if (!es) return;
+    if (destination && !editor_path_fits(destination)) return;
+
+    /* Direct path resolution handles directories with >EDITOR_MAX_RECOVERY_ENTRIES
+     * files where discovery may omit the current document id. */
+    if (es->recovery_root_path[0] != '\0') {
+        char metadata_path[EDITOR_PATH_MAX];
+        char snapshot_path[EDITOR_PATH_MAX];
+        EditorRecoveryEntry entry;
+
+        if (es->recovery_document_id != 0) {
+            int meta_status = editor_read_recovery_metadata_by_id(
+                es, es->recovery_document_id, &entry);
+            if (meta_status < 0) return;
+            if (destination) {
+                if (meta_status == 1 && strcmp(entry.source_path, destination) == 0 &&
+                    editor_remove_recovery_files(entry.metadata_path,
+                                                 entry.snapshot_path) == 0) {
+                    es->recovery_original_path[0] = '\0';
+                    (void)editor_discover_recoveries(es);
+                }
+                return;
+            }
+            if (meta_status == 1) {
+                if (editor_remove_recovery_files(entry.metadata_path,
+                                                 entry.snapshot_path) == 0)
+                    es->recovery_original_path[0] = '\0';
+                (void)editor_discover_recoveries(es);
+                return;
+            }
+            if (editor_recovery_metadata_path(es, es->recovery_document_id,
+                                              metadata_path, sizeof(metadata_path)) == 0 &&
+                editor_recovery_snapshot_path(es, es->recovery_document_id,
+                                              snapshot_path, sizeof(snapshot_path)) == 0) {
+                if (editor_remove_recovery_files(metadata_path, snapshot_path) == 0)
+                    es->recovery_original_path[0] = '\0';
+                (void)editor_discover_recoveries(es);
+                return;
+            }
+        }
+        if (editor_discover_recoveries(es) != 0) return;
+        for (int i = 0; i < es->recovery_entry_count; i++) {
+            EditorRecoveryEntry *listed = &es->recovery_entries[i];
+            int match = destination
+                      ? (listed->id == es->recovery_document_id &&
+                         strcmp(listed->source_path, destination) == 0)
+                      : (listed->id == es->recovery_document_id ||
+                         strcmp(listed->snapshot_path, es->autosave_path) == 0);
+            if (match) {
+                if (editor_remove_recovery_entry(es, i) == 0)
+                    es->recovery_original_path[0] = '\0';
+                return;
+            }
+        }
+        return;
+    }
+
+    /* Legacy direct recovery paths are only used by isolated callers. */
+    if (es->autosave_path[0] == '\0') return;
+    if (destination) {
+        if (editor_file_exists(es->autosave_path) &&
+            level_read_recovery_path(es->autosave_path, es->recovery_original_path,
+                                     sizeof(es->recovery_original_path)) == 1 &&
+            strcmp(es->recovery_original_path, destination) == 0) {
+            (void)serializer_remove_utf8(es->autosave_path);
+            es->recovery_original_path[0] = '\0';
+        }
+    } else {
+        (void)serializer_remove_utf8(es->autosave_path);
+        es->recovery_original_path[0] = '\0';
+    }
 }
 
 void editor_retire_matching_recovery(EditorState *es, const char *destination)
 {
-    if (!es || !destination || !editor_path_fits(destination)) return;
-    if (es->recovery_root_path[0] != '\0' &&
-        editor_discover_recoveries(es) != 0) return;
-    for (int i = 0; i < es->recovery_entry_count; i++) {
-        EditorRecoveryEntry *entry = &es->recovery_entries[i];
-        if (entry->id == es->recovery_document_id &&
-            strcmp(entry->source_path, destination) == 0) {
-            if (editor_remove_recovery_entry(es, i) == 0)
-                es->recovery_original_path[0] = '\0';
-            return;
-        }
-    }
-
-    /* Legacy direct recovery paths are only used by isolated callers. */
-    if (es->recovery_root_path[0] == '\0' && es->autosave_path[0] != '\0' &&
-        editor_file_exists(es->autosave_path) &&
-        level_read_recovery_path(es->autosave_path, es->recovery_original_path,
-                                 sizeof(es->recovery_original_path)) == 1 &&
-        strcmp(es->recovery_original_path, destination) == 0) {
-        (void)serializer_remove_utf8(es->autosave_path);
-        es->recovery_original_path[0] = '\0';
-    }
+    if (!es || !destination) return;
+    editor_retire_document(es, destination);
 }
 
 void editor_retire_current_recovery(EditorState *es)
 {
     if (!es || es->autosave_path[0] == '\0') return;
-    if (es->recovery_root_path[0] != '\0' &&
-        editor_discover_recoveries(es) != 0) return;
-    for (int i = 0; i < es->recovery_entry_count; i++) {
-        if (es->recovery_entries[i].id == es->recovery_document_id ||
-            strcmp(es->recovery_entries[i].snapshot_path,
-                   es->autosave_path) == 0) {
-            if (editor_remove_recovery_entry(es, i) == 0)
-                es->recovery_original_path[0] = '\0';
-            return;
-        }
-    }
-    if (es->recovery_root_path[0] == '\0') {
-        (void)serializer_remove_utf8(es->autosave_path);
-        es->recovery_original_path[0] = '\0';
-    }
+    editor_retire_document(es, NULL);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1122,22 +1026,16 @@ void editor_maybe_autosave(EditorState *es)
 
     /*
      * Which version to snapshot?  Recovery files are read back with
-     * level_load_toml, which rejects levels that fail validation (and the
-     * writer refuses them too), so a snapshot of an invalid draft could
-     * never be recovered.  The safe choice is the newest *valid* version of
-     * this document: after a crash the designer loses only the edits made
-     * since the level last validated, instead of everything since the last
-     * save.  The frame loop has usually validated this very document
-     * already; only an edit since then needs another pass.
+     * level_load_toml (which validates via level_validate_runtime), and
+     * missing external disk files (e.g., an uncreated next_phase) do not
+     * prevent saving/recovering a structurally valid draft.
      */
-    if (!es->validation_cache_valid ||
-        es->validated_document_hash != editor_document_hash(&es->level))
-        editor_validate_level(&es->level, &es->validation_report);
-    if (es->validation_report.error_count == 0) {
+    if (level_validate_runtime(&es->level, NULL, 0) == 0) {
         editor_remember_valid_level(es);
         snapshot = &es->level;
     } else if (es->last_valid_level_set &&
                es->last_valid_document_id == es->recovery_document_id &&
+               level_validate_runtime(&es->last_valid_level, NULL, 0) == 0 &&
                (!es->saved_document_hash_valid ||
                 editor_document_hash(&es->last_valid_level) !=
                 es->saved_document_hash)) {

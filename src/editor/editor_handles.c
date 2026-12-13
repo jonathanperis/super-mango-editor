@@ -204,6 +204,8 @@ int editor_handles_shown(const EditorState *es)
 EditorHandleKind editor_handle_at(const EditorState *es, float world_x, float world_y)
 {
     EditorHandle handles[EDITOR_HANDLE_MAX];
+    EditorHandleKind best_kind = EDITOR_HANDLE_NONE;
+    float best_d2 = 0.0f;
     float zoom, reach;
     int count;
 
@@ -215,11 +217,17 @@ EditorHandleKind editor_handle_at(const EditorState *es, float world_x, float wo
     zoom = es->camera.zoom > 0.0f ? es->camera.zoom : 1.0f;
     reach = EDITOR_HANDLE_GRAB_PX / zoom;
     for (int i = 0; i < count; i++) {
-        if (fabsf(world_x - handles[i].x) <= reach &&
-            fabsf(world_y - handles[i].y) <= reach)
-            return handles[i].kind;
+        float dx = world_x - handles[i].x;
+        float dy = world_y - handles[i].y;
+        if (fabsf(dx) <= reach && fabsf(dy) <= reach) {
+            float d2 = dx * dx + dy * dy;
+            if (best_kind == EDITOR_HANDLE_NONE || d2 < best_d2) {
+                best_kind = handles[i].kind;
+                best_d2 = d2;
+            }
+        }
     }
-    return EDITOR_HANDLE_NONE;
+    return best_kind;
 }
 
 /* ================================================================== */
@@ -408,7 +416,7 @@ static float clamp_float(float v, float lo, float hi)
  * level that already has it outside may keep that end where it is).
  */
 static PlacementData moved_patrol_end(const EditorState *es, EditorHandleKind handle,
-                                      float x)
+                                      float x, int allow_snap)
 {
     PlacementData pd = es->resize.before;
     PatrolFields fields;
@@ -417,7 +425,7 @@ static PlacementData moved_patrol_end(const EditorState *es, EditorHandleKind ha
     if (!patrol_fields(es->resize.type, &pd, &fields)) return pd;
 
     /* Whole pixels; the nearest 48 px grid line while snapping. */
-    if (editor_snap_active(es)) x = roundf(x / TILE_SIZE) * TILE_SIZE;
+    if (allow_snap && editor_snap_active(es)) x = roundf(x / TILE_SIZE) * TILE_SIZE;
     else x = roundf(x);
 
     if (handle == EDITOR_HANDLE_PATROL_START) {
@@ -587,10 +595,38 @@ int editor_resize_begin(EditorState *es, float world_x, float world_y)
     return 1;
 }
 
+/* Move a patrol handle as close to want_x as validation allows, binary
+ * searching to the nearest valid pixel when want_x crosses a gap/edge. */
+static void nearest_patrol_end(EditorState *es, EditorHandleKind handle, float want_x)
+{
+    PlacementData candidate = moved_patrol_end(es, handle, want_x, 1);
+    if (try_placement(es, &candidate)) return;
+
+    PlacementData shown = editor_snapshot_entity(&es->level, es->resize.type,
+                                                 es->resize.index);
+    PatrolFields fields;
+    if (!patrol_fields(es->resize.type, &shown, &fields)) return;
+
+    float accepted_x = handle == EDITOR_HANDLE_PATROL_START
+                     ? *fields.x0
+                     : (*fields.x1 + fields.reach);
+    float refused_x = editor_snap_active(es)
+                    ? roundf(want_x / TILE_SIZE) * TILE_SIZE
+                    : roundf(want_x);
+    for (int iter = 0; iter < 16 && fabsf(refused_x - accepted_x) > 1.0f; iter++) {
+        float mid_x = roundf((accepted_x + refused_x) * 0.5f);
+        if (fabsf(mid_x - accepted_x) < 0.5f || fabsf(mid_x - refused_x) < 0.5f)
+            break;
+        candidate = moved_patrol_end(es, handle, mid_x, 0);
+        if (try_placement(es, &candidate)) accepted_x = mid_x;
+        else refused_x = mid_x;
+    }
+}
+
 void editor_resize_drag(EditorState *es, float world_x, float world_y)
 {
     EditorHandleKind handle;
-    PlacementData shown, candidate;
+    PlacementData shown;
     EditorRect bounds;
     float x, y;
     int across, down, want_across, want_down;
@@ -614,9 +650,7 @@ void editor_resize_drag(EditorState *es, float world_x, float world_y)
     y = world_y - es->resize.grab_y;
 
     if (handle == EDITOR_HANDLE_PATROL_START || handle == EDITOR_HANDLE_PATROL_END) {
-        /* A patrol end the level would not accept stays where it last was. */
-        candidate = moved_patrol_end(es, handle, x);
-        (void)try_placement(es, &candidate);
+        nearest_patrol_end(es, handle, x);
         show_live_value(es);
         return;
     }

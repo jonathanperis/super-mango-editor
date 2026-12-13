@@ -15,15 +15,30 @@ static int scan_palette(EditorState *es, int top, int bottom, int picked[ENT_COU
 {
     int found = 0;
     for (int y = top; y < bottom; ) {
+        int saved_offset = es->palette_scroll.offset;
+        int was_open[EDITOR_ENTITY_CATEGORY_COUNT];
+        for (int c = 0; c < EDITOR_ENTITY_CATEGORY_COUNT; c++)
+            was_open[c] = palette_category_is_open(es, c);
         push_key(KEY_ONE, 0);
         click_frame(es, PANEL_LABEL_X, y);
         if (es->tool == TOOL_PLACE) {
             if (es->palette_type < 0 || es->palette_type >= ENT_COUNT) return -1;
             if (!picked[es->palette_type]) found++;
             picked[es->palette_type] = 1;
-            y += 9;
+            y += 10;
         } else {
-            y += 30;
+            for (int c = 0; c < EDITOR_ENTITY_CATEGORY_COUNT; c++) {
+                if (was_open[c] && !palette_category_is_open(es, c)) {
+                    /* Clamp scroll first so reopen_y hits the shifted header. */
+                    ui_frame(es, NEUTRAL_X, NEUTRAL_Y);
+                    int reopen_y = y + (saved_offset - es->palette_scroll.offset);
+                    click_frame(es, PANEL_LABEL_X, reopen_y); /* keep open */
+                    es->palette_scroll.offset = saved_offset;
+                    ui_frame(es, NEUTRAL_X, NEUTRAL_Y);
+                    break;
+                }
+            }
+            y += 10;
         }
     }
     return found;
@@ -1192,20 +1207,32 @@ static int palette_clicks_choose_what_the_place_tool_adds(void)
     /* Rows start below the title, which is no taller than a header. */
     const int palette_top = title_y + 30;
 
-    /* Pass 1 opens categories top-down; the list then outgrows the column,
-     * so scroll to the end and pass again for the rest. */
+    /* Pass 1 opens categories top-down; scroll in 80-px steps until the
+     * palette hits the true bottom with all categories expanded so every
+     * EntityType is picked without triggering top-edge auto-reveal. */
     int found = scan_palette(&es, palette_top, column_bottom - 4, picked);
     CHECK(found >= 4);
-    for (int pass = 0; pass < 3; pass++) {
-        push_wheel(PANEL_LABEL_X, palette_top + 100, -40.0f, 0);
+    for (int pass = 0; pass < 32; pass++) {
+        int prev_offset = es.palette_scroll.offset;
+        int prev_found = found;
+        int open_before = 0, open_after = 0;
+        for (int c = 0; c < EDITOR_ENTITY_CATEGORY_COUNT; c++)
+            open_before += palette_category_is_open(&es, c);
+        push_wheel(PANEL_LABEL_X, palette_top + 100, -4.0f, 0);
         ui_frame(&es, PANEL_LABEL_X, palette_top + 100);
-        int more = scan_palette(&es, palette_top, column_bottom - 4, picked);
+        int more = scan_palette(&es, palette_top + 22, column_bottom - 4, picked);
         CHECK(more >= 0);
         found += more;
+        for (int c = 0; c < EDITOR_ENTITY_CATEGORY_COUNT; c++)
+            open_after += palette_category_is_open(&es, c);
+        if (es.palette_scroll.offset <= prev_offset &&
+            found == prev_found && open_after == open_before)
+            break;
     }
-    push_wheel(PANEL_LABEL_X, palette_top + 100, 80.0f, 0);   /* back to the top */
+    push_wheel(PANEL_LABEL_X, palette_top + 100, 200.0f, 0);   /* back to the top */
     ui_frame(&es, PANEL_LABEL_X, palette_top + 100);
-    CHECK(found >= 15);
+    for (int t = 0; t < ENT_COUNT; t++) CHECK(picked[t]);
+    CHECK(found == ENT_COUNT);
 
     CHECK(!picked[ENT_PLAYER_SPAWN] || editor_entity_type_is_singleton(ENT_PLAYER_SPAWN));
     CHECK(doc_hash(&es) == es.saved_document_hash && es.undo->top == 0);
@@ -1239,7 +1266,7 @@ static int palette_clicks_choose_what_the_place_tool_adds(void)
             refused++;
         }
     }
-    CHECK(placed >= 12 && placed + refused == found);
+    CHECK(placed >= 12 && placed + refused == ENT_COUNT);
 
     /* Checkpoints count toward "Entities: N" too (the status bar used to
      * leave them out). One must sit right of the player start, which the

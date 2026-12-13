@@ -30,6 +30,8 @@
 #include "editor_recovery.h"   /* recovery paths and retirement on load/save */
 #include "editor_session.h"    /* editor status/title/persist helpers */
 #include "editor_clipboard.h"  /* editor_clipboard_forget_rails */
+#include "editor_files_internal.h" /* status_path, set_recent_row, write path */
+#include "editor_textures.h"   /* editor_textures_clear_missing_tiles */
 #include "file_dialog.h"       /* file_dialog_open */
 #include "../shared/asset_root.h"  /* asset_root_absolute */
 #include "../shared/platform.h"    /* path_copy_checked */
@@ -59,56 +61,6 @@ static int editor_save_current_level_as_validated(EditorState *es);
 static int editor_source_changed(EditorState *es);
 static int editor_finalize_save(EditorState *es, const char *path,
                                 const char *status_prefix);
-
-/*
- * Copy path into one row of the recent-files list, cutting it to fit.
- * The length is measured first and memcpy moves exactly that many bytes,
- * so the row always ends in a NUL (strncpy would leave it out when the
- * path fills the row, which GCC reports as -Wstringop-truncation).
- */
-static void set_recent_row(char row[EDITOR_PATH_MAX], const char *path)
-{
-    size_t len = strlen(path);
-
-    if (len >= EDITOR_PATH_MAX) len = EDITOR_PATH_MAX - 1;
-    memcpy(row, path, len);
-    row[len] = '\0';
-}
-
-/*
- * STATUS_PATH_MAX — how much of a path a status message shows.
- *
- * The status bar holds one line (EditorState.status_message, 160 bytes),
- * and a full path can be far longer than that. Cut at the end, the
- * message would lose the file name, the one part the designer needs: the
- * temporary file a failed save left the level in, say. So a long path is
- * shown as "..." plus its last STATUS_PATH_MAX - 4 bytes, which always
- * include the file name (editor_path_for_display).
- */
-#define STATUS_PATH_MAX 64
-
-/*
- * status_path — path as a status message shows it, written into the
- * caller's buffer.
- *
- * A document inside the working folder is shown relative to it
- * ("levels/a.toml"): the editor keeps the absolute path, but the part
- * every path here shares is noise in a one-line message.
- */
-static const char *status_path(const char *path, char shown[STATUS_PATH_MAX])
-{
-    char folder[EDITOR_PATH_MAX];
-
-    /* The absolute form of "." is the working folder followed by "/.":
-     * dropping the final '.' leaves the prefix every path inside it has. */
-    if (path && editor_absolute_path(".", folder, sizeof(folder)) == 0) {
-        size_t prefix = strlen(folder) - 1;
-        if (prefix > 1 && strncmp(path, folder, prefix) == 0 && path[prefix] != '\0')
-            path += prefix;
-    }
-    editor_path_for_display(path, shown, STATUS_PATH_MAX);
-    return shown;
-}
 
 /*
  * editor_report_save_failure — Explain a failed level save in the status bar.
@@ -365,9 +317,7 @@ int editor_load_level(EditorState *es, const char *path)
     }
 
     fprintf(stderr, "Loaded %s (%d entities)\n", path,
-            es->level.coin_count + es->level.spider_count +
-            es->level.platform_count + es->level.rail_count +
-            es->level.bird_count + es->level.fish_count);
+            editor_placed_entity_total(&es->level));
     /* A file without format_version loads leniently; the reader lists what
      * it skipped. Say so, because the next save writes format_version = 1
      * and would make the loss permanent. */
@@ -495,13 +445,7 @@ void editor_sync_config_resources(EditorState *es)
     editor_replace_texture(&es->textures.floor_tile, es->preview_floor_path,
                            sizeof(es->preview_floor_path),
                            es->level.floor_tile_path);
-    editor_replace_texture(&es->textures.water, es->preview_water_path,
-                           sizeof(es->preview_water_path),
-                           es->level.foreground_layer_count > 0 &&
-                           es->level.foreground_layer_count <= MAX_BACKGROUND_LAYERS
-                           ? es->level.foreground_layers[
-                                 es->level.foreground_layer_count - 1].path
-                           : NULL);
+    editor_textures_clear_missing_tiles(es);
 }
 
 void editor_open_level_file(EditorState *es)
@@ -519,31 +463,19 @@ void editor_open_level_file(EditorState *es)
         }
     } else if (dialog_result == FILE_DIALOG_CANCELLED) {
         editor_set_status(es, "Open cancelled");
+    } else if (dialog_result == FILE_DIALOG_TOO_LONG) {
+        editor_set_status(es, "Open failed: path too long");
     } else if (dialog_result == FILE_DIALOG_INVALID_PATH) {
         editor_set_status(es, "Open failed: file names with line breaks are not supported");
     } else if (dialog_result == FILE_DIALOG_UNAVAILABLE) {
+#if !defined(__APPLE__) && !defined(_WIN32)
         editor_set_status(es, "Open failed: no file picker (install zenity or kdialog)");
+#else
+        editor_set_status(es, "Open failed: no file picker is available");
+#endif
     } else {
         editor_set_status(es, "Open failed: the file picker reported an error");
     }
-}
-
-/*
- * editor_checked_write_path — Copy `path` into out (out_size bytes) when it
- * is a path a Save may write to (path_copy_checked: not empty, short
- * enough, no control characters such as a line break, which could not be
- * shown in the status bar or typed back into the path prompt; the pickers'
- * own names are refused for the same reason, file_dialog_read_path).
- * Returns 0, or -2 with out empty.
- *
- * The document's path can come from the command line, so it is checked
- * here, at the one place every plain Save takes its file name from
- * (editor_document_write_target), rather than trusted because an earlier
- * step opened it.
- */
-static int editor_checked_write_path(const char *path, char *out, size_t out_size)
-{
-    return path_copy_checked(out, path, out_size) == 0 ? 0 : -2;
 }
 
 /*
@@ -682,17 +614,32 @@ static int editor_save_current_level_as_validated(EditorState *es)
         editor_set_status(es, "Save cancelled");
         return -1;
     }
+    if (dialog_result == FILE_DIALOG_TOO_LONG) {
+        editor_set_status(es, "Save failed: path too long");
+        return -1;
+    }
     if (dialog_result == FILE_DIALOG_INVALID_PATH) {
         editor_set_status(es, "Save failed: file names with line breaks are not supported");
         return -1;
     }
     if (dialog_result == FILE_DIALOG_UNAVAILABLE) {
+#if !defined(__APPLE__) && !defined(_WIN32)
         editor_set_status(es, "Save failed: no file picker (install zenity or kdialog)");
+#else
+        editor_set_status(es, "Save failed: no file picker is available");
+#endif
         return -1;
     }
     if (dialog_result != FILE_DIALOG_SELECTED) {
         editor_set_status(es, "Save failed: the file picker reported an error");
         return -1;
+    }
+    {
+        char checked[EDITOR_PATH_MAX];
+        if (editor_checked_write_path(path, checked, sizeof(checked)) != 0) {
+            editor_set_status(es, "Save failed: file names with control characters are not supported");
+            return -1;
+        }
     }
     if (!editor_path_fits(path)) {
         editor_set_status(es, "Save failed: path too long");
@@ -707,7 +654,10 @@ static int editor_save_current_level_as_validated(EditorState *es)
             editor_set_status(es, "Save failed: path too long");
             return -1;
         }
-        memcpy(path, absolute, strlen(absolute) + 1);
+        if (editor_checked_write_path(absolute, path, sizeof(path)) != 0) {
+            editor_set_status(es, "Save failed: file names with control characters are not supported");
+            return -1;
+        }
     }
     /*
      * A new destination is never followed through a symlink.  Following it

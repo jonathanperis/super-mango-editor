@@ -45,6 +45,10 @@
 #include "test_folders.h"
 #include "test_paths.h"  /* TEST_OUT scratch directory */
 #include "check.h"  /* test_run_cases */
+#include "editor_test_helpers.h"
+#include "editor/editor_textures.h"
+#include "editor/snapshot_equal.h"
+#include "editor/widget_ids.h"
 #include "editor/tools.h"
 #include "editor/tools_internal.h"  /* delete_entity */
 #include "editor/undo.h"
@@ -65,23 +69,13 @@
 
 static int expect_int(const char *name, int actual, int expected)
 {
-    if (actual != expected) {
-        fprintf(stderr, "editor_validation_test: %s got %d expected %d\n",
-                name, actual, expected);
-        return 1;
-    }
-    return 0;
+    return editor_test_expect_int("editor_validation_test", name, actual, expected);
 }
 
 static int expect_string(const char *name, const char *actual,
                          const char *expected)
 {
-    if (strcmp(actual, expected) != 0) {
-        fprintf(stderr, "editor_validation_test: %s got '%s' expected '%s'\n",
-                name, actual, expected);
-        return 1;
-    }
-    return 0;
+    return editor_test_expect_string("editor_validation_test", name, actual, expected);
 }
 
 /* Compare a document path with `relative`, a path as a test wrote it. The
@@ -98,102 +92,46 @@ static int expect_document_path(const char *name, const char *actual,
 static int expect_prefix(const char *name, const char *actual,
                          const char *expected)
 {
-    size_t len = strlen(expected);
-
-    if (strncmp(actual, expected, len) != 0) {
-        fprintf(stderr, "editor_validation_test: %s got '%s' expected prefix '%s'\n",
-                name, actual, expected);
-        return 1;
-    }
-    return 0;
+    return editor_test_expect_prefix("editor_validation_test", name, actual, expected);
 }
 
 static int expect_float_value(const char *name, float actual, float expected)
 {
-    float diff = actual - expected;
-    if (diff < 0.0f) diff = -diff;
-    if (diff > 0.001f) {
-        fprintf(stderr, "editor_validation_test: %s got %.3f expected %.3f\n",
-                name, actual, expected);
-        return 1;
-    }
-    return 0;
+    return editor_test_expect_float("editor_validation_test", name, actual, expected);
 }
 
 static void ensure_out_dir(void)
 {
-#ifdef _WIN32
-    _mkdir(MANGO_TEST_OUTDIR);
-#else
-    mkdir(MANGO_TEST_OUTDIR, 0755);
-#endif
+    editor_test_ensure_out_dir();
 }
 
 static void ensure_autosave_dir(void)
 {
-#ifdef _WIN32
-    _mkdir(TEST_OUT "autosave");
-#else
-    mkdir(TEST_OUT "autosave", 0755);
-#endif
+    editor_test_ensure_autosave_dir();
 }
 
 static void remove_directory(const char *path)
 {
-#ifdef _WIN32
-    (void)_rmdir(path);
-#else
-    (void)rmdir(path);
-#endif
+    editor_test_remove_dir(path);
 }
 
 static int make_test_preference_root(char *root, size_t root_size)
 {
-    unsigned long process_id;
-
-#ifdef _WIN32
-    process_id = (unsigned long)_getpid();
-#else
-    process_id = (unsigned long)getpid();
-#endif
-    if (snprintf(root, root_size, TEST_OUT "editor_pref_test_%lu", process_id) < 0)
-        return -1;
-    remove_directory(root);
-#ifdef _WIN32
-    return _mkdir(root);
-#else
-    return mkdir(root, 0755);
-#endif
-}
-
-/* Delete the files one editor kept in its preference folder. */
-static void remove_state_files(const EditorState *state)
-{
-    for (int i = 0; i < state->recovery_entry_count; i++) {
-        remove(state->recovery_entries[i].metadata_path);
-        remove(state->recovery_entries[i].snapshot_path);
-    }
-    remove(state->autosave_path);
-    remove(state->playtest_path);
-    remove(state->recent_path);
-    remove(state->settings_path);
+    return editor_test_make_preference_root(root, root_size,
+                                            TEST_OUT "editor_pref_test_");
 }
 
 static void cleanup_test_preference_root(const char *root,
                                          EditorState *states, int state_count)
 {
-    if (!root || root[0] == '\0' || !states) return;
-    for (int s = 0; s < state_count; s++) remove_state_files(&states[s]);
-    remove_directory(root);
+    editor_test_cleanup_preference_root(root, states, state_count, 0);
 }
 
 /* The same for editors that are not neighbours in one array. */
 static void cleanup_test_preference_root_of(const char *root,
                                             EditorState *const *states, int state_count)
 {
-    if (!root || root[0] == '\0' || !states) return;
-    for (int s = 0; s < state_count; s++) remove_state_files(states[s]);
-    remove_directory(root);
+    editor_test_cleanup_preference_root_of(root, states, state_count, 0);
 }
 
 static int path_stays_in_root(const char *root, const char *path)
@@ -408,6 +346,10 @@ int main(int argc, char **argv)
         CASE(create_only_save_without_hard_links),
         CASE(campaign_add_enforces_max_levels),
         CASE(save_still_finalizes_when_recovery_path_unavailable),
+        CASE(autosave_allows_uncreated_next_phase_and_null_guards),
+        CASE(file_dialog_and_save_as_enforce_checked_paths),
+        CASE(hash_and_snapshot_cover_tile_and_layer_paths),
+        CASE(campaign_syncs_empty_name_and_refreshes_on_partial_save),
 #undef CASE
     };
     return test_run_cases("editor_validation", cases, sizeof(cases) / sizeof(cases[0]),

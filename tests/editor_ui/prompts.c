@@ -107,12 +107,16 @@ static int prompt_returns_to_the_interrupted_frame(void)
     InputEvent event;
     const char *labels[] = {"No", "Yes"};
     int choice = -1, released = 0;
+    int has_drawing = 0, has_texture = 0, has_clip = 0;
     CHECK(open_editor(&es, NULL) == 0);
 
     BeginDrawing();
+    has_drawing = 1;
     BeginTextureMode(tiny_target);
+    has_texture = 1;
     es.drawing_target = &tiny_target;
     ui_clip_begin(&es.ui, 10, 20, 30, 40);
+    has_clip = 1;
     push_event(INPUT_MOUSE_UP, MOUSE_BUTTON_LEFT, 0, 5, 5);  /* pressed before */
     push_key(KEY_TAB, 0);                                    /* Yes -> No */
     push_key(KEY_ENTER, 0);
@@ -129,9 +133,12 @@ static int prompt_returns_to_the_interrupted_frame(void)
           es.ui.clip_w == 30 && es.ui.clip_h == 40);
     DrawRectangle(0, 0, 4, 4, ui_color(&es.ui, UI_COLOR_ACCENT));  /* still drawing */
     ui_clip_end(&es.ui);
+    has_clip = 0;
     EndTextureMode();
+    has_texture = 0;
     es.drawing_target = NULL;
     EndDrawing();
+    has_drawing = 0;
     CHECK(result == 0 && choice == 0);
     /* Wrapped at spaces, and the path, wider than the box, cut inside. */
     const DialogLayout *layout = dialog_choice_test_layout();
@@ -176,11 +183,18 @@ static int prompt_returns_to_the_interrupted_frame(void)
         EndTextureMode();
         es.drawing_target = NULL;
         EndDrawing();
+        editor_run_pending_action(&es);
     }
     CHECK(dialog_choice_test_frames() > frames);
     CHECK(es.level.screen_count == 6 && es.modified);
     CHECK(strstr(es.status_message, "confirmation failed") != NULL);
 done:
+    if (has_clip) ui_clip_end(&es.ui);
+    if (has_texture) {
+        EndTextureMode();
+        es.drawing_target = NULL;
+    }
+    if (has_drawing) EndDrawing();
     input_clear();
     clear_dialog_seams();
     close_editor(&es);
@@ -406,6 +420,68 @@ static int dialog_path_pastes_long_paths_without_truncation(void)
     CHECK(strcmp(buf, "prefix/ok.toml") == 0);
 done:
     editor_test_set_clipboard("");
+    input_clear();
+    clear_dialog_seams();
+    close_editor(&es);
+    return failed;
+}
+
+/*
+ * Toolbar modal actions defer until after EndDrawing() so drawing stays
+ * balanced (EC-HIGH-01); Space release or focus loss during a modal resets
+ * es->mouse.space_held; dialog_choice text input strips control bytes
+ * < 0x20 and 0x7f (EC-MED-03).
+ */
+static int toolbar_modal_defers_and_space_releases_in_prompt(void)
+{
+    int failed = 0;
+    EditorState es;
+    char buf[128] = {0};
+    InputEvent ev;
+
+    CHECK(open_editor(&es, NULL) == 0);
+    es.level.screen_count = 6;
+    editor_refresh_dirty(&es);
+
+    /* Hold Space, then trigger deferred toolbar New while releasing Space in prompt. */
+    push_event(INPUT_KEY_DOWN, KEY_SPACE, 0, NEUTRAL_X, NEUTRAL_Y);
+    ui_frame(&es, NEUTRAL_X, NEUTRAL_Y);
+    CHECK(es.mouse.space_held == 1);
+
+    editor_test_set_discard_choice(-1);
+    push_event(INPUT_KEY_UP, KEY_SPACE, 0, 0, 0);
+    push_key(KEY_ENTER, 0); /* Discard is default button when armed with prompt */
+    click_frame(&es, EDITOR_W - 4 - 52 - 4 * 68 + 20, 16);
+    CHECK(es.pending_action == EDITOR_PENDING_NONE);
+    CHECK(es.mouse.space_held == 0);
+
+    /* Focus loss during a prompt also clears space_held. */
+    push_event(INPUT_KEY_DOWN, KEY_SPACE, 0, NEUTRAL_X, NEUTRAL_Y);
+    ui_frame(&es, NEUTRAL_X, NEUTRAL_Y);
+    CHECK(es.mouse.space_held == 1);
+    memset(&ev, 0, sizeof(ev));
+    ev.type = INPUT_FOCUS;
+    ev.focused = 0;
+    input_push(&ev);
+    push_key(KEY_ESCAPE, 0);
+    CHECK(dialog_path("Open Level", "Path:", buf, (int)sizeof(buf)) == FILE_DIALOG_CANCELLED);
+    CHECK(es.mouse.space_held == 0);
+
+    /* EC-MED-03: append_text strips < 0x20 and 0x7f control bytes. */
+    buf[0] = '\0';
+    input_clear();
+    push_text("ab");
+    memset(&ev, 0, sizeof(ev));
+    ev.type = INPUT_TEXT;
+    ev.text[0] = 0x07;
+    input_push(&ev);
+    ev.text[0] = 0x7f;
+    input_push(&ev);
+    push_text("c.toml");
+    push_key(KEY_ENTER, 0);
+    CHECK(dialog_path("Open Level", "Path:", buf, (int)sizeof(buf)) == FILE_DIALOG_SELECTED);
+    CHECK(strcmp(buf, "abc.toml") == 0);
+done:
     input_clear();
     clear_dialog_seams();
     close_editor(&es);

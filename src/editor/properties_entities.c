@@ -65,6 +65,10 @@ static const char *fplat_mode_opts[] = { "Static", "Crumble", "Rail" };
  */
 static const char *vine_type_opts[] = { "Green", "Brown" };
 
+static const char *end_cap_opts[] = { "Open (0)", "Capped (1)" };
+
+static const char *saw_dir_opts[] = { "Left (-1)", "Right (+1)" };
+
 /* ------------------------------------------------------------------ */
 /* Field rows: one table instead of one function per entity            */
 /* ------------------------------------------------------------------ */
@@ -96,13 +100,16 @@ static const char *vine_type_opts[] = { "Green", "Brown" };
  * below: a button, a path dropdown, fields that depend on a mode.
  */
 typedef enum {
-    ROW_FLOAT,          /* any number                                        */
-    ROW_FLOAT_NONZERO,  /* a speed: -limit..limit, never 0 (`hi` is limit)   */
-    ROW_FLOAT_LIMITED,  /* lo..hi                                            */
-    ROW_FLOAT_BELOW,    /* at most (the float at other_offset) - gap         */
-    ROW_FLOAT_ABOVE,    /* at least (the float at other_offset) + gap        */
-    ROW_INT,            /* any whole number                                  */
-    ROW_CHOICE          /* an int-sized member picked from a dropdown        */
+    ROW_FLOAT_WORLD_X,    /* 0 .. world_w                                       */
+    ROW_FLOAT_NONZERO,    /* a speed: -limit..limit, never 0 (`hi` is limit)    */
+    ROW_FLOAT_LIMITED,    /* lo..hi                                             */
+    ROW_FLOAT_BELOW,      /* 0 .. other - gap                                   */
+    ROW_FLOAT_ABOVE,      /* other + gap .. world_w                             */
+    ROW_INT_WORLD_X,      /* 0 .. (int)world_w                                  */
+    ROW_INT_LIMITED,      /* (int)lo .. (int)hi                                 */
+    ROW_INT_RAIL_INDEX,   /* 0 .. rail_count - 1 (or 0 when no rails)           */
+    ROW_CHOICE,           /* an int-sized member picked from a dropdown (0..n)  */
+    ROW_INT_PAIR_CHOICE   /* dropdown mapping index 0 -> lo, index 1 -> hi      */
 } PropertyRowKind;
 
 typedef struct {
@@ -110,31 +117,37 @@ typedef struct {
     int             id;           /* FIELD_ID(type, id) is the widget id    */
     PropertyRowKind kind;
     size_t          offset;       /* where the value is in the placement    */
-    float           lo, hi;       /* ROW_FLOAT_LIMITED / ROW_FLOAT_NONZERO  */
+    float           lo, hi;       /* range or pair choice values            */
     size_t          other_offset; /* ROW_FLOAT_BELOW / ABOVE: the other end */
     float           gap;          /* ... and how far apart they must stay   */
-    const char    **options;      /* ROW_CHOICE: the dropdown's entries     */
+    const char    **options;      /* dropdown entries                       */
     int             option_count;
 } PropertyRow;
 
 #define ROW_COUNT(rows) ((int)(sizeof(rows) / sizeof((rows)[0])))
 
 /* Shorthand for the row kinds. T is the placement struct, m its member. */
-#define FLOAT_ROW(key, id, T, m) \
-    { key, id, ROW_FLOAT, offsetof(T, m), 0, 0, 0, 0, NULL, 0 }
-#define INT_ROW(key, id, T, m) \
-    { key, id, ROW_INT, offsetof(T, m), 0, 0, 0, 0, NULL, 0 }
+#define WORLD_X_ROW(key, id, T, m) \
+    { key, id, ROW_FLOAT_WORLD_X, offsetof(T, m), 0, 0, 0, 0, NULL, 0 }
+#define WORLD_INT_ROW(key, id, T, m) \
+    { key, id, ROW_INT_WORLD_X, offsetof(T, m), 0, 0, 0, 0, NULL, 0 }
+#define INT_LIMITED_ROW(key, id, T, m, lo, hi) \
+    { key, id, ROW_INT_LIMITED, offsetof(T, m), (float)(lo), (float)(hi), 0, 0, NULL, 0 }
+#define RAIL_INDEX_ROW(key, id, T, m) \
+    { key, id, ROW_INT_RAIL_INDEX, offsetof(T, m), 0, 0, 0, 0, NULL, 0 }
 #define SPEED_ROW(key, id, T, m, limit) \
-    { key, id, ROW_FLOAT_NONZERO, offsetof(T, m), 0, limit, 0, 0, NULL, 0 }
+    { key, id, ROW_FLOAT_NONZERO, offsetof(T, m), 0, (float)(limit), 0, 0, NULL, 0 }
 #define LIMITED_ROW(key, id, T, m, lo, hi) \
-    { key, id, ROW_FLOAT_LIMITED, offsetof(T, m), lo, hi, 0, 0, NULL, 0 }
+    { key, id, ROW_FLOAT_LIMITED, offsetof(T, m), (float)(lo), (float)(hi), 0, 0, NULL, 0 }
 /* The two ends of a patrol: the left one stays `gap` below the right one. */
 #define PATROL_LEFT_ROW(key, id, T, m, right_member, gap) \
-    { key, id, ROW_FLOAT_BELOW, offsetof(T, m), 0, 0, offsetof(T, right_member), gap, NULL, 0 }
+    { key, id, ROW_FLOAT_BELOW, offsetof(T, m), 0, 0, offsetof(T, right_member), (float)(gap), NULL, 0 }
 #define PATROL_RIGHT_ROW(key, id, T, m, left_member, gap) \
-    { key, id, ROW_FLOAT_ABOVE, offsetof(T, m), 0, 0, offsetof(T, left_member), gap, NULL, 0 }
+    { key, id, ROW_FLOAT_ABOVE, offsetof(T, m), 0, 0, offsetof(T, left_member), (float)(gap), NULL, 0 }
 #define CHOICE_ROW(key, id, T, m, options) \
     { key, id, ROW_CHOICE, offsetof(T, m), 0, 0, 0, 0, options, ROW_COUNT(options) }
+#define INT_PAIR_CHOICE_ROW(key, id, T, m, v0, v1, options) \
+    { key, id, ROW_INT_PAIR_CHOICE, offsetof(T, m), (float)(v0), (float)(v1), 0, 0, options, ROW_COUNT(options) }
 
 /* A choice is stored through an int; the enums it is used for are that size. */
 _Static_assert(sizeof(RailLayout) == sizeof(int) && sizeof(AxeTrapMode) == sizeof(int),
@@ -158,44 +171,67 @@ static int draw_row(EditorState *es, EntityType type, void *item, const Property
     /* The member's address: `offset` bytes into the struct at item. */
     void *member = (char *)item + row->offset;
     int id = FIELD_ID(type, row->id);
+    float world_w = editor_world_width(&es->level);
 
     field_label(es, y, row->key, id);
     switch (row->kind) {
-    case ROW_FLOAT:
-        return ui_float_field(&es->ui, id, FIELD_X, y, FIELD_W, member);
+    case ROW_FLOAT_WORLD_X:
+        return ui_float_field_limited(&es->ui, id, FIELD_X, y, FIELD_W,
+                                      member, 0.0f, world_w);
     case ROW_FLOAT_NONZERO:
         return ui_float_field_nonzero(&es->ui, id, FIELD_X, y, FIELD_W,
                                       member, row->hi);
-    case ROW_FLOAT_LIMITED:
+    case ROW_FLOAT_LIMITED: {
+        float hi = row->hi > 0.0f ? row->hi : world_w;
         return ui_float_field_limited(&es->ui, id, FIELD_X, y, FIELD_W,
-                                      member, row->lo, row->hi);
-    case ROW_FLOAT_BELOW:
+                                      member, row->lo, hi);
+    }
+    case ROW_FLOAT_BELOW: {
+        float hi = float_at(item, row->other_offset) - row->gap;
+        if (hi < 0.0f) hi = 0.0f;
         return ui_float_field_limited(&es->ui, id, FIELD_X, y, FIELD_W, member,
-                                      -FLT_MAX, float_at(item, row->other_offset) - row->gap);
-    case ROW_FLOAT_ABOVE:
+                                      0.0f, hi);
+    }
+    case ROW_FLOAT_ABOVE: {
+        float lo = float_at(item, row->other_offset) + row->gap;
+        if (lo > world_w) lo = world_w;
         return ui_float_field_limited(&es->ui, id, FIELD_X, y, FIELD_W, member,
-                                      float_at(item, row->other_offset) + row->gap, FLT_MAX);
-    case ROW_INT:
-        return ui_int_field(&es->ui, id, FIELD_X, y, FIELD_W, member);
+                                      lo, world_w);
+    }
+    case ROW_INT_WORLD_X:
+        return ui_int_field_limited(&es->ui, id, FIELD_X, y, FIELD_W, member,
+                                    0, (int)world_w, 1);
+    case ROW_INT_LIMITED:
+        return ui_int_field_limited(&es->ui, id, FIELD_X, y, FIELD_W, member,
+                                    (int)row->lo, (int)row->hi, 1);
+    case ROW_INT_RAIL_INDEX: {
+        int max_idx = es->level.rail_count > 0 ? es->level.rail_count - 1 : 0;
+        return ui_int_field_limited(&es->ui, id, FIELD_X, y, FIELD_W, member,
+                                    0, max_idx, 1);
+    }
     case ROW_CHOICE:
-        return ui_dropdown(&es->ui, id, FIELD_X, y, FIELD_W, row->options, row->option_count,
-                           member);
+        return ui_dropdown(&es->ui, id, FIELD_X, y, FIELD_W, row->options,
+                           row->option_count, member);
+    case ROW_INT_PAIR_CHOICE: {
+        int *ip = (int *)member;
+        int sel = (*ip == (int)row->hi) ? 1 : 0;
+        if (ui_dropdown(&es->ui, id, FIELD_X, y, FIELD_W, row->options,
+                        row->option_count, &sel)) {
+            *ip = sel ? (int)row->hi : (int)row->lo;
+            return 1;
+        }
+        return 0;
+    }
     }
     return 0;
 }
 
-/*
- * draw_row hands `member`, a void *, to widgets that take a float * or an
- * int *.  C converts a void * to any object pointer without a cast; that
- * is sound because `item` points at a real placement struct and `offset`
- * came from offsetof on a float (or int) member of that struct, so the
- * address is that member's own and is aligned for it.
- */
-
-/* How many bytes a row's value takes in the placement struct. */
 static size_t row_size(const PropertyRow *row)
 {
-    return row->kind == ROW_INT || row->kind == ROW_CHOICE ? sizeof(int) : sizeof(float);
+    return (row->kind == ROW_INT_WORLD_X || row->kind == ROW_INT_LIMITED ||
+            row->kind == ROW_INT_RAIL_INDEX || row->kind == ROW_CHOICE ||
+            row->kind == ROW_INT_PAIR_CHOICE)
+           ? sizeof(int) : sizeof(float);
 }
 
 /*
@@ -237,17 +273,17 @@ static void draw_rows(EditorState *es, EntityType type, void *item,
 
 static const PropertyRow s_rail_rows[] = {
     CHOICE_ROW("layout", 0, RailPlacement, layout, rail_layout_opts),
-    INT_ROW("x", 1, RailPlacement, x),
-    INT_ROW("y", 2, RailPlacement, y),
-    INT_ROW("w", 3, RailPlacement, w),
-    INT_ROW("h", 4, RailPlacement, h),
-    INT_ROW("end_cap", 5, RailPlacement, end_cap),
+    WORLD_INT_ROW("x", 1, RailPlacement, x),
+    INT_LIMITED_ROW("y", 2, RailPlacement, y, 0, GAME_H - RAIL_TILE_H),
+    INT_LIMITED_ROW("w", 3, RailPlacement, w, 2, MAX_RAIL_TILES),
+    INT_LIMITED_ROW("h", 4, RailPlacement, h, 2, MAX_RAIL_TILES),
+    CHOICE_ROW("end_cap", 5, RailPlacement, end_cap, end_cap_opts),
 };
 
-/* Coins and the three star colours are all "float x, y". */
+/* Coins and the three star colours are bounded to the world rectangle. */
 static const PropertyRow s_xy_rows[] = {
-    FLOAT_ROW("x", 0, CoinPlacement, x),
-    FLOAT_ROW("y", 1, CoinPlacement, y),
+    WORLD_X_ROW("x", 0, CoinPlacement, x),
+    LIMITED_ROW("y", 1, CoinPlacement, y, 0, GAME_H),
 };
 _Static_assert(sizeof(CoinPlacement) == sizeof(StarYellowPlacement) &&
                sizeof(CoinPlacement) == sizeof(StarGreenPlacement) &&
@@ -257,22 +293,22 @@ _Static_assert(sizeof(CoinPlacement) == sizeof(StarYellowPlacement) &&
                offsetof(CoinPlacement, y) == offsetof(StarRedPlacement, y),
                "coins and stars share s_xy_rows: keep their layouts the same");
 
-/* The player spawn is two members of LevelDef itself. */
+/* The player spawn allows -1 sentinel or world coordinates (hi=0 -> world_w). */
 static const PropertyRow s_player_spawn_rows[] = {
-    FLOAT_ROW("x", 0, LevelDef, player_start_x),
-    FLOAT_ROW("y", 1, LevelDef, player_start_y),
+    LIMITED_ROW("x", 0, LevelDef, player_start_x, -1, 0),
+    LIMITED_ROW("y", 1, LevelDef, player_start_y, -1, GAME_H),
 };
 
 static const PropertyRow s_spider_rows[] = {
-    FLOAT_ROW("x", 0, SpiderPlacement, x),
+    WORLD_X_ROW("x", 0, SpiderPlacement, x),
     SPEED_ROW("vx", 1, SpiderPlacement, vx, MAX_PATROL_SPEED),
     PATROL_LEFT_ROW("patrol_x0", 2, SpiderPlacement, patrol_x0, patrol_x1, SPIDER_FRAME_W),
     PATROL_RIGHT_ROW("patrol_x1", 3, SpiderPlacement, patrol_x1, patrol_x0, SPIDER_FRAME_W),
-    INT_ROW("frame_index", 4, SpiderPlacement, frame_index),
+    INT_LIMITED_ROW("frame_index", 4, SpiderPlacement, frame_index, 0, SPIDER_FRAMES - 1),
 };
 
 static const PropertyRow s_jumping_spider_rows[] = {
-    FLOAT_ROW("x", 0, JumpingSpiderPlacement, x),
+    WORLD_X_ROW("x", 0, JumpingSpiderPlacement, x),
     SPEED_ROW("vx", 1, JumpingSpiderPlacement, vx, MAX_PATROL_SPEED),
     PATROL_LEFT_ROW("patrol_x0", 2, JumpingSpiderPlacement, patrol_x0, patrol_x1, SPIDER_FRAME_W),
     PATROL_RIGHT_ROW("patrol_x1", 3, JumpingSpiderPlacement, patrol_x1, patrol_x0, SPIDER_FRAME_W),
@@ -280,76 +316,77 @@ static const PropertyRow s_jumping_spider_rows[] = {
 
 /* Birds and faster birds are both BirdPlacement: one table, two arrays. */
 static const PropertyRow s_bird_rows[] = {
-    FLOAT_ROW("x", 0, BirdPlacement, x),
-    FLOAT_ROW("base_y", 1, BirdPlacement, base_y),
+    WORLD_X_ROW("x", 0, BirdPlacement, x),
+    LIMITED_ROW("base_y", 1, BirdPlacement, base_y, 0, GAME_H - BIRD_ART_H),
     SPEED_ROW("vx", 2, BirdPlacement, vx, MAX_PATROL_SPEED),
     PATROL_LEFT_ROW("patrol_x0", 3, BirdPlacement, patrol_x0, patrol_x1, BIRD_FRAME_W),
     PATROL_RIGHT_ROW("patrol_x1", 4, BirdPlacement, patrol_x1, patrol_x0, BIRD_FRAME_W),
-    INT_ROW("frame_index", 5, BirdPlacement, frame_index),
+    INT_LIMITED_ROW("frame_index", 5, BirdPlacement, frame_index, 0, BIRD_FRAMES - 1),
 };
 
 /* Fish and faster fish are both FishPlacement. */
 static const PropertyRow s_fish_rows[] = {
-    FLOAT_ROW("x", 0, FishPlacement, x),
+    WORLD_X_ROW("x", 0, FishPlacement, x),
     SPEED_ROW("vx", 1, FishPlacement, vx, MAX_PATROL_SPEED),
     PATROL_LEFT_ROW("patrol_x0", 2, FishPlacement, patrol_x0, patrol_x1, FISH_RENDER_W),
     PATROL_RIGHT_ROW("patrol_x1", 3, FishPlacement, patrol_x1, patrol_x0, FISH_RENDER_W),
 };
 
 static const PropertyRow s_axe_trap_rows[] = {
-    FLOAT_ROW("pillar_x", 0, AxeTrapPlacement, pillar_x),
-    FLOAT_ROW("y", 3, AxeTrapPlacement, y),
+    WORLD_X_ROW("pillar_x", 0, AxeTrapPlacement, pillar_x),
+    LIMITED_ROW("y", 3, AxeTrapPlacement, y, 0, GAME_H - AXE_DISPLAY_H),
     CHOICE_ROW("mode", 1, AxeTrapPlacement, mode, axe_mode_opts),
 };
 
 static const PropertyRow s_circular_saw_rows[] = {
-    FLOAT_ROW("x", 0, CircularSawPlacement, x),
-    FLOAT_ROW("y", 4, CircularSawPlacement, y),
-    FLOAT_ROW("patrol_x0", 1, CircularSawPlacement, patrol_x0),
-    FLOAT_ROW("patrol_x1", 2, CircularSawPlacement, patrol_x1),
-    INT_ROW("direction", 3, CircularSawPlacement, direction),
+    WORLD_X_ROW("x", 0, CircularSawPlacement, x),
+    LIMITED_ROW("y", 4, CircularSawPlacement, y, 0, GAME_H - SAW_DISPLAY_H),
+    PATROL_LEFT_ROW("patrol_x0", 1, CircularSawPlacement, patrol_x0, patrol_x1, 0),
+    PATROL_RIGHT_ROW("patrol_x1", 2, CircularSawPlacement, patrol_x1, patrol_x0, 0),
+    INT_PAIR_CHOICE_ROW("direction", 3, CircularSawPlacement, direction, -1, 1, saw_dir_opts),
 };
 
 static const PropertyRow s_spike_row_rows[] = {
-    FLOAT_ROW("x", 0, SpikeRowPlacement, x),
-    INT_ROW("count", 1, SpikeRowPlacement, count),
+    WORLD_X_ROW("x", 0, SpikeRowPlacement, x),
+    INT_LIMITED_ROW("count", 1, SpikeRowPlacement, count, 1, MAX_SPIKE_TILES),
 };
 
 static const PropertyRow s_spike_platform_rows[] = {
-    FLOAT_ROW("x", 0, SpikePlatformPlacement, x),
-    FLOAT_ROW("y", 1, SpikePlatformPlacement, y),
-    INT_ROW("tile_count", 2, SpikePlatformPlacement, tile_count),
+    WORLD_X_ROW("x", 0, SpikePlatformPlacement, x),
+    LIMITED_ROW("y", 1, SpikePlatformPlacement, y, 0, GAME_H - SPIKE_PLAT_SRC_H),
+    INT_LIMITED_ROW("tile_count", 2, SpikePlatformPlacement, tile_count, 1, MAX_SPIKE_TILES),
 };
 
 static const PropertyRow s_spike_block_rows[] = {
-    INT_ROW("rail_index", 0, SpikeBlockPlacement, rail_index),
-    FLOAT_ROW("t_offset", 1, SpikeBlockPlacement, t_offset),
+    RAIL_INDEX_ROW("rail_index", 0, SpikeBlockPlacement, rail_index),
+    LIMITED_ROW("t_offset", 1, SpikeBlockPlacement, t_offset, 0, MAX_RAIL_TILES),
     LIMITED_ROW("speed", 2, SpikeBlockPlacement, speed, RAIL_SPEED_MIN, MAX_RAIL_SPEED),
 };
 
 static const PropertyRow s_bridge_rows[] = {
-    FLOAT_ROW("x", 0, BridgePlacement, x),
-    FLOAT_ROW("y", 1, BridgePlacement, y),
-    INT_ROW("brick_count", 2, BridgePlacement, brick_count),
+    WORLD_X_ROW("x", 0, BridgePlacement, x),
+    LIMITED_ROW("y", 1, BridgePlacement, y, 0, GAME_H - BRIDGE_TILE_H),
+    INT_LIMITED_ROW("brick_count", 2, BridgePlacement, brick_count, 1, MAX_BRIDGE_BRICKS),
 };
 
 static const PropertyRow s_vine_rows[] = {
-    FLOAT_ROW("x", 0, VinePlacement, x),
-    FLOAT_ROW("y", 1, VinePlacement, y),
-    INT_ROW("tile_count", 2, VinePlacement, tile_count),
+    WORLD_X_ROW("x", 0, VinePlacement, x),
+    LIMITED_ROW("y", 1, VinePlacement, y, 0, GAME_H - VINE_H),
+    INT_LIMITED_ROW("tile_count", 2, VinePlacement, tile_count, 1, 1 + (GAME_H - VINE_H) / VINE_STEP),
     CHOICE_ROW("vine_type", 3, VinePlacement, vine_type, vine_type_opts),
 };
 
-/* Ladders and ropes are both "float x, y; int tile_count". */
-static const PropertyRow s_climbable_rows[] = {
-    FLOAT_ROW("x", 0, LadderPlacement, x),
-    FLOAT_ROW("y", 1, LadderPlacement, y),
-    INT_ROW("tile_count", 2, LadderPlacement, tile_count),
+/* Ladders and ropes share field offsets but have distinct tile_count limits. */
+static const PropertyRow s_ladder_rows[] = {
+    WORLD_X_ROW("x", 0, LadderPlacement, x),
+    LIMITED_ROW("y", 1, LadderPlacement, y, 0, GAME_H - LADDER_H),
+    INT_LIMITED_ROW("tile_count", 2, LadderPlacement, tile_count, 1, 1 + (GAME_H - LADDER_H) / LADDER_STEP),
 };
-_Static_assert(sizeof(LadderPlacement) == sizeof(RopePlacement) &&
-               offsetof(LadderPlacement, y) == offsetof(RopePlacement, y) &&
-               offsetof(LadderPlacement, tile_count) == offsetof(RopePlacement, tile_count),
-               "ladders and ropes share s_climbable_rows: keep their layouts the same");
+static const PropertyRow s_rope_rows[] = {
+    WORLD_X_ROW("x", 0, RopePlacement, x),
+    LIMITED_ROW("y", 1, RopePlacement, y, 0, GAME_H - ROPE_H),
+    INT_LIMITED_ROW("tile_count", 2, RopePlacement, tile_count, 1, 1 + (GAME_H - ROPE_H) / ROPE_STEP),
+};
 
 /*
  * s_row_tables — which entity types are drawn from a table, and where
@@ -388,8 +425,8 @@ static const PropertyRowTable s_row_tables[ENT_COUNT] = {
     [ENT_SPIKE_BLOCK]    = ROWS_FOR(s_spike_block_rows, spike_blocks),
     [ENT_BRIDGE]         = ROWS_FOR(s_bridge_rows, bridges),
     [ENT_VINE]           = ROWS_FOR(s_vine_rows, vines),
-    [ENT_LADDER]         = ROWS_FOR(s_climbable_rows, ladders),
-    [ENT_ROPE]           = ROWS_FOR(s_climbable_rows, ropes),
+    [ENT_LADDER]         = ROWS_FOR(s_ladder_rows, ladders),
+    [ENT_ROPE]           = ROWS_FOR(s_rope_rows, ropes),
 };
 
 int properties_type_has_rows(EntityType type)
@@ -441,16 +478,19 @@ void draw_floor_gap_properties(EditorState *es, int y)
 void draw_checkpoint_properties(EditorState *es, int y)
 {
     CheckpointPlacement *p = &es->level.checkpoints[es->selection.index];
+    float world_w = editor_world_width(&es->level);
     int screen = p->x >= 0.0f && p->x <= MAX_LEVEL_SCREENS * GAME_W
                ? (int)(p->x / GAME_W) : -1;
     field_label(es, y, "x", FIELD_ID(ENT_CHECKPOINT, 0));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_CHECKPOINT, 0),
-                       FIELD_X, y, FIELD_W, &p->x))
+    if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_CHECKPOINT, 0),
+                               FIELD_X, y, FIELD_W, &p->x,
+                               0.0f, world_w - (float)TILE_SIZE))
         editor_commit_change(es);
     y += ROW_H;
     field_label(es, y, "y", FIELD_ID(ENT_CHECKPOINT, 1));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_CHECKPOINT, 1),
-                       FIELD_X, y, FIELD_W, &p->y))
+    if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_CHECKPOINT, 1),
+                               FIELD_X, y, FIELD_W, &p->y,
+                               0.0f, (float)GAME_H))
         editor_commit_change(es);
     y += ROW_H;
     ui_label(&es->ui, CONTENT_X, y, "screen:");
@@ -472,22 +512,26 @@ void draw_checkpoint_properties(EditorState *es, int y)
 void draw_platform_properties(EditorState *es, int y)
 {
     PlatformPlacement *p = &es->level.platforms[es->selection.index];
+    int world_tiles = (int)editor_world_width(&es->level) / TILE_SIZE;
+    float max_x = editor_world_width(&es->level) - (float)TILE_SIZE;
 
     field_label(es, y, "x", FIELD_ID(ENT_PLATFORM, 0));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_PLATFORM, 0),
-                       FIELD_X, y, FIELD_W, &p->x))
+    if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_PLATFORM, 0),
+                               FIELD_X, y, FIELD_W, &p->x, 0.0f, max_x))
         editor_commit_change(es);
     y += ROW_H;
 
     field_label(es, y, "tile_height", FIELD_ID(ENT_PLATFORM, 1));
-    if (ui_int_field(&es->ui, FIELD_ID(ENT_PLATFORM, 1),
-                     FIELD_X, y, FIELD_W, &p->tile_height))
+    if (ui_int_field_limited(&es->ui, FIELD_ID(ENT_PLATFORM, 1),
+                             FIELD_X, y, FIELD_W, &p->tile_height,
+                             1, (FLOOR_Y + 16) / TILE_SIZE, 1))
         editor_commit_change(es);
     y += ROW_H;
 
     field_label(es, y, "tile_width", FIELD_ID(ENT_PLATFORM, 2));
-    if (ui_int_field(&es->ui, FIELD_ID(ENT_PLATFORM, 2),
-                     FIELD_X, y, FIELD_W, &p->tile_width))
+    if (ui_int_field_limited(&es->ui, FIELD_ID(ENT_PLATFORM, 2),
+                             FIELD_X, y, FIELD_W, &p->tile_width,
+                             0, world_tiles, 1))
         editor_commit_change(es);
     y += ROW_H;
 
@@ -515,26 +559,23 @@ void draw_platform_properties(EditorState *es, int y)
 /* draw_last_star_properties — Fields for the selected last star. */
 void draw_last_star_properties(EditorState *es, int y)
 {
-    /*
-     * last_star is a single struct in LevelDef, not an array.
-     * The selection index is always 0 for this type.
-     */
     LastStarPlacement *p = &es->level.last_star;
+    float max_x = editor_world_width(&es->level) - (float)LAST_STAR_DISPLAY_W;
 
     field_label(es, y, "x", FIELD_ID(ENT_LAST_STAR, 0));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_LAST_STAR, 0),
-                       FIELD_X, y, FIELD_W, &p->x))
+    if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_LAST_STAR, 0),
+                               FIELD_X, y, FIELD_W, &p->x, 0.0f, max_x))
         editor_commit_change(es);
     y += ROW_H;
 
     field_label(es, y, "y", FIELD_ID(ENT_LAST_STAR, 1));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_LAST_STAR, 1),
-                       FIELD_X, y, FIELD_W, &p->y))
+    if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_LAST_STAR, 1),
+                               FIELD_X, y, FIELD_W, &p->y, 0.0f, (float)GAME_H))
         editor_commit_change(es);
     y += ROW_H;
 
     /* Next phase path for level linking */
-    ui_label(&es->ui, CONTENT_X, y, "next phase:");
+    field_label(es, y, "next_phase", FIELD_ID(ENT_LAST_STAR, 2));
     y += ROW_H;
     if (ui_text_field_hint(&es->ui, FIELD_ID(ENT_LAST_STAR, 2),
                            CONTENT_X, y, FIELD_W * 2,
@@ -543,53 +584,41 @@ void draw_last_star_properties(EditorState *es, int y)
         editor_commit_change(es);
 }
 
-/* draw_blue_flame_properties — Fields for the selected blue flame. */
+static void draw_flame_properties(EditorState *es, int y, EntityType type, float *xp)
+{
+    field_label(es, y, "x", FIELD_ID(type, 0));
+    if (ui_float_field_limited(&es->ui, FIELD_ID(type, 0),
+                               FIELD_X, y, FIELD_W, xp,
+                               0.0f, editor_world_width(&es->level))) {
+        /* A typed x lands on the nearest gap, as a click would. */
+        *xp = editor_nearest_floor_gap(&es->level, *xp);
+        editor_commit_change(es);
+    }
+}
+
 void draw_blue_flame_properties(EditorState *es, int y)
 {
-    BlueFlamePlacement *p =
-        &es->level.blue_flames[es->selection.index];
-
-    field_label(es, y, "x", FIELD_ID(ENT_BLUE_FLAME, 0));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_BLUE_FLAME, 0),
-                       FIELD_X, y, FIELD_W, &p->x)) {
-        /* A typed x lands on the nearest gap, as a click would. */
-        p->x = editor_nearest_floor_gap(&es->level, p->x);
-        editor_commit_change(es);
-    }
+    draw_flame_properties(es, y, ENT_BLUE_FLAME,
+                          &es->level.blue_flames[es->selection.index].x);
 }
 
-/* draw_fire_flame_properties — Fields for the selected fire flame. */
 void draw_fire_flame_properties(EditorState *es, int y)
 {
-    FireFlamePlacement *p =
-        &es->level.fire_flames[es->selection.index];
-
-    field_label(es, y, "x", FIELD_ID(ENT_FIRE_FLAME, 0));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_FIRE_FLAME, 0),
-                       FIELD_X, y, FIELD_W, &p->x)) {
-        /* A typed x lands on the nearest gap, as a click would. */
-        p->x = editor_nearest_floor_gap(&es->level, p->x);
-        editor_commit_change(es);
-    }
+    draw_flame_properties(es, y, ENT_FIRE_FLAME,
+                          &es->level.fire_flames[es->selection.index].x);
 }
 
-/* draw_float_platform_properties — Fields for the selected float platform. */
 void draw_float_platform_properties(EditorState *es, int y)
 {
     FloatPlatformPlacement *p =
         &es->level.float_platforms[es->selection.index];
+    float world_w = editor_world_width(&es->level);
 
-    /*
-     * mode — dropdown selecting Static, Crumble, or Rail.
-     * Cast FloatPlatformMode to int for the dropdown widget.
-     */
     int mode_sel = (int)p->mode;
     field_label(es, y, "mode", FIELD_ID(ENT_FLOAT_PLATFORM, 0));
     if (ui_dropdown(&es->ui, FIELD_ID(ENT_FLOAT_PLATFORM, 0),
                     FIELD_X, y, FIELD_W,
                     fplat_mode_opts, 3, &mode_sel)) {
-        /* The switch to Rail re-checks the stored rail (see tools.c).  A
-         * refused switch changes nothing, so the commit records nothing. */
         (void)editor_set_float_platform_mode(es, es->selection.index,
                                              (FloatPlatformMode)mode_sel);
         editor_commit_change(es);
@@ -597,26 +626,26 @@ void draw_float_platform_properties(EditorState *es, int y)
     y += ROW_H;
 
     field_label(es, y, "x", FIELD_ID(ENT_FLOAT_PLATFORM, 1));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_FLOAT_PLATFORM, 1),
-                       FIELD_X, y, FIELD_W, &p->x))
+    if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_FLOAT_PLATFORM, 1),
+                               FIELD_X, y, FIELD_W, &p->x, 0.0f, world_w))
         editor_commit_change(es);
     y += ROW_H;
 
     field_label(es, y, "y", FIELD_ID(ENT_FLOAT_PLATFORM, 2));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_FLOAT_PLATFORM, 2),
-                       FIELD_X, y, FIELD_W, &p->y))
+    if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_FLOAT_PLATFORM, 2),
+                               FIELD_X, y, FIELD_W, &p->y,
+                               0.0f, (float)(GAME_H - FLOAT_PLATFORM_H)))
         editor_commit_change(es);
     y += ROW_H;
 
     field_label(es, y, "tile_count", FIELD_ID(ENT_FLOAT_PLATFORM, 3));
-    if (ui_int_field(&es->ui, FIELD_ID(ENT_FLOAT_PLATFORM, 3),
-                     FIELD_X, y, FIELD_W, &p->tile_count))
+    if (ui_int_field_limited(&es->ui, FIELD_ID(ENT_FLOAT_PLATFORM, 3),
+                             FIELD_X, y, FIELD_W, &p->tile_count,
+                             1, MAX_SPIKE_TILES, 1))
         editor_commit_change(es);
     y += ROW_H;
 
     field_label(es, y, "rail_index", FIELD_ID(ENT_FLOAT_PLATFORM, 4));
-    /* A rail rider's index must name an existing rail; other modes ignore
-     * it, and the switch to Rail checks it then. */
     if (ui_int_field_limited(&es->ui, FIELD_ID(ENT_FLOAT_PLATFORM, 4),
                              FIELD_X, y, FIELD_W, &p->rail_index,
                              p->mode == FLOAT_PLATFORM_RAIL ? 0 : INT_MIN,
@@ -626,13 +655,13 @@ void draw_float_platform_properties(EditorState *es, int y)
     y += ROW_H;
 
     field_label(es, y, "t_offset", FIELD_ID(ENT_FLOAT_PLATFORM, 5));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_FLOAT_PLATFORM, 5),
-                       FIELD_X, y, FIELD_W, &p->t_offset))
+    if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_FLOAT_PLATFORM, 5),
+                               FIELD_X, y, FIELD_W, &p->t_offset,
+                               0.0f, (float)MAX_RAIL_TILES))
         editor_commit_change(es);
     y += ROW_H;
 
     field_label(es, y, "speed", FIELD_ID(ENT_FLOAT_PLATFORM, 6));
-    /* Only a rail rider's speed has to lie in the rail range. */
     if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_FLOAT_PLATFORM, 6),
                                FIELD_X, y, FIELD_W, &p->speed,
                                p->mode == FLOAT_PLATFORM_RAIL ? RAIL_SPEED_MIN : -FLT_MAX,
@@ -640,73 +669,44 @@ void draw_float_platform_properties(EditorState *es, int y)
         editor_commit_change(es);
 }
 
-/* draw_bouncepad_small_properties — Fields for the selected bouncepad small. */
+static void draw_bouncepad_properties(EditorState *es, int y, EntityType type,
+                                      BouncepadPlacement *p, const char *label)
+{
+    ui_label(&es->ui, CONTENT_X, y, label);
+    y += ROW_H;
+
+    field_label(es, y, "x", FIELD_ID(type, 0));
+    if (ui_float_field_limited(&es->ui, FIELD_ID(type, 0),
+                               FIELD_X, y, FIELD_W, &p->x,
+                               0.0f, editor_world_width(&es->level) - (float)BOUNCEPAD_W))
+        editor_commit_change(es);
+    y += ROW_H;
+
+    field_label(es, y, "launch_vy", FIELD_ID(type, 1));
+    if (ui_float_field_limited(&es->ui, FIELD_ID(type, 1),
+                               FIELD_X, y, FIELD_W, &p->launch_vy,
+                               -MAX_LEVEL_MOTION, BOUNCE_LAUNCH_VY_MAX))
+        editor_commit_change(es);
+}
+
 void draw_bouncepad_small_properties(EditorState *es, int y)
 {
-    BouncepadPlacement *p =
-        &es->level.bouncepads_small[es->selection.index];
-
-    /*
-     * BouncepadType is fixed per array (BOUNCEPAD_GREEN for small),
-     * so we just show a read-only label instead of a dropdown.
-     */
-    ui_label(&es->ui, CONTENT_X, y, "type: Small (Green)");
-    y += ROW_H;
-
-    field_label(es, y, "x", FIELD_ID(ENT_BOUNCEPAD_SMALL, 0));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_BOUNCEPAD_SMALL, 0),
-                       FIELD_X, y, FIELD_W, &p->x))
-        editor_commit_change(es);
-    y += ROW_H;
-
-    field_label(es, y, "launch_vy", FIELD_ID(ENT_BOUNCEPAD_SMALL, 1));
-    if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_BOUNCEPAD_SMALL, 1),
-                               FIELD_X, y, FIELD_W, &p->launch_vy,
-                               -MAX_LEVEL_MOTION, BOUNCE_LAUNCH_VY_MAX))
-        editor_commit_change(es);
+    draw_bouncepad_properties(es, y, ENT_BOUNCEPAD_SMALL,
+                              &es->level.bouncepads_small[es->selection.index],
+                              "type: Small (Green)");
 }
 
-/* draw_bouncepad_medium_properties — Fields for the selected bouncepad medium. */
 void draw_bouncepad_medium_properties(EditorState *es, int y)
 {
-    BouncepadPlacement *p =
-        &es->level.bouncepads_medium[es->selection.index];
-
-    ui_label(&es->ui, CONTENT_X, y, "type: Medium (Wood)");
-    y += ROW_H;
-
-    field_label(es, y, "x", FIELD_ID(ENT_BOUNCEPAD_MEDIUM, 0));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_BOUNCEPAD_MEDIUM, 0),
-                       FIELD_X, y, FIELD_W, &p->x))
-        editor_commit_change(es);
-    y += ROW_H;
-
-    field_label(es, y, "launch_vy", FIELD_ID(ENT_BOUNCEPAD_MEDIUM, 1));
-    if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_BOUNCEPAD_MEDIUM, 1),
-                               FIELD_X, y, FIELD_W, &p->launch_vy,
-                               -MAX_LEVEL_MOTION, BOUNCE_LAUNCH_VY_MAX))
-        editor_commit_change(es);
+    draw_bouncepad_properties(es, y, ENT_BOUNCEPAD_MEDIUM,
+                              &es->level.bouncepads_medium[es->selection.index],
+                              "type: Medium (Wood)");
 }
 
-/* draw_bouncepad_high_properties — Fields for the selected bouncepad high. */
 void draw_bouncepad_high_properties(EditorState *es, int y)
 {
-    BouncepadPlacement *p =
-        &es->level.bouncepads_high[es->selection.index];
-
-    ui_label(&es->ui, CONTENT_X, y, "type: High (Red)");
-    y += ROW_H;
-
-    field_label(es, y, "x", FIELD_ID(ENT_BOUNCEPAD_HIGH, 0));
-    if (ui_float_field(&es->ui, FIELD_ID(ENT_BOUNCEPAD_HIGH, 0),
-                       FIELD_X, y, FIELD_W, &p->x))
-        editor_commit_change(es);
-    y += ROW_H;
-
-    field_label(es, y, "launch_vy", FIELD_ID(ENT_BOUNCEPAD_HIGH, 1));
-    if (ui_float_field_limited(&es->ui, FIELD_ID(ENT_BOUNCEPAD_HIGH, 1),
-                               FIELD_X, y, FIELD_W, &p->launch_vy,
-                               -MAX_LEVEL_MOTION, BOUNCE_LAUNCH_VY_MAX))
-        editor_commit_change(es);
+    draw_bouncepad_properties(es, y, ENT_BOUNCEPAD_HIGH,
+                              &es->level.bouncepads_high[es->selection.index],
+                              "type: High (Red)");
 }
 

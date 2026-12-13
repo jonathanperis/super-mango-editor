@@ -380,8 +380,7 @@ static void config_state_cleanup(EditorState *es, const char *root)
 {
     texture_unload(es->textures.sky);
     texture_unload(es->textures.floor_tile);
-    texture_unload(es->textures.water);
-    es->textures.sky = es->textures.floor_tile = es->textures.water = NULL;
+    es->textures.sky = es->textures.floor_tile = NULL;
     undo_destroy(es->undo);
     es->undo = NULL;
     ui_cleanup(&es->ui);
@@ -1095,7 +1094,6 @@ static int new_level_resets_previews(void)
     }
     if (config_state_init(&es, context.font, root, sizeof(root)) != 0) goto done;
     if (expect_int("defaults have no sky", es.textures.sky == NULL, 1) != 0 ||
-        expect_int("defaults have no water", es.textures.water == NULL, 1) != 0 ||
         expect_int("defaults have a floor", es.textures.floor_tile != NULL, 1) != 0)
         goto done;
 
@@ -1107,12 +1105,10 @@ static int new_level_resets_previews(void)
            "assets/sprites/foregrounds/water.png");
     strcpy(es.level.floor_tile_path, "assets/sprites/levels/stone_tileset.png");
     editor_sync_config_resources(&es);
-    if (expect_int("level sky", es.textures.sky != NULL, 1) != 0 ||
-        expect_int("level water", es.textures.water != NULL, 1) != 0) goto done;
+    if (expect_int("level sky", es.textures.sky != NULL, 1) != 0) goto done;
 
     editor_reset_new_level(&es);
     if (expect_int("new level drops sky", es.textures.sky == NULL, 1) != 0 ||
-        expect_int("new level drops water", es.textures.water == NULL, 1) != 0 ||
         expect_string("new level floor preview", es.preview_floor_path,
                       "assets/sprites/levels/grass_tileset.png") != 0) goto done;
     result = 0;
@@ -1380,4 +1376,65 @@ done:
     remove(target);
     return result;
 #endif
+}
+
+static int hash_and_snapshot_cover_tile_and_layer_paths(void)
+{
+    LevelDef a, b;
+    PlacementData pa, pb;
+    EditorState es = {0};
+    int result = 1;
+
+    /* EC-MED-02: Platform tile_path and LevelLayer path participate in hash. */
+    editor_level_init_defaults(&a);
+    a.platform_count = 1;
+    a.platforms[0] = (PlatformPlacement){.x = 64.0f, .tile_width = 2, .tile_height = 1};
+    b = a;
+    snprintf(b.platforms[0].tile_path, sizeof(b.platforms[0].tile_path), "%s",
+             "assets/sprites/tiles/wood.png");
+    if (expect_int("platform tile_path hashes",
+                   editor_document_hash(&a) != editor_document_hash(&b), 1) != 0)
+        return 1;
+
+    b = a;
+    a.background_layer_count = 1;
+    b.background_layer_count = 1;
+    snprintf(a.background_layers[0].path, sizeof(a.background_layers[0].path), "assets/a.png");
+    snprintf(b.background_layers[0].path, sizeof(b.background_layers[0].path), "assets/b.png");
+    if (expect_int("layer path hashes",
+                   editor_document_hash(&a) != editor_document_hash(&b), 1) != 0)
+        return 1;
+
+    /* EC-MED-02: placement_same ignores trailing bytes after NUL (strncmp). */
+    memset(&pa, 'X', sizeof(pa));
+    memset(&pb, 'Y', sizeof(pb));
+    pa.platform = (PlatformPlacement){.x = 64.0f, .tile_width = 2, .tile_height = 1};
+    pb.platform = pa.platform;
+    snprintf(pa.platform.tile_path, sizeof(pa.platform.tile_path), "same.png");
+    snprintf(pb.platform.tile_path, sizeof(pb.platform.tile_path), "same.png");
+    if (expect_int("padding after NUL ignored",
+                   placement_same(ENT_PLATFORM, &pa, &pb), 1) != 0)
+        return 1;
+    snprintf(pb.platform.tile_path, sizeof(pb.platform.tile_path), "diff.png");
+    if (expect_int("different tile_path detected",
+                   placement_same(ENT_PLATFORM, &pa, &pb), 0) != 0)
+        return 1;
+
+    /* EC-MED-11 & EC-LOW: tile cache >= MAX_PLATFORMS & WIDGET_ENTITY_LIST_SEARCH skips config undo. */
+    if (expect_int("tile cache fits MAX_PLATFORMS", EDITOR_TILE_CACHE_SIZE >= MAX_PLATFORMS, 1) != 0)
+        return 1;
+    editor_level_init_defaults(&es.level);
+    es.undo = undo_create();
+    if (!es.undo) return 1;
+    editor_set_document_save_point(&es);
+    editor_begin_change_tracking(&es, EDITOR_CHANGE_CONFIG);
+    editor_capture_change_before(&es, WIDGET_ENTITY_LIST_SEARCH);
+    editor_commit_change(&es);
+    if (expect_int("search skipped config undo", es.undo->top, 0) != 0) goto cleanup;
+    editor_textures_clear_missing_tiles(&es);
+    result = 0;
+
+cleanup:
+    undo_destroy(es.undo);
+    return result;
 }

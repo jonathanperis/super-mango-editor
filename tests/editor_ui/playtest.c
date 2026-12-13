@@ -26,6 +26,8 @@ static int playtest_status_follows_the_game_process(void)
 {
     int failed = 0;
     EditorState es;
+    int gate_wr = -1;
+    pid_t active_child = -1;
     CHECK(open_editor(&es, NULL) == 0);
 
     /* While a playtest runs, edits are refused with a hint. The child
@@ -33,6 +35,10 @@ static int playtest_status_follows_the_game_process(void)
     int gate[2];
     CHECK(pipe(gate) == 0);
     pid_t child = fork();
+    if (child < 0) {
+        (void)close(gate[0]);
+        (void)close(gate[1]);
+    }
     CHECK(child >= 0);
     if (child == 0) {
         char byte;
@@ -44,12 +50,16 @@ static int playtest_status_follows_the_game_process(void)
         _exit(3);
     }
     (void)close(gate[0]);
+    gate_wr = gate[1];
+    active_child = child;
     es.playtest.running = 1;
     es.playtest.pid = (int)child;
     key_frame(&es, KEY_TWO, 0);
     /* The game exits with code 3: the status line says so. */
-    (void)close(gate[1]);
+    (void)close(gate_wr);
+    gate_wr = -1;
     CHECK(wait_until_exited(child) == 0);
+    active_child = -1;
     ui_frame(&es, NEUTRAL_X, NEUTRAL_Y);
     CHECK(!es.playtest.running && es.playtest.pid == 0);
     CHECK(strstr(es.status_message, "code 3") != NULL);
@@ -59,9 +69,11 @@ static int playtest_status_follows_the_game_process(void)
     child = fork();
     CHECK(child >= 0);
     if (child == 0) { raise(SIGKILL); _exit(0); }
+    active_child = child;
     es.playtest.running = 1;
     es.playtest.pid = (int)child;
     CHECK(wait_until_exited(child) == 0);
+    active_child = -1;
     ui_frame(&es, NEUTRAL_X, NEUTRAL_Y);
     CHECK(!es.playtest.running && strstr(es.status_message, "signal") != NULL);
 
@@ -79,6 +91,7 @@ static int playtest_status_follows_the_game_process(void)
     child = fork();
     CHECK(child >= 0);
     if (child == 0) { for (;;) pause(); }
+    active_child = child;
     es.playtest.running = 1;
     es.playtest.pid = (int)child;
     for (int y = EDITOR_H / 2; y < EDITOR_H / 2 + 80 && es.playtest.running; y += 4)
@@ -87,12 +100,18 @@ static int playtest_status_follows_the_game_process(void)
     CHECK(strstr(es.status_message, "stopped") != NULL);
     /* The child is gone: there is nothing left to reap. */
     CHECK(waitpid(child, NULL, WNOHANG) == -1 && errno == ECHILD);
+    active_child = -1;
 
     /* Starting a playtest of an invalid level is refused up front. */
     es.level.screen_count = -1;
     key_frame(&es, KEY_F5, 0);
     CHECK(!es.playtest.running && strstr(es.status_message, "Playtest blocked") != NULL);
 done:
+    if (gate_wr >= 0) (void)close(gate_wr);
+    if (active_child > 0) {
+        (void)kill(active_child, SIGKILL);
+        (void)waitpid(active_child, NULL, 0);
+    }
     clear_dialog_seams();
     close_editor(&es);
     return failed;
@@ -232,8 +251,10 @@ static int playtest_from_here_passes_the_start_point(void)
 done:
     /* A check that failed part-way may have left a child waiting. */
     release_launched_game();
+    if (es.playtest.pid > 0) (void)wait_until_exited((pid_t)es.playtest.pid);
     editor_test_set_play_launcher(NULL);
     clear_dialog_seams();
+    editor_test_cleanup_preference_root(prefs, &es, 1, 1);
     close_editor(&es);
     return failed;
 }
@@ -286,6 +307,8 @@ static int native_pickers_report_choice_cancel_and_failure(void)
 {
     int failed = 0;
     char buf[256];
+    EditorState es;
+    int es_open = 0;
     clear_dialog_seams();
 
     /* A picked file comes back without its line ending. */
@@ -307,7 +330,7 @@ static int native_pickers_report_choice_cancel_and_failure(void)
     CHECK(strcmp(buf, "/levels/Loud.TOML") == 0);
     CHECK(pick(1, "/levels.d/plain", "0", buf, sizeof(buf)) == FILE_DIALOG_SELECTED);
     CHECK(strcmp(buf, "/levels.d/plain.toml") == 0);
-    CHECK(pick(1, "/levels/abcdefgh", "0", buf, 20) == FILE_DIALOG_ERROR);
+    CHECK(pick(1, "/levels/abcdefgh", "0", buf, 20) == FILE_DIALOG_TOO_LONG);
     CHECK(pick(1, NULL, "1", buf, sizeof(buf)) == FILE_DIALOG_CANCELLED);
     CHECK(pick(1, "/levels/x", "3", buf, sizeof(buf)) == FILE_DIALOG_ERROR);
 
@@ -331,77 +354,107 @@ static int native_pickers_report_choice_cancel_and_failure(void)
      * there. Typing it and pressing Enter opens the level; Save As gets
      * its ".toml" as it would from a picker; Esc cancels; Backspace
      * removes a whole character, and Space types a space. */
-    {
-        EditorState es;
-        CHECK(open_editor(&es, "levels/labs/04_climbing.toml") == 0);
-        input_clear();
-        push_text("levels/labs/01_collisionx");
-        push_key(KEY_BACKSPACE, 0);
-        push_text(".toml");
-        push_key(KEY_ENTER, 0);
-        CHECK(pick(0, NULL, "127", buf, sizeof(buf)) == FILE_DIALOG_SELECTED);
-        CHECK(strcmp(buf, "levels/labs/01_collision.toml") == 0);
-        CHECK(dialog_choice_test_layout()->field_w > 0);   /* it had a text line */
+    CHECK(open_editor(&es, "levels/labs/04_climbing.toml") == 0);
+    es_open = 1;
+    input_clear();
+    push_text("levels/labs/01_collisionx");
+    push_key(KEY_BACKSPACE, 0);
+    push_text(".toml");
+    push_key(KEY_ENTER, 0);
+    CHECK(pick(0, NULL, "127", buf, sizeof(buf)) == FILE_DIALOG_SELECTED);
+    CHECK(strcmp(buf, "levels/labs/01_collision.toml") == 0);
+    CHECK(dialog_choice_test_layout()->field_w > 0);   /* it had a text line */
 
-        input_clear();
-        /* A real Space arrives as a key press and as the text " ". The
-         * key press must not press OK here, as it does in a button prompt. */
-        push_text("my level");
-        push_key(KEY_SPACE, 0);
-        push_text(" 2");
-        push_key(KEY_ENTER, 0);
-        CHECK(pick(1, NULL, "127", buf, sizeof(buf)) == FILE_DIALOG_SELECTED);
-        CHECK(strcmp(buf, "my level 2.toml") == 0);
+    input_clear();
+    /* A real Space arrives as a key press and as the text " ". The
+     * key press must not press OK here, as it does in a button prompt. */
+    push_text("my level");
+    push_key(KEY_SPACE, 0);
+    push_text(" 2");
+    push_key(KEY_ENTER, 0);
+    CHECK(pick(1, NULL, "127", buf, sizeof(buf)) == FILE_DIALOG_SELECTED);
+    CHECK(strcmp(buf, "my level 2.toml") == 0);
 
-        input_clear();
-        push_text("half typed");
-        push_key(KEY_ESCAPE, 0);
-        CHECK(pick(0, NULL, "127", buf, sizeof(buf)) == FILE_DIALOG_CANCELLED);
-        CHECK(buf[0] == '\0');
+    input_clear();
+    push_text("half typed");
+    push_key(KEY_ESCAPE, 0);
+    CHECK(pick(0, NULL, "127", buf, sizeof(buf)) == FILE_DIALOG_CANCELLED);
+    CHECK(buf[0] == '\0');
 
-        input_clear();
-        push_key(KEY_ENTER, 0);                 /* OK on an empty line */
-        CHECK(pick(0, NULL, "127", buf, sizeof(buf)) == FILE_DIALOG_CANCELLED);
+    input_clear();
+    push_key(KEY_ENTER, 0);                 /* OK on an empty line */
+    CHECK(pick(0, NULL, "127", buf, sizeof(buf)) == FILE_DIALOG_CANCELLED);
 
-        /* A picker that is there but fails (exit 2, or a path with a
-         * failing exit) gets the same prompt, which says why. */
-        input_clear();
-        push_text("levels/labs/01_collision.toml");
-        push_key(KEY_ENTER, 0);
-        CHECK(pick(0, NULL, "2", buf, sizeof(buf)) == FILE_DIALOG_SELECTED);
-        CHECK(strcmp(buf, "levels/labs/01_collision.toml") == 0);
-        input_clear();
-        push_text("broken picker");
-        push_key(KEY_ENTER, 0);
-        CHECK(pick(1, "/levels/x", "3", buf, sizeof(buf)) == FILE_DIALOG_SELECTED);
-        CHECK(strcmp(buf, "broken picker.toml") == 0);
-        /* Esc there cancels, as in any prompt. */
-        input_clear();
-        push_key(KEY_ESCAPE, 0);
-        CHECK(pick(0, NULL, "2", buf, sizeof(buf)) == FILE_DIALOG_CANCELLED);
+    /* A picker that is there but fails (exit 2, or a path with a
+     * failing exit) gets the same prompt, which says why. */
+    input_clear();
+    push_text("levels/labs/01_collision.toml");
+    push_key(KEY_ENTER, 0);
+    CHECK(pick(0, NULL, "2", buf, sizeof(buf)) == FILE_DIALOG_SELECTED);
+    CHECK(strcmp(buf, "levels/labs/01_collision.toml") == 0);
+    input_clear();
+    push_text("broken picker");
+    push_key(KEY_ENTER, 0);
+    CHECK(pick(1, "/levels/x", "3", buf, sizeof(buf)) == FILE_DIALOG_SELECTED);
+    CHECK(strcmp(buf, "broken picker.toml") == 0);
+    /* Esc there cancels, as in any prompt. */
+    input_clear();
+    push_key(KEY_ESCAPE, 0);
+    CHECK(pick(0, NULL, "2", buf, sizeof(buf)) == FILE_DIALOG_CANCELLED);
 
-        /* The editor's own Open command, through the same prompt. */
-        input_clear();
-        push_text("levels/labs/06_camera.toml");
-        push_key(KEY_ENTER, 0);
-        setenv("MANGO_FAKE_STATUS", "127", 1);
-        editor_open_level_file(&es);
-        setenv("MANGO_FAKE_STATUS", "1", 1);
-        CHECK(strstr(es.file_path, "06_camera.toml") != NULL);
-        input_clear();
-        close_editor(&es);
-    }
+    /* The editor's own Open command, through the same prompt. */
+    input_clear();
+    push_text("levels/labs/06_camera.toml");
+    push_key(KEY_ENTER, 0);
+    setenv("MANGO_FAKE_STATUS", "127", 1);
+    editor_open_level_file(&es);
+    setenv("MANGO_FAKE_STATUS", "1", 1);
+    CHECK(strstr(es.file_path, "06_camera.toml") != NULL);
+    input_clear();
+    close_editor(&es);
+    es_open = 0;
 
     /* The editor's Open command with a cancelled picker keeps the document. */
-    {
-        EditorState es;
-        CHECK(open_editor(&es, "levels/labs/04_climbing.toml") == 0);
-        uint64_t hash = doc_hash(&es);
-        editor_open_level_file(&es);
-        CHECK(doc_hash(&es) == hash && es.modified == 0);
-        close_editor(&es);
-    }
+    CHECK(open_editor(&es, "levels/labs/04_climbing.toml") == 0);
+    es_open = 1;
+    uint64_t hash = doc_hash(&es);
+    editor_open_level_file(&es);
+    CHECK(doc_hash(&es) == hash && es.modified == 0);
+    close_editor(&es);
+    es_open = 0;
 done:
+    unsetenv("MANGO_FAKE_PICK");
+    setenv("MANGO_FAKE_STATUS", "1", 1);
+    input_clear();
+    if (es_open) close_editor(&es);
+    return failed;
+}
+
+static int fail_launch(const char *const *argv)
+{
+    (void)argv;
+    return -1;
+}
+
+static int playtest_fork_failure_retires_temp_and_reports_status(void)
+{
+    int failed = 0;
+    EditorState es;
+    const char *prefs = TEST_OUT "ui-playtest-fork-prefs";
+
+    CHECK(open_editor(&es, NULL) == 0);
+    editor_test_make_dir(prefs);
+    CHECK(editor_set_preference_root(&es, prefs) == 0);
+    CHECK(editor_init_persistence_paths(&es) == 0);
+    editor_test_set_play_launcher(fail_launch);
+    key_frame(&es, KEY_F5, 0);
+    CHECK(!es.playtest.running);
+    CHECK(strstr(es.status_message, "Play failed: fork") != NULL);
+    CHECK(!editor_file_exists(es.playtest_path));
+done:
+    editor_test_set_play_launcher(NULL);
+    editor_test_cleanup_preference_root(prefs, &es, 1, 1);
+    close_editor(&es);
     return failed;
 }
 

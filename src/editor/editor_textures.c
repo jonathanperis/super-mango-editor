@@ -47,8 +47,8 @@ void editor_textures_load(EditorState *es)
             } \
         } while (0)
 
-    /* The sky, floor and water previews are not loaded here: they show the
-     * open document's own layers and floor tile, so editor_sync_config_resources
+    /* The sky and floor previews are not loaded here: they show the open
+     * document's own layers and floor tile, so editor_sync_config_resources
      * loads them once there is a document (and again whenever it changes). */
 
     /* Static geometry. */
@@ -114,6 +114,9 @@ Texture2D *editor_platform_tile_texture(EditorState *es, const char *tile_path)
 
     if (!es) return NULL;
     if (!tile_path || tile_path[0] == '\0') return es->textures.platform;
+    /* Without a GL/window context textures cannot load yet; avoid caching
+     * transient NULL failures as permanently missing. */
+    if (!IsWindowReady()) return es->textures.platform;
 
     /* Already seen (loaded, or known not to load)? */
     for (int i = 0; i < es->tile_cache_count; i++) {
@@ -124,26 +127,56 @@ Texture2D *editor_platform_tile_texture(EditorState *es, const char *tile_path)
     /* A path longer than the level format allows cannot be a tile. */
     if (strlen(tile_path) >= sizeof(slot->path)) return es->textures.platform;
 
-    /* New to the cache. When it is full the oldest entry makes room: a
-     * level uses a handful of tile images, far fewer than the slots. */
-    if (es->tile_cache_count < EDITOR_TILE_CACHE_SIZE) {
-        slot = &es->tile_cache[es->tile_cache_count++];
-    } else {
-        slot = &es->tile_cache[es->tile_cache_next];
-        es->tile_cache_next = (es->tile_cache_next + 1) % EDITOR_TILE_CACHE_SIZE;
-        texture_unload(slot->texture);
+    /* Reuse any cleared empty slot before overwriting a live cached texture. */
+    slot = NULL;
+    for (int i = 0; i < es->tile_cache_count; i++) {
+        if (es->tile_cache[i].path[0] == '\0') {
+            slot = &es->tile_cache[i];
+            break;
+        }
+    }
+    if (!slot) {
+        if (es->tile_cache_count < EDITOR_TILE_CACHE_SIZE) {
+            slot = &es->tile_cache[es->tile_cache_count++];
+        } else {
+            slot = &es->tile_cache[es->tile_cache_next];
+            es->tile_cache_next = (es->tile_cache_next + 1) % EDITOR_TILE_CACHE_SIZE;
+            texture_unload(slot->texture);
+            slot->texture = NULL;
+        }
     }
     memcpy(slot->path, tile_path, strlen(tile_path) + 1);
-    slot->texture = IsWindowReady() ? texture_load(tile_path) : NULL;
+    slot->texture = texture_load(tile_path);
     if (!slot->texture)
         fprintf(stderr, "Warning: platform tile %s does not load; showing the default\n",
                 tile_path);
     return slot->texture ? slot->texture : es->textures.platform;
 }
 
+void editor_textures_clear_missing_tiles(EditorState *es)
+{
+    int keep = 0;
+
+    if (!es) return;
+    for (int i = 0; i < es->tile_cache_count; i++) {
+        if (es->tile_cache[i].texture) {
+            if (keep != i) es->tile_cache[keep] = es->tile_cache[i];
+            keep++;
+        }
+    }
+    for (int i = keep; i < es->tile_cache_count; i++) {
+        es->tile_cache[i].path[0] = '\0';
+        es->tile_cache[i].texture = NULL;
+    }
+    es->tile_cache_count = keep;
+    if (es->tile_cache_next >= keep) es->tile_cache_next = 0;
+}
+
 void editor_textures_cleanup(EditorState *es)
 {
+    if (!es) return;
     DESTROY_TEX(es->textures.sky);
+    es->preview_sky_path[0] = '\0';
     for (int i = 0; i < MAX_BACKGROUND_LAYERS; i++) {
         DESTROY_TEX(es->preview_layers[i]);
         es->preview_layer_paths[i][0] = '\0';
@@ -153,7 +186,7 @@ void editor_textures_cleanup(EditorState *es)
         es->preview_fog_paths[i][0] = '\0';
     }
     DESTROY_TEX(es->textures.floor_tile);
-    DESTROY_TEX(es->textures.water);
+    es->preview_floor_path[0] = '\0';
     DESTROY_TEX(es->textures.platform);
     for (int i = 0; i < es->tile_cache_count; i++) {
         DESTROY_TEX(es->tile_cache[i].texture);

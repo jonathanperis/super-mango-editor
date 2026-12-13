@@ -34,7 +34,7 @@
 #include "editor_files.h"  /* editor_path_for_display for recent entries   */
 #include "entity_meta.h" /* editor_entity_type_name/is_singleton             */
 #include "tools.h"       /* editor_set_float_platform_mode                    */
-#include "editor_panels.h" /* editor_focus_validation_issue                     */
+#include "editor_panels.h" /* editor_draw_collapsible_header, focus */
 #include "editor_session.h" /* editor_set_status (show_field_note)              */
 #include "editor_playtest.h" /* editor_play_test_from (checkpoint "Playtest here") */
 #include "../shared/ui.h" /* ui_panel, ui_label, ui_separator, ui_float_field,
@@ -119,14 +119,15 @@ static const struct { const char *key, *label, *tip; } s_field_labels[] = {
     {"base_y",      "Flight y",     "Height of the middle of its wavy flight, in pixels"},
     {"w",           "Width",        "Width, in rail tiles"},
     {"h",           "Height",       "Height, in rail tiles (Rect rails only)"},
-    {"vine_type",   "Colour",       "0 = green, 1 = brown"},
+    {"vine_type",   "Colour",       "Green or brown"},
     {"tile_width",  "Width",        "Width in 48 px tiles (0 or 1 = one tile)"},
     {"tile_height", "Height",       "Height in 48 px tiles"},
     {"tile_path",   "Tile image",   "The platform's tile image; (default) is grass"},
     {"pillar_x",    "Pillar x",     "Left edge of the pillar the axe hangs from, in pixels"},
     {"layout",      "Shape",        "Rect: a closed loop; Horiz: a straight line"},
-    {"end_cap",     "End cap",      "Horiz rails: 1 = a cap at the right end (riders bounce back), 0 = riders fall off"},
-    {"direction",   "Direction",    "+1 starts moving right, -1 left"},
+    {"end_cap",     "End cap",      "Horiz rails: Capped bounces riders back at the right end; Open lets them fall off"},
+    {"direction",   "Direction",    "Starting direction along patrol: Right (+1) or Left (-1)"},
+    {"next_phase",  "Next phase",   "Level file after this one (empty = last level)"},
 };
 
 void field_label(EditorState *es, int y, const char *key, int id)
@@ -161,8 +162,27 @@ void field_label(EditorState *es, int y, const char *key, int id)
  * symbol in UI_COLOR_ACCENT followed by title, which turns from the accent to
  * UI_COLOR_TEXT while hovered.  The bar is ROW_H + 4 px tall.
  */
+int editor_draw_collapsible_header(EditorState *es, int x, int y, int pad_x,
+                                   int text_dy, int hovered, int is_open,
+                                   const char *label, Color idle_color)
+{
+    const char *sym = is_open ? "v" : ">";
+    int sym_w = ui_text_width(&es->ui, sym);
+    int toggled = 0;
+
+    if (hovered && es->ui.mouse_clicked) {
+        es->ui.mouse_clicked = 0;
+        if (editor_finish_field_edit(es)) toggled = 1;
+    }
+    ui_label_color(&es->ui, x + pad_x, y + text_dy, sym,
+                   ui_color(&es->ui, UI_COLOR_ACCENT));
+    ui_label_color(&es->ui, x + pad_x + sym_w, y + text_dy, label,
+                   hovered ? ui_color(&es->ui, UI_COLOR_TEXT) : idle_color);
+    return toggled;
+}
+
 void draw_section_title(EditorState *es, int x, int y,
-                               const char *title, int *open)
+                        const char *title, int *open)
 {
     DrawRectangle(x, y, PROP_W, ROW_H+4, ui_color(&es->ui, UI_COLOR_TITLE));
 
@@ -170,14 +190,9 @@ void draw_section_title(EditorState *es, int x, int y,
                    es->ui.mouse_x < x + PROP_W &&
                    es->ui.mouse_y >= y &&
                    es->ui.mouse_y < y + ROW_H + 4);
-    if (hovered && es->ui.mouse_clicked)
+    if (editor_draw_collapsible_header(es, x, y, 8, 4, hovered, *open, title,
+                                       ui_color(&es->ui, UI_COLOR_ACCENT)))
         *open = !*open;
-
-    const char *sym = *open ? "v" : ">";
-    int sym_w = ui_text_width(&es->ui, sym);
-    ui_label_color(&es->ui, x + 8, y + 4, sym, ui_color(&es->ui, UI_COLOR_ACCENT));
-    ui_label_color(&es->ui, x + 8 + sym_w, y + 4, title,
-                   hovered ? ui_color(&es->ui, UI_COLOR_TEXT) : ui_color(&es->ui, UI_COLOR_ACCENT));
 }
 
 
@@ -401,8 +416,24 @@ void properties_render(EditorState *es, int start_y, int available_h)
         ui_panel(&es->ui, prop_x, prop_y, PROP_W, prop_h);
         draw_section_title(es, prop_x, prop_y, header, &es->panel_open);
         if (!es->panel_open) return;
-        ui_clip_begin(&es->ui, prop_x, prop_y + ROW_H + 4, PROP_W, prop_h - ROW_H - 4);
-        y = prop_y + ROW_H + 8;
+
+        long long key = one_type ? (-1000LL - (long long)es->selection.type)
+                                 : (-2000LL - (long long)selected);
+        if (key != es->props_scroll_key) {
+            es->props_scroll_key = key;
+            es->props_scroll.offset = 0;
+            es->props_content_h = 0;
+        }
+        int content_top = prop_y + ROW_H + 4;
+        int view_h = prop_h - ROW_H - 4;
+        (void)ui_scrollbar_input(&es->ui, &es->props_scroll,
+                                 prop_x + PROP_W - SCROLLBAR_W, content_top,
+                                 SCROLLBAR_W, view_h, view_h,
+                                 es->props_content_h);
+        y = ui_scroll_begin(&es->ui, &es->props_scroll, prop_x, content_top,
+                            PROP_W, view_h, es->props_content_h) + 4;
+        int top = y;
+        es->ui.widgets_bottom = 0;
         if (one_type) {
             /* The same change tracking as a single entity's panel: the
              * widget snapshots the primary entity before writing to it. */
@@ -415,24 +446,29 @@ void properties_render(EditorState *es, int start_y, int available_h)
             draw_table_properties(es, y);
             show_field_note(es);
             editor_end_change_tracking(es);
-            ui_clip_end(&es->ui);
-            return;
+            if (es->ui.widgets_bottom > top)
+                es->props_content_h = es->ui.widgets_bottom - top + 12;
+        } else {
+            for (int type = 0; type < ENT_COUNT; type++) {
+                char line[64];
+                if (counts[type] == 0) continue;
+                snprintf(line, sizeof(line), "%d x %s", counts[type],
+                         editor_entity_type_name((EntityType)type));
+                ui_label(&es->ui, CONTENT_X, y, line);
+                y += 18;
+            }
+            y += 6;
+            ui_label_color(&es->ui, CONTENT_X, y,
+                           "Drag, arrows, Delete, Ctrl+C / Ctrl+D act on all.",
+                           ui_color(&es->ui, UI_COLOR_TEXT_DIM));
+            ui_label_color(&es->ui, CONTENT_X, y + 18,
+                           "Shift+click adds or removes one.", ui_color(&es->ui, UI_COLOR_TEXT_DIM));
+            es->props_content_h = (y + 32) - top + 12;
         }
-        for (int type = 0; type < ENT_COUNT; type++) {
-            char line[64];
-            if (counts[type] == 0) continue;
-            snprintf(line, sizeof(line), "%d x %s", counts[type],
-                     editor_entity_type_name((EntityType)type));
-            ui_label(&es->ui, CONTENT_X, y, line);
-            y += 18;
-        }
-        y += 6;
-        ui_label_color(&es->ui, CONTENT_X, y,
-                       "Drag, arrows, Delete, Ctrl+C / Ctrl+D act on all.",
-                       ui_color(&es->ui, UI_COLOR_TEXT_DIM));
-        ui_label_color(&es->ui, CONTENT_X, y + 18,
-                       "Shift+click adds or removes one.", ui_color(&es->ui, UI_COLOR_TEXT_DIM));
-        ui_clip_end(&es->ui);
+        ui_scroll_end(&es->ui);
+        ui_scrollbar_draw(&es->ui, &es->props_scroll,
+                          prop_x + PROP_W - SCROLLBAR_W, content_top,
+                          SCROLLBAR_W, view_h, view_h, es->props_content_h);
         return;
     }
 

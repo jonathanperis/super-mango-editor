@@ -38,10 +38,10 @@ typedef struct {
 } ValidationPass;
 
 /* Answers from serializer_file_exists_utf8 that a later pass may reuse.
- * LevelDef paths fit in 64 bytes, and a level names at most
- * PATH_FIELDS_MAX of them; slots are reused oldest first. */
+ * LevelDef next_phase fits in 256 bytes (other paths in 64), and a level
+ * names at most PATH_FIELDS_MAX of them; slots are reused oldest first. */
 typedef struct {
-    char path[64];
+    char path[sizeof(((LevelDef *)0)->next_phase)];
     int exists;
     uint32_t checked_ms;
 } PathProbe;

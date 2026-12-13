@@ -1468,3 +1468,31 @@ done:
     close_editor(&es);
     return failed;
 }
+
+static int toolbar_level_buttons_locked_during_campaign(void)
+{
+    int failed = 0;
+    EditorState es;
+    char cwd[4096];
+    int moved = 0;
+
+    CHECK(open_editor(&es, NULL) == 0);
+    CHECK(enter_ui_campaign(cwd, sizeof(cwd)) == 0);
+    moved = 1;
+    key_frame(&es, KEY_M, INPUT_CTRL);
+    CHECK(es.campaign != NULL);
+
+    es.level.screen_count = 6;
+    editor_refresh_dirty(&es);
+    for (int i = 0; i < 4; i++) {
+        int x = EDITOR_W - 4 - 52 - (4 - i) * 68 + 20;
+        click_frame(&es, x, 16);
+        CHECK(es.campaign != NULL && es.pending_action == EDITOR_PENDING_NONE);
+        CHECK(es.level.screen_count == 6 && es.modified == 1);
+    }
+done:
+    if (moved && test_change_folder(cwd) != 0) failed = 1;
+    clear_dialog_seams();
+    close_editor(&es);
+    return failed;
+}

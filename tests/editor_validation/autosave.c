@@ -409,6 +409,7 @@ static int autosave_backs_off_and_snapshots_last_valid_level(void)
     EditorState es;
     LevelDef recovered;
     const uint32_t long_ago = (uint32_t)clock_millis() - 30001u;
+    int result = 1;
 
     ensure_out_dir();
     memset(&es, 0, sizeof(es));
@@ -427,20 +428,20 @@ static int autosave_backs_off_and_snapshots_last_valid_level(void)
                       "Autosave skipped: level has validation errors") != 0 ||
         expect_int("invalid autosave not written",
                    editor_file_exists(es.autosave_path), 0) != 0)
-        return 1;
+        goto cleanup;
 
     /* The attempt consumed the interval: no retry on the next frame. */
     es.level.coin_count = 1;
     es.level.coins[0] = (CoinPlacement){64.0f, 96.0f};
     editor_maybe_autosave(&es);
     if (expect_int("no retry before interval",
-                   editor_file_exists(es.autosave_path), 0) != 0) return 1;
+                   editor_file_exists(es.autosave_path), 0) != 0) goto cleanup;
 
     /* A valid level is written and remembered... */
     es.last_autosave_ms = long_ago;
     editor_maybe_autosave(&es);
     if (expect_int("valid autosave written",
-                   editor_file_exists(es.autosave_path), 1) != 0) return 1;
+                   editor_file_exists(es.autosave_path), 1) != 0) goto cleanup;
 
     /* ...so when it later breaks, crash recovery still gets a loadable
      * snapshot: the last valid version. */
@@ -456,7 +457,7 @@ static int autosave_backs_off_and_snapshots_last_valid_level(void)
                    level_load_toml(es.autosave_path, &recovered), 0) != 0 ||
         expect_int("snapshot is last valid version", recovered.coin_count, 1) != 0 ||
         expect_prefix("last valid status", es.status_message,
-                      "Autosaved last valid version") != 0) return 1;
+                      "Autosaved last valid version") != 0) goto cleanup;
 
     /* Routine autosave messages do not replace a fresh, unread message. */
     es.level.coin_count = 1;
@@ -464,7 +465,7 @@ static int autosave_backs_off_and_snapshots_last_valid_level(void)
     es.last_autosave_ms = long_ago;
     editor_maybe_autosave(&es);
     if (expect_string("fresh status kept", es.status_message,
-                      "Cannot place Coin: limit reached") != 0) return 1;
+                      "Cannot place Coin: limit reached") != 0) goto cleanup;
 
     /* Failures report once, then wait a full interval before retrying. */
     strncpy(es.autosave_path, TEST_OUT "no_such_dir/never/autosave.toml",
@@ -472,20 +473,24 @@ static int autosave_backs_off_and_snapshots_last_valid_level(void)
     es.last_autosave_ms = long_ago;
     editor_maybe_autosave(&es);
     if (expect_prefix("failure status", es.status_message, "Autosave failed") != 0)
-        return 1;
+        goto cleanup;
     editor_set_status(&es, "Other message");
     editor_maybe_autosave(&es);
     if (expect_string("failure backs off", es.status_message, "Other message") != 0)
-        return 1;
+        goto cleanup;
 
+    result = 0;
+
+cleanup:
     remove(TEST_OUT "autosave/test_editor_autosave.toml");
-    return 0;
+    return result;
 }
 
 static int loads_recent_files_with_trim_and_limit(void)
 {
     EditorState es;
     FILE *fp;
+    int result = 1;
 
     ensure_out_dir();
     fp = fopen(EDITOR_WORKFLOW_RECENT_PATH, "w");
@@ -502,16 +507,19 @@ static int loads_recent_files_with_trim_and_limit(void)
             sizeof(es.recent_path) - 1);
     editor_load_recent_files(&es);
 
-    if (expect_int("recent count", es.recent_file_count, 5) != 0) return 1;
+    if (expect_int("recent count", es.recent_file_count, 5) != 0) goto cleanup;
     if (expect_string("recent 0", es.recent_files[0], "levels/a.toml") != 0)
-        return 1;
+        goto cleanup;
     if (expect_string("recent 1", es.recent_files[1], "levels/b.toml") != 0)
-        return 1;
+        goto cleanup;
     if (expect_string("recent 4", es.recent_files[4], "levels/e.toml") != 0)
-        return 1;
+        goto cleanup;
 
+    result = 0;
+
+cleanup:
     remove(EDITOR_WORKFLOW_RECENT_PATH);
-    return 0;
+    return result;
 }
 
 /* The Contrast setting survives a restart, and the settings reader skips
@@ -619,5 +627,49 @@ cleanup:
     undo_destroy(es.undo);
     remove(level_path);
     remove(EDITOR_WORKFLOW_RECENT_PATH);
+    return result;
+}
+
+static int autosave_allows_uncreated_next_phase_and_null_guards(void)
+{
+    EditorState es = {0};
+    char root[EDITOR_PATH_MAX] = {0};
+    char long_path[260];
+    int result = 1;
+
+    ensure_out_dir();
+    if (make_test_preference_root(root, sizeof(root)) != 0 ||
+        editor_set_preference_root(&es, root) != 0 ||
+        editor_init_persistence_paths(&es) != 0)
+        goto cleanup;
+
+    /* EC-MED-04: valid runtime level autosaves even when next_phase does not exist on disk yet. */
+    editor_level_init_defaults(&es.level);
+    snprintf(es.level.next_phase, sizeof(es.level.next_phase),
+             "levels/not_created_yet.toml");
+    es.modified = 1;
+    es.last_autosave_ms = (uint32_t)clock_millis() - 30001u;
+    editor_maybe_autosave(&es);
+    if (expect_int("autosave written with missing next_phase",
+                   editor_file_exists(es.autosave_path), 1) != 0)
+        goto cleanup;
+
+    /* EC-MED-07: editor_confirm_overwrite handles long paths without truncation overflow. */
+    memset(long_path, 'x', 240);
+    memcpy(long_path + 240, "/deep.toml", 11);
+    editor_test_set_overwrite_choice(1);
+    if (expect_int("long path overwrite confirms",
+                   editor_confirm_overwrite(&es, long_path), 1) != 0)
+        goto cleanup;
+
+    /* EC-LOW: NULL guards on texture cleanup and playtest teardown. */
+    editor_textures_cleanup(NULL);
+    editor_stop_play(NULL);
+    editor_check_play_status(NULL);
+    result = 0;
+
+cleanup:
+    editor_test_set_overwrite_choice(-1);
+    cleanup_test_preference_root(root, &es, 1);
     return result;
 }

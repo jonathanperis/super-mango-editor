@@ -97,7 +97,7 @@ void editor_begin_change_tracking(EditorState *es, int kind)
 
 void editor_capture_change_before(EditorState *es, int widget_id)
 {
-    if (!es || es->pending_change_valid) return;
+    if (!es || es->pending_change_valid || widget_id == WIDGET_ENTITY_LIST_SEARCH) return;
 
     if (es->change_tracking_kind == EDITOR_CHANGE_ENTITY) {
         editor_selection_reconcile(es);

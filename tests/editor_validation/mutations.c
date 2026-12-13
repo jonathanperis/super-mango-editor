@@ -352,7 +352,10 @@ static int editor_mutations_keep_level_valid(void)
                                      es.selection.index, &r)) {
                 es.tool = TOOL_SELECT;
                 drag_by(&es, r.x + 1.0f, r.y + 1.0f, 9000.0f, 9000.0f);
-                drag_by(&es, r.x + 1.0f, r.y + 1.0f, -9000.0f, -9000.0f);
+                if (editor_entity_bounds(&es.level, es.selection.type,
+                                         es.selection.index, &r)) {
+                    drag_by(&es, r.x + 1.0f, r.y + 1.0f, -9000.0f, -9000.0f);
+                }
                 snprintf(name, sizeof(name), "drag %s",
                          editor_entity_type_name(type));
                 if (level_is_valid(name, &es.level) != 0) goto fail;

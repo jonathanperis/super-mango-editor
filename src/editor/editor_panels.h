@@ -37,4 +37,10 @@ int editor_handle_side_panel_scroll(EditorState *es, int mx, int my, float wheel
  * the message pointed somewhere. */
 int editor_focus_validation_issue(EditorState *es, int message);
 
+/* Shared collapsible ">" / "v" header: commits any active field edit and
+ * consumes mouse_clicked when toggled.  Returns 1 if the caller should toggle. */
+int editor_draw_collapsible_header(EditorState *es, int x, int y, int pad_x,
+                                   int text_dy, int hovered, int is_open,
+                                   const char *label, Color idle_color);
+
 #endif /* EDITOR_PANELS_H */

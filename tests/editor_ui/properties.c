@@ -25,19 +25,28 @@ static int probe_properties_of_every_type(const char *level_path, int seen[ENT_C
         ui_frame(&es, NEUTRAL_X, NEUTRAL_Y);
         CHECK(es.selection.index == 0);
         if (seen[type]) continue;   /* already probed in an earlier level */
-        for (int y = props_top(&es) + 36; y < EDITOR_H - STATUS_H; y += 24) {
-            uint64_t before = doc_hash(&es);
-            int undo_before = es.undo->top;
-            click_frame(&es, PANEL_FIELD_X, y);
-            CHECK(level_is_valid(&es));
-            if (settle_probe(&es, PANEL_FIELD_X, y, before, undo_before, changes) != 0 ||
-                !level_is_valid(&es)) {
-                fprintf(stderr, "editor_ui_test: %s probe of %s at y=%d broke undo\n",
-                        level_path, editor_entity_type_name((EntityType)type), y);
-                CHECK(0);
+        int top = props_top(&es);
+        push_wheel(PANEL_FIELD_X, top + 60, 200.0f, 0);
+        ui_frame(&es, NEUTRAL_X, NEUTRAL_Y);
+        for (;;) {
+            int before_scroll = es.props_scroll.offset;
+            for (int y = top + 36; y < EDITOR_H - STATUS_H; y += 24) {
+                uint64_t before = doc_hash(&es);
+                int undo_before = es.undo->top;
+                click_frame(&es, PANEL_FIELD_X, y);
+                CHECK(level_is_valid(&es));
+                if (settle_probe(&es, PANEL_FIELD_X, y, before, undo_before, changes) != 0 ||
+                    !level_is_valid(&es)) {
+                    fprintf(stderr, "editor_ui_test: %s probe of %s at y=%d broke undo\n",
+                            level_path, editor_entity_type_name((EntityType)type), y);
+                    CHECK(0);
+                }
+                es.selection.type = (EntityType)type;
+                es.selection.index = 0;
             }
-            es.selection.type = (EntityType)type;
-            es.selection.index = 0;
+            push_wheel(PANEL_FIELD_X, top + 60, -8.0f, 0);
+            ui_frame(&es, PANEL_FIELD_X, top + 60);
+            if (es.props_scroll.offset <= before_scroll) break;
         }
         seen[type] = 1;
     }

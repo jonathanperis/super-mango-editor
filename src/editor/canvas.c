@@ -455,12 +455,18 @@ static void draw_parallax_layer(EditorState *es, Texture2D *tex, float speed)
 {
     if (!tex || tex->width <= 0 || tex->height <= 0) return;
     int tex_w = tex->width;
-    int offset = (((int)(es->camera.x * speed)) % tex_w + tex_w) % tex_w;
-    float view_w = (float)CANVAS_W / es->camera.zoom;
+    float zoom = es->camera.zoom > 0.0f ? es->camera.zoom : 1.0f;
+    float shift = (isfinite(speed) && isfinite(es->camera.x))
+                  ? fmodf(es->camera.x * speed, (float)tex_w)
+                  : 0.0f;
+    if (!isfinite(shift)) shift = 0.0f;
+    if (shift < 0.0f) shift += (float)tex_w;
+    int offset = (int)shift;
+    float view_w = (float)CANVAS_W / zoom;
     /* `offset` and `tex_w` are whole pixels, so the counter stays an int.
      * A float counter would be exact here too, and clang-tidy flags it. */
     for (int dx = -offset; (float)dx < view_w; dx += tex_w) {
-        IntRect dst = { (int)((float)dx * es->camera.zoom), w2s_y(es, 0.0f),
+        IntRect dst = { (int)((float)dx * zoom), w2s_y(es, 0.0f),
                         w2s_w(es, tex_w), w2s_h(es, GAME_H) };
         sprite_draw(tex, NULL, &dst, 0, SPRITE_NORMAL, WHITE);
     }
@@ -495,12 +501,14 @@ static void render_sky(EditorState *es)
 static void render_fog(EditorState *es)
 {
     int fogs = es->level.fog_layer_count;
+    float zoom = es->camera.zoom > 0.0f ? es->camera.zoom : 1.0f;
     if (fogs > MAX_FOG_TEXTURES) fogs = MAX_FOG_TEXTURES;
     for (int i = 0; i < fogs; i++) {
         Texture2D *tex = es->preview_fog[i];
         if (!tex) continue;
         float start = floorf(es->camera.x / PREVIEW_FOG_W) * PREVIEW_FOG_W;
-        float end = es->camera.x + (float)CANVAS_W / es->camera.zoom;
+        float end = es->camera.x + (float)CANVAS_W / zoom;
+        if (!isfinite(start) || !isfinite(end)) continue;
         /* `start` is a whole multiple of PREVIEW_FOG_W. */
         for (int wx = (int)start; (float)wx < end; wx += PREVIEW_FOG_W) {
             IntRect dst = { w2s_x(es, (float)wx), w2s_y(es, 0.0f),
@@ -623,12 +631,8 @@ static void render_floor(EditorState *es)
     const int world_w = EDITOR_WORLD_W(es);
 
     /*
-     * Only walk the pieces the canvas can show.  A 50-screen level is
-     * 1,250 columns by 3 rows, and drawing all of them every frame cost
-     * thousands of clipped sprite draws for a strip a few dozen pieces
-     * wide.  Each piece's slice depends only on its own tx, so starting
-     * part-way along gives the same pixels; the one-piece margin on each
-     * side covers the int truncation in w2s_x.
+     * Only walk the pieces the canvas can show, resolving each column's
+     * gap visibility and edge-cap slice once for all three floor rows.
      */
     float zoom = es->camera.zoom > 0.0f ? es->camera.zoom : 1.0f;
     int first_tx = ((int)(es->camera.x / (float)P) - 1) * P;
@@ -636,52 +640,32 @@ static void render_floor(EditorState *es)
     if (first_tx < 0) first_tx = 0;
     if (last_tx > world_w) last_tx = world_w;
 
-    for (int ty = FLOOR_Y; ty < GAME_H; ty += P) {
-        /* Choose which row of the 9-slice to sample */
-        int piece_row;
-        if (ty == FLOOR_Y)         piece_row = 0;  /* top:    grass edge */
-        else if (ty + P >= GAME_H) piece_row = 2;  /* bottom: base edge  */
-        else                       piece_row = 1;  /* middle: dirt fill  */
+    for (int tx = first_tx; tx < last_tx; tx += P) {
+        int in_gap = 0;
+        int at_left_edge  = (tx <= 0);
+        int at_right_edge = (tx + P >= world_w);
+        int piece_col;
 
-        for (int tx = first_tx; tx < last_tx; tx += P) {
-            /*
-             * Skip this piece if it falls inside any floor gap.
-             * A piece at tx is inside a gap when both edges are within
-             * the gap bounds: gap_x <= tx AND tx + P <= gap_x + FLOOR_GAP_W.
-             */
-            int in_gap = 0;
-            for (int g = 0; g < es->level.floor_gap_count; g++) {
-                int gx = es->level.floor_gaps[g];
-                if (tx >= gx && tx + P <= gx + FLOOR_GAP_W) {
-                    in_gap = 1;
-                    break;
-                }
+        for (int g = 0; g < es->level.floor_gap_count; g++) {
+            int gx = es->level.floor_gaps[g];
+            if (tx >= gx && tx + P <= gx + FLOOR_GAP_W) {
+                in_gap = 1;
+                break;
             }
-            if (in_gap) continue;
+            if (tx + P == gx)           at_right_edge = 1;
+            if (tx == gx + FLOOR_GAP_W) at_left_edge  = 1;
+        }
+        if (in_gap) continue;
 
-            /*
-             * Choose which column of the 9-slice to sample.
-             * Use edge caps at world boundaries and gap boundaries so
-             * the floor has clean left/right edges beside each hole.
-             */
-            int piece_col;
-            int at_left_edge  = 0;
-            int at_right_edge = 0;
+        if (at_left_edge && !at_right_edge)       piece_col = 0;
+        else if (at_right_edge && !at_left_edge)  piece_col = 2;
+        else                                      piece_col = 1;
 
-            /* World boundaries */
-            if (tx <= 0)           at_left_edge  = 1;
-            if (tx + P >= world_w) at_right_edge = 1;
-
-            /* Gap boundaries */
-            for (int g = 0; g < es->level.floor_gap_count; g++) {
-                int gx = es->level.floor_gaps[g];
-                if (tx + P == gx)               at_right_edge = 1;
-                if (tx == gx + FLOOR_GAP_W)     at_left_edge  = 1;
-            }
-
-            if (at_left_edge && !at_right_edge)       piece_col = 0;
-            else if (at_right_edge && !at_left_edge)  piece_col = 2;
-            else                                      piece_col = 1;
+        for (int ty = FLOOR_Y; ty < GAME_H; ty += P) {
+            int piece_row;
+            if (ty == FLOOR_Y)         piece_row = 0;  /* top:    grass edge */
+            else if (ty + P >= GAME_H) piece_row = 2;  /* bottom: base edge  */
+            else                       piece_row = 1;  /* middle: dirt fill  */
 
             IntRect src = { piece_col * P, piece_row * P, P, P };
             IntRect dst = {
@@ -734,6 +718,30 @@ static void render_water(EditorState *es)
  *   rail.w * 16 pixels.
  * Both use green (#00AA00) with 2-pixel width for visibility.
  */
+/* Map a rail connection bitmask to its 16x16 sub-tile in Rails.png (matches rail.c). */
+static IntRect rail_tile_src(uint8_t conn)
+{
+    int col, row;
+    switch (conn & (RAIL_N | RAIL_E | RAIL_S | RAIL_W)) {
+        case RAIL_E | RAIL_S:  col = 1; row = 0; break;  /* top-left  corner */
+        case RAIL_W | RAIL_S:  col = 3; row = 0; break;  /* top-right corner */
+        case RAIL_E | RAIL_N:  col = 1; row = 2; break;  /* bot-left  corner */
+        case RAIL_W | RAIL_N:  col = 3; row = 2; break;  /* bot-right corner */
+        case RAIL_E | RAIL_W:  col = 2; row = 0; break;  /* H-straight       */
+        case RAIL_N | RAIL_S:  col = 0; row = 1; break;  /* V-straight       */
+        case RAIL_E:           col = 1; row = 3; break;  /* H left  end cap  */
+        case RAIL_W:           col = 3; row = 3; break;  /* H right end cap  */
+        case RAIL_S:           col = 0; row = 0; break;  /* V top   end cap  */
+        case RAIL_N:           col = 2; row = 0; break;  /* V bot   end cap  */
+        default:               col = 1; row = 3; break;  /* fallback: H left */
+    }
+    return (IntRect){ col * RAIL_TILE_W, row * RAIL_TILE_H,
+                      RAIL_TILE_W, RAIL_TILE_H };
+}
+
+/*
+ * render_rails — Draw rail paths as coloured outlines and 16x16 sub-tiles.
+ */
 static void render_rails(EditorState *es)
 {
 
@@ -764,42 +772,48 @@ static void render_rails(EditorState *es)
             DrawRectangle(sx0,sy,sx1-sx0,2,(Color){0,0xAA,0,255});
         }
 
-        /* Draw rail tile texture if available */
+        /* Draw exact 16x16 rail connection sub-tiles matching rail.c */
         if (es->textures.rail) {
             if (rp->layout == RAIL_LAYOUT_RECT) {
                 int tw = rp->w;
                 int th = rp->h;
-                /* Top row */
+                IntRect vert_src = rail_tile_src(RAIL_N | RAIL_S);
+                /* Top and bottom rows */
                 for (int t = 0; t < tw; t++) {
-                    draw_tex(es, es->textures.rail, NULL,
+                    uint8_t top_conn = t == 0 ? (RAIL_E | RAIL_S)
+                                     : (t == tw - 1 ? (RAIL_W | RAIL_S) : (RAIL_E | RAIL_W));
+                    uint8_t bot_conn = t == 0 ? (RAIL_E | RAIL_N)
+                                     : (t == tw - 1 ? (RAIL_W | RAIL_N) : (RAIL_E | RAIL_W));
+                    IntRect top_src = rail_tile_src(top_conn);
+                    IntRect bot_src = rail_tile_src(bot_conn);
+                    draw_tex(es, es->textures.rail, &top_src,
                              rx + (float)(t * RAIL_TILE_W), ry,
                              RAIL_TILE_W, RAIL_TILE_H);
-                }
-                /* Bottom row */
-                for (int t = 0; t < tw; t++) {
-                    draw_tex(es, es->textures.rail, NULL,
+                    draw_tex(es, es->textures.rail, &bot_src,
                              rx + (float)(t * RAIL_TILE_W),
                              ry + (float)((th - 1) * RAIL_TILE_H),
                              RAIL_TILE_W, RAIL_TILE_H);
                 }
-                /* Left column (excluding corners) */
+                /* Left and right columns (excluding corners) */
                 for (int t = 1; t < th - 1; t++) {
-                    draw_tex(es, es->textures.rail, NULL,
+                    draw_tex(es, es->textures.rail, &vert_src,
                              rx, ry + (float)(t * RAIL_TILE_H),
                              RAIL_TILE_W, RAIL_TILE_H);
-                }
-                /* Right column (excluding corners) */
-                for (int t = 1; t < th - 1; t++) {
-                    draw_tex(es, es->textures.rail, NULL,
+                    draw_tex(es, es->textures.rail, &vert_src,
                              rx + (float)((tw - 1) * RAIL_TILE_W),
                              ry + (float)(t * RAIL_TILE_H),
                              RAIL_TILE_W, RAIL_TILE_H);
                 }
             } else {
-                /* HORIZ — line of tiles */
+                /* HORIZ — open rail tiles matching build_horiz_rail */
                 int tw = rp->w;
                 for (int t = 0; t < tw; t++) {
-                    draw_tex(es, es->textures.rail, NULL,
+                    uint8_t conn;
+                    if (t == 0) conn = RAIL_E;
+                    else if (t == tw - 1) conn = rp->end_cap ? RAIL_W : (RAIL_E | RAIL_W);
+                    else conn = RAIL_E | RAIL_W;
+                    IntRect src = rail_tile_src(conn);
+                    draw_tex(es, es->textures.rail, &src,
                              rx + (float)(t * RAIL_TILE_W), ry,
                              RAIL_TILE_W, RAIL_TILE_H);
                 }
@@ -808,44 +822,47 @@ static void render_rails(EditorState *es)
     }
 }
 
+/*
+ * slice3_piece — Select 3-slice piece:
+ *   0 = left cap (and 1-tile fallback, matching float_platform_render)
+ *   1 = centre fill
+ *   2 = right cap
+ */
+static inline int slice3_piece(int index, int count)
+{
+    if (index == 0) return 0;
+    if (index == count - 1) return 2;
+    return 1;
+}
+
+static void draw_3slice_strip(EditorState *es, Texture2D *tex, int count,
+                              float x, float y, int piece_w, int src_y, int h)
+{
+    for (int t = 0; t < count; t++) {
+        IntRect src = { slice3_piece(t, count) * piece_w, src_y, piece_w, h };
+        draw_tex(es, tex, &src, x + (float)(t * piece_w), y, piece_w, h);
+    }
+}
+
 /* ---- Floating platforms ------------------------------------------ */
 
 /*
  * render_float_platforms — Draw floating / crumble / rail platforms.
- *
- * Each platform is tile_count x FLOAT_PLATFORM_PIECE_W (16) pixels wide and
- * FLOAT_PLATFORM_H (16) pixels tall.  For STATIC and CRUMBLE modes the
- * placement x/y is used directly.  For RAIL mode we draw at the
- * placement coordinates (which are set to the rail origin in the level
- * definition for v1 of the editor).
  */
 static void render_float_platforms(EditorState *es)
 {
-    /*
-     * Build rail paths lazily on the first RAIL-mode float platform so
-     * levels without rail riders skip the 24 KB rail build pass altogether.
-     */
-    Rail tmp_rails[MAX_RAILS];
-    int  tmp_rail_count = 0;
-    int  rails_built = 0;
-
     for (int i = 0; i < es->level.float_platform_count; i++) {
         const FloatPlatformPlacement *fp = &es->level.float_platforms[i];
         float fx = fp->x;
         float fy = fp->y;
 
-        /* RAIL mode: compute position from rail path */
+        /* RAIL mode: compute position directly without stack rail arrays. */
         if (fp->mode == FLOAT_PLATFORM_RAIL) {
-            if (!rails_built) {
-                rail_init_from_placements(tmp_rails, &tmp_rail_count,
-                                          es->level.rails, es->level.rail_count);
-                rails_built = 1;
-            }
-            if (fp->rail_index >= 0 && fp->rail_index < tmp_rail_count) {
-                rail_get_world_pos(&tmp_rails[fp->rail_index],
-                                   fp->t_offset, &fx, &fy);
-                fx -= fp->tile_count * FLOAT_PLATFORM_PIECE_W * 0.5f;
-                fy -= FLOAT_PLATFORM_H * 0.5f;
+            if (fp->rail_index >= 0 && fp->rail_index < es->level.rail_count) {
+                editor_rail_placement_position_at(&es->level.rails[fp->rail_index],
+                                                  fp->t_offset, &fx, &fy);
+                fx -= (float)(fp->tile_count * FLOAT_PLATFORM_PIECE_W) * 0.5f;
+                fy -= (float)FLOAT_PLATFORM_H * 0.5f;
             }
         }
         int   total_w = fp->tile_count * FLOAT_PLATFORM_PIECE_W;
@@ -853,25 +870,8 @@ static void render_float_platforms(EditorState *es)
         if (!canvas_shows(es, &bounds)) continue;
 
         if (es->textures.float_platform) {
-            /* Draw each piece of the 3-slice platform strip */
-            for (int p = 0; p < fp->tile_count; p++) {
-                /*
-                 * 3-slice piece selection:
-                 *   piece 0 = left cap (src x = 0)
-                 *   piece 1 = centre fill (src x = FLOAT_PLATFORM_PIECE_W)
-                 *   piece 2 = right cap (src x = 2 * FLOAT_PLATFORM_PIECE_W)
-                 */
-                int piece;
-                if (p == 0 && fp->tile_count != 1)                 piece = 0; /* left   */
-                else if (p == fp->tile_count - 1 && fp->tile_count != 1) piece = 2; /* right  */
-                else                                               piece = 1; /* centre, or the only piece */
-
-                IntRect src = { piece * FLOAT_PLATFORM_PIECE_W, 0,
-                                 FLOAT_PLATFORM_PIECE_W, FLOAT_PLATFORM_H };
-                draw_tex(es, es->textures.float_platform, &src,
-                         fx + (float)(p * FLOAT_PLATFORM_PIECE_W), fy,
-                         FLOAT_PLATFORM_PIECE_W, FLOAT_PLATFORM_H);
-            }
+            draw_3slice_strip(es, es->textures.float_platform, fp->tile_count,
+                              fx, fy, FLOAT_PLATFORM_PIECE_W, 0, FLOAT_PLATFORM_H);
         } else {
             /* Fallback: grey rectangle */
             IntRect dst = {
@@ -928,23 +928,9 @@ static void render_spike_platforms(EditorState *es)
             (float)SPIKE_PLAT_SRC_H
         };
         if (!canvas_shows(es, &bounds)) continue;
-
-        for (int t = 0; t < sp->tile_count; t++) {
-            /*
-             * 3-slice piece selection:
-             *   0 = left, 1 = centre, 2 = right
-             */
-            int piece;
-            if (t == 0 && sp->tile_count != 1)                   piece = 0;
-            else if (t == sp->tile_count - 1 && sp->tile_count != 1) piece = 2;
-            else                                                 piece = 1;
-
-            IntRect src = { piece * SPIKE_PLAT_PIECE_W, SPIKE_PLAT_SRC_Y,
-                             SPIKE_PLAT_PIECE_W, SPIKE_PLAT_SRC_H };
-            draw_tex(es, es->textures.spike_platform, &src,
-                     sp->x + (float)(t * SPIKE_PLAT_PIECE_W), sp->y,
-                     SPIKE_PLAT_PIECE_W, SPIKE_PLAT_SRC_H);
-        }
+        draw_3slice_strip(es, es->textures.spike_platform, sp->tile_count,
+                          sp->x, sp->y, SPIKE_PLAT_PIECE_W,
+                          SPIKE_PLAT_SRC_Y, SPIKE_PLAT_SRC_H);
     }
 }
 
@@ -1159,8 +1145,11 @@ static void render_checkpoints(EditorState *es)
 {
     /* Where the pointer is in the world: the same for every checkpoint. */
     float cursor_x, cursor_y;
+    float spawn_x, spawn_y;
     float zoom = es->camera.zoom > 0.0f ? es->camera.zoom : 1.0f;
     canvas_screen_to_world(es, es->mouse.x, es->mouse.y, &cursor_x, &cursor_y);
+    level_effective_spawn(&es->level, &spawn_x, &spawn_y);
+    (void)spawn_y;
 
     for (int i = 0; i < es->level.checkpoint_count; i++) {
         const CheckpointPlacement *cp = &es->level.checkpoints[i];
@@ -1171,11 +1160,19 @@ static void render_checkpoints(EditorState *es)
         if (!canvas_shows(es, &bounds)) continue;
         int hovered;
         int selected = editor_is_selected(es, ENT_CHECKPOINT, i);
-        int invalid = cp->x <= es->level.player_start_x ||
+        int invalid = cp->x <= spawn_x ||
                       cp->x > EDITOR_WORLD_W(es) - TILE_SIZE ||
                       cp->y < 0.0f || cp->y > (float)GAME_H;
 
-        for (int previous = 0; previous < i; previous++) {
+        for (int g = 0; !invalid && g < es->level.floor_gap_count; g++) {
+            float gap_x = (float)es->level.floor_gaps[g];
+            if (cp->x < gap_x + (float)FLOOR_GAP_W &&
+                gap_x < cp->x + (float)TILE_SIZE) {
+                invalid = 1;
+                break;
+            }
+        }
+        for (int previous = 0; !invalid && previous < i; previous++) {
             if (es->level.checkpoints[previous].x == cp->x) {
                 invalid = 1;
                 break;
@@ -1235,11 +1232,16 @@ static void render_selection(EditorState *es)
     /* The rubber band of a box selection in progress. */
     if (es->box.active) {
         float x0 = es->box.x0 < es->box.x1 ? es->box.x0 : es->box.x1;
+        float x1 = es->box.x0 > es->box.x1 ? es->box.x0 : es->box.x1;
         float y0 = es->box.y0 < es->box.y1 ? es->box.y0 : es->box.y1;
-        float w = es->box.x0 < es->box.x1 ? es->box.x1 - es->box.x0 : es->box.x0 - es->box.x1;
-        float h = es->box.y0 < es->box.y1 ? es->box.y1 - es->box.y0 : es->box.y0 - es->box.y1;
-        draw_outline(w2s_x(es, x0), w2s_y(es, y0), w2s_w(es, (int)w),
-                     w2s_h(es, (int)h), 1, ui_color(&es->ui, UI_COLOR_ACCENT));
+        float y1 = es->box.y0 > es->box.y1 ? es->box.y0 : es->box.y1;
+        int sx0 = w2s_x(es, x0);
+        int sy0 = w2s_y(es, y0);
+        int rw = w2s_x(es, x1) - sx0;
+        int rh = w2s_y(es, y1) - sy0;
+        if (rw < 1) rw = 1;
+        if (rh < 1) rh = 1;
+        draw_outline(sx0, sy0, rw, rh, 1, ui_color(&es->ui, UI_COLOR_ACCENT));
     }
 }
 
@@ -1360,49 +1362,51 @@ static void render_ghost(EditorState *es)
     if (es->tool != TOOL_PLACE) return;
     if (!canvas_contains(es->mouse.x, es->mouse.y)) return;
 
-    /* Convert cursor position to world coordinates, then onto the grid
-     * when a click here would snap (WYSIWYG: the ghost shows the spot). */
+    /* Convert cursor position to world coordinates, snap, default, and clamp
+     * identically to place_entity so the ghost sits where a click lands. */
     float wx, wy;
     canvas_screen_to_world(es, es->mouse.x, es->mouse.y, &wx, &wy);
     editor_snap_point(es, &wx, &wy);
 
-    /*
-     * What to draw comes from the entity table (entity_meta.c): the sprite,
-     * which part of its sheet, and the size.  Checkpoints have no sprite;
-     * they get the same small flag-pole marker the canvas draws for them.
-     */
     EntityType type = es->palette_type;
-    const EditorEntityPreview *preview = editor_entity_preview(type);
-    if (!preview) return;
+    PlacementData pd;
+    EditorRect bounds;
+    if (!editor_default_placement(type, wx, wy, &pd)) return;
+    if (type == ENT_SPIKE_BLOCK && es->level.rail_count > 0) {
+        int rail = editor_nearest_rail(&es->level, wx, wy);
+        pd.spike_block.rail_index = rail >= 0 ? rail : 0;
+    }
+    editor_clamp_placement(&es->level, type, &pd);
+    if (!editor_placement_bounds(&es->level, type, &pd, &bounds)) return;
 
     if (type == ENT_CHECKPOINT) {
-        IntRect line = { w2s_x(es, wx), w2s_y(es, wy - 18.0f),
+        IntRect line = { w2s_x(es, pd.checkpoint.x), w2s_y(es, pd.checkpoint.y - 18.0f),
                           w2s_w(es, 2), w2s_h(es, 18) };
-        IntRect tick = { w2s_x(es, wx - 5.0f), w2s_y(es, wy),
+        IntRect tick = { w2s_x(es, pd.checkpoint.x - 5.0f), w2s_y(es, pd.checkpoint.y),
                           w2s_w(es, 12), w2s_h(es, 2) };
         DrawRectangle(line.x,line.y,line.w,line.h,(Color){225,169,65,128});
         DrawRectangle(tick.x,tick.y,tick.w,tick.h,(Color){225,169,65,128});
         return;
     }
 
+    const EditorEntityPreview *preview = editor_entity_preview(type);
     Texture2D *tex = editor_entity_texture(&es->textures, type);
-    IntRect src_rect = preview->src;
-    int use_src = preview->crop;  /* 1 = use src_rect crop, 0 = draw full texture */
-    int dw = preview->w, dh = preview->h;
-
-    /* Center the ghost on the cursor */
-    float ghost_x = wx - (float)dw / 2.0f;
-    float ghost_y = wy - (float)dh / 2.0f;
-
-    if (tex) {
-        IntRect dst = {w2s_x(es,ghost_x),w2s_y(es,ghost_y),w2s_w(es,dw),w2s_h(es,dh)};
+    if (tex && preview && type != ENT_RAIL) {
+        IntRect src_rect = preview->src;
+        int use_src = preview->crop;
+        IntRect dst = {w2s_x(es,bounds.x),w2s_y(es,bounds.y),w2s_w(es,preview->w),w2s_h(es,preview->h)};
         sprite_draw(tex,use_src ? &src_rect : NULL,&dst,0,SPRITE_NORMAL,(Color){255,255,255,128});
+        if ((int)bounds.w != preview->w || (int)bounds.h != preview->h) {
+            draw_outline(w2s_x(es, bounds.x), w2s_y(es, bounds.y),
+                         w2s_w(es, (int)bounds.w), w2s_h(es, (int)bounds.h),
+                         1, (Color){255, 255, 255, 128});
+        }
     } else {
         /* Fallback for non-textured entities (floor gaps, rails) */
-        Color color = es->palette_type == ENT_FLOOR_GAP ? (Color){0x1A,0x6B,0xA0,128} : (Color){0,0xAA,0,128};
+        Color color = type == ENT_FLOOR_GAP ? (Color){0x1A,0x6B,0xA0,128} : (Color){0,0xAA,0,128};
         IntRect dst = {
-            w2s_x(es, ghost_x), w2s_y(es, ghost_y),
-            w2s_w(es, dw), w2s_h(es, dh)
+            w2s_x(es, bounds.x), w2s_y(es, bounds.y),
+            w2s_w(es, (int)bounds.w), w2s_h(es, (int)bounds.h)
         };
         DrawRectangle(dst.x,dst.y,dst.w,dst.h,color);
     }

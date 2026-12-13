@@ -56,6 +56,7 @@
 #include "test_paths.h"
 
 #include "check.h"  /* CHECK, test_run_cases */
+#include "editor_test_helpers.h"
 #define STARTS_WITH(text, prefix) (strncmp((text), (prefix), strlen(prefix)) == 0)
 
 /* ------------------------------------------------------------------ */
@@ -65,20 +66,12 @@
 /* A new, valid, saved-and-clean document with an empty history. */
 static int open_blank_document(EditorState *es)
 {
-    memset(es, 0, sizeof(*es));
-    editor_level_init_defaults(&es->level);
-    es->selection.index = -1;
-    es->undo = undo_create();
-    if (!es->undo) return -1;
-    editor_set_document_save_point(es);
-    return 0;
+    return editor_test_open_blank_document(es);
 }
 
 static void close_document(EditorState *es)
 {
-    undo_test_limit_allocations(-1);
-    undo_destroy(es->undo);
-    es->undo = NULL;
+    editor_test_close_document(es);
 }
 
 /*
@@ -644,43 +637,14 @@ done:
 /* A private preference folder for one test: TEST_OUT/undo_recovery_<pid>. */
 static int make_preference_root(char *root, size_t size)
 {
-#ifdef _WIN32
-    unsigned long pid = (unsigned long)_getpid();
-#else
-    unsigned long pid = (unsigned long)getpid();
-#endif
-    int written = snprintf(root, size, TEST_OUT "undo_recovery_%lu", pid);
-    if (written < 0 || (size_t)written >= size) return -1;
-#ifdef _WIN32
-    (void)_mkdir(MANGO_TEST_OUTDIR);
-    (void)_mkdir(root);
-#else
-    (void)mkdir(MANGO_TEST_OUTDIR, 0755);
-    (void)mkdir(root, 0755);
-#endif
-    return 0;
+    return editor_test_make_preference_root(root, size,
+                                            TEST_OUT "undo_recovery_");
 }
 
 /* Delete what an editor left in the folder, then the folder itself. */
 static void remove_preference_root(const char *root, EditorState *const *editors, int count)
 {
-    for (int e = 0; e < count; e++) {
-        EditorState *es = editors[e];
-        if (editor_discover_recoveries(es) == 0)
-            for (int i = 0; i < es->recovery_entry_count; i++) {
-                remove(es->recovery_entries[i].metadata_path);
-                remove(es->recovery_entries[i].snapshot_path);
-            }
-        remove(es->autosave_path);
-        remove(es->playtest_path);
-        remove(es->recent_path);
-        remove(es->settings_path);
-    }
-#ifdef _WIN32
-    (void)_rmdir(root);
-#else
-    (void)rmdir(root);
-#endif
+    editor_test_cleanup_preference_root_of(root, editors, count, 1);
 }
 
 /* An editor with its preference folder at root and a dirty document. */
@@ -1356,6 +1320,132 @@ done:
     return failed;
 }
 
+static int recovery_rejects_mismatched_meta_and_retires_over_32(void)
+{
+    int failed = 0;
+    char root[EDITOR_PATH_MAX] = {0};
+    EditorState es = {0};
+    LevelDef def;
+    char created[34][64];
+    int created_count = 0;
+
+    CHECK(make_preference_root(root, sizeof(root)) == 0);
+    CHECK(open_editor_in(&es, root, "Keep", "") == 0);
+
+    /* EC-MED-05: mismatched body id inside .meta is rejected on discovery. */
+    CHECK(put_recovery_file(root, "editor_recovery_0000000000007777.toml",
+                            "format_version = 1\nscreen_count = 4\n"
+                            "[last_star]\nx = 300.0\ny = 200.0\n") == 0);
+    CHECK(put_recovery_file(root, "editor_recovery_0000000000007777.meta",
+                            "1\t0000000000009999\t1700000000\t-\n") == 0);
+    CHECK(editor_discover_recoveries(&es) == 0);
+    CHECK(es.recovery_entry_count == 0);
+
+    /* EC-MED-06: retiring current recovery resolves & removes >32 entries. */
+    editor_level_init_defaults(&def);
+    for (int i = 0; i < 34; i++) {
+        char toml_name[64], meta_name[64], meta_body[128], full_toml[EDITOR_PATH_MAX];
+        unsigned int id = 0x9001u + (unsigned int)i;
+        snprintf(toml_name, sizeof(toml_name), "editor_recovery_%016x.toml", id);
+        snprintf(meta_name, sizeof(meta_name), "editor_recovery_%016x.meta", id);
+        snprintf(meta_body, sizeof(meta_body), "1\t%016x\t1700000000\t-\n", id);
+        snprintf(full_toml, sizeof(full_toml), "%s/%s", root, toml_name);
+        CHECK(level_save_toml(&def, full_toml) == 0);
+        CHECK(put_recovery_file(root, meta_name, meta_body) == 0);
+        snprintf(created[i], sizeof(created[i]), "%016x", id);
+        created_count++;
+    }
+    CHECK(editor_discover_recoveries(&es) == 0);
+    CHECK(es.recovery_entry_count == EDITOR_MAX_RECOVERY_ENTRIES);
+    es.recovery_document_id = 0x9022u;
+    snprintf(es.autosave_path, sizeof(es.autosave_path),
+             "%s/editor_recovery_0000000000009022.toml", root);
+    editor_retire_current_recovery(&es);
+    {
+        char target_toml[EDITOR_PATH_MAX], target_meta[EDITOR_PATH_MAX];
+        snprintf(target_toml, sizeof(target_toml),
+                 "%s/editor_recovery_0000000000009022.toml", root);
+        snprintf(target_meta, sizeof(target_meta),
+                 "%s/editor_recovery_0000000000009022.meta", root);
+        CHECK(!editor_file_exists(target_toml));
+        CHECK(!editor_file_exists(target_meta));
+    }
+done:
+    drop_recovery_file(root, "editor_recovery_0000000000007777.toml");
+    drop_recovery_file(root, "editor_recovery_0000000000007777.meta");
+    for (int i = 0; i < created_count; i++) {
+        char name[64];
+        snprintf(name, sizeof(name), "editor_recovery_%s.toml", created[i]);
+        drop_recovery_file(root, name);
+        snprintf(name, sizeof(name), "editor_recovery_%s.meta", created[i]);
+        drop_recovery_file(root, name);
+    }
+    remove_preference_root(root, (EditorState *[]){&es}, 1);
+    close_document(&es);
+    return failed;
+}
+
+static int has_selected(const EditorState *es, EntityType type, int index)
+{
+    Selection items[EDITOR_MAX_SELECTION];
+    int count = editor_selection_items(es, items, EDITOR_MAX_SELECTION);
+    for (int i = 0; i < count; i++)
+        if (items[i].type == type && items[i].index == index) return 1;
+    return 0;
+}
+
+static int clipboard_cut_and_mixed_paste_redo_selection(void)
+{
+    int failed = 0;
+    EditorState es;
+    PlacementData d;
+
+    CHECK(open_blank_document(&es) == 0);
+    memset(&d, 0, sizeof(d));
+    d.coin = (CoinPlacement){100.0f, 100.0f};
+    CHECK(editor_add_placement(&es, ENT_COIN, &d, "place") == 0);
+
+    /* EC-MED-08: invalid/out-of-range selections are ignored before insert. */
+    Selection mixed_sel[3] = {{ENT_COIN, 0}, {ENT_COIN, 9}, {ENT_SPIDER, -1}};
+    CHECK(editor_select_items(&es, mixed_sel, 3) == 1);
+    CHECK(es.selection.type == ENT_COIN && es.selection.index == 0);
+
+    /* EDUI-16: refused rail cut must not overwrite the existing clipboard. */
+    editor_copy_selected(&es);
+    CHECK(es.clipboard_count == 1 && es.clipboard[0].type == ENT_COIN);
+    memset(&d, 0, sizeof(d));
+    d.rail = (RailPlacement){RAIL_LAYOUT_RECT, 200, 120, 4, 4, 0};
+    CHECK(editor_add_placement(&es, ENT_RAIL, &d, "place") == 0);
+    memset(&d, 0, sizeof(d));
+    d.spike_block = (SpikeBlockPlacement){0, 1.0f, 3.0f};
+    CHECK(editor_add_placement(&es, ENT_SPIKE_BLOCK, &d, "place") == 0);
+    editor_select_only(&es, ENT_RAIL, 0);
+    editor_cut_selected(&es);
+    CHECK(es.level.rail_count == 1);
+    CHECK(es.clipboard_count == 1 && es.clipboard[0].type == ENT_COIN);
+
+    /* EDUI-17: mixed paste (coin + singleton) Redo restores all pasted selections. */
+    Selection copy_sel[2] = {{ENT_COIN, 0}, {ENT_LAST_STAR, 0}};
+    CHECK(editor_select_items(&es, copy_sel, 2) == 2);
+    editor_copy_selected(&es);
+    editor_paste_clipboard(&es);
+    CHECK(es.level.coin_count == 2);
+    {
+        InputEvent undo_ev = {.type = INPUT_KEY_DOWN, .key = KEY_Z, .mods = INPUT_CTRL};
+        InputEvent redo_ev = {.type = INPUT_KEY_DOWN, .key = KEY_Y, .mods = INPUT_CTRL};
+        editor_handle_event(&es, &undo_ev);
+        CHECK(es.level.coin_count == 1);
+        editor_handle_event(&es, &redo_ev);
+    }
+    CHECK(es.level.coin_count == 2);
+    CHECK(editor_selection_count(&es) == 2);
+    CHECK(has_selected(&es, ENT_COIN, 1));
+    CHECK(has_selected(&es, ENT_LAST_STAR, 0));
+done:
+    close_document(&es);
+    return failed;
+}
+
 /* ------------------------------------------------------------------ */
 
 int main(int argc, char **argv)
@@ -1383,6 +1473,8 @@ int main(int argc, char **argv)
         CASE(autosave_reads_the_recovery_folder_once),
         CASE(damaged_recovery_metadata_is_never_offered),
         CASE(a_snapshot_that_will_not_load_leaves_the_document_alone),
+        CASE(recovery_rejects_mismatched_meta_and_retires_over_32),
+        CASE(clipboard_cut_and_mixed_paste_redo_selection),
 #ifndef _WIN32
         CASE(another_running_editors_copy_is_not_offered),
         CASE(recovery_folder_leftovers_are_tidied),

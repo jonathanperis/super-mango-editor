@@ -16,8 +16,9 @@
  */
 #pragma once
 
-#include <stdint.h> /* uint64_t */
+#include <stdint.h> /* uint64_t, uint8_t */
 #include "editor.h"   /* EditorState, EditorTool, EntityType, Selection */
+#include "undo.h"     /* PlacementData */
 
 /*
  * Rail riders (spike blocks, rail-mode float platforms) move at more than 0
@@ -142,8 +143,16 @@ int editor_insert_checked(LevelDef *level, EntityType type,
  *
  * action : verb for messages, e.g. "place" or "paste".
  */
+int editor_default_placement(EntityType type, float world_x, float world_y,
+                             PlacementData *out);
+
 int editor_add_placement(EditorState *es, EntityType type,
                          const PlacementData *pd, const char *action);
+
+/* Commit a placement already validated by plan_items without re-running
+ * level_validate_runtime_each on each item of a batch paste. */
+int editor_commit_planned_placement(EditorState *es, EntityType type,
+                                    const PlacementData *pd);
 
 /*
  * Snap to grid.  editor_snap_active says whether the current click or drag
@@ -203,6 +212,9 @@ void tools_right_click(EditorState *es, float world_x, float world_y);
  * es->selection; does nothing if nothing is selected (index == -1).
  */
 void tools_delete_selected(EditorState *es);
+/* Same as tools_delete_selected, returning deleted count and (when non-NULL)
+ * setting out_deleted[orig_idx] = 1 for each initially selected item removed. */
+int tools_delete_selected_report(EditorState *es, uint8_t *out_deleted, int cap);
 
 /* Ctrl+A: select every entity (up to EDITOR_MAX_SELECTION); returns how many. */
 int editor_select_all(EditorState *es);
