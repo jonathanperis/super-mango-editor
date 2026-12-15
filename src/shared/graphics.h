@@ -137,6 +137,10 @@ typedef struct {
  * (leaving *out untouched), 1 on success. Defined in texture.c. */
 int image_file_metrics(const char *path, ImageMetrics *out);
 
+/* Load a texture and compute ImageMetrics from the same decoded Image,
+ * avoiding a second PNG decode on cold loads. Defined in texture.c. */
+Texture2D *texture_load_with_metrics(const char *path, ImageMetrics *out, int *has_metrics);
+
 /*
  * image_file_is_opaque — 1 when every pixel of the image file has alpha 255.
  *

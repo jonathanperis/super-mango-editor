@@ -14,6 +14,7 @@ int game_window_init(GameState *gs)
         return -1;
     }
     SetTextureFilter(gs->screen.frame_target.texture, TEXTURE_FILTER_POINT);
+    SetTextureWrap(gs->screen.frame_target.texture, TEXTURE_WRAP_CLAMP);
     return 0;
 }
 

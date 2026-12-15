@@ -54,7 +54,8 @@ static int editor_recent_path_storable(const char *path);
 
 static void editor_add_recent_file(EditorState *es, const char *path);
 static void editor_replace_texture(Texture2D **slot, char *loaded_path,
-                                   size_t loaded_path_size, const char *path);
+                                   size_t loaded_path_size, const char *path,
+                                   ImageMetrics *metrics_out, int *has_metrics_out);
 static int editor_make_playtest_path(EditorState *es);
 static int editor_path_is_private(const EditorState *es, const char *path);
 static int editor_save_current_level_as_validated(EditorState *es);
@@ -400,24 +401,35 @@ void editor_apply_loaded_level(EditorState *es, const LevelDef *level,
  * so the next change tries again.
  */
 static void editor_replace_texture(Texture2D **slot, char *loaded_path,
-                                   size_t loaded_path_size, const char *path)
+                                   size_t loaded_path_size, const char *path,
+                                   ImageMetrics *metrics_out, int *has_metrics_out)
 {
     if (!slot || !loaded_path || loaded_path_size == 0) return;
     if (!path || path[0] == '\0') {
         texture_unload(*slot);
         *slot = NULL;
         loaded_path[0] = '\0';
+        if (has_metrics_out) *has_metrics_out = 0;
         return;
     }
     if (*slot && strcmp(loaded_path, path) == 0) return;  /* unchanged */
     if (!IsWindowReady()) return;
 
     {
-        Texture2D *replacement = texture_load(path);
+        ImageMetrics loaded_metrics = {0};
+        int loaded_has_metrics = 0;
+        Texture2D *replacement = (metrics_out && has_metrics_out)
+                                 ? texture_load_with_metrics(path, &loaded_metrics,
+                                                             &loaded_has_metrics)
+                                 : texture_load(path);
         if (replacement) {
             texture_unload(*slot);
             *slot = replacement;
             str_copy(loaded_path, path, loaded_path_size);
+            if (metrics_out && has_metrics_out) {
+                *metrics_out = loaded_metrics;
+                *has_metrics_out = loaded_has_metrics;
+            }
         } else {
             fprintf(stderr, "Warning: keeping preview texture; cannot load %s\n", path);
         }
@@ -433,18 +445,24 @@ void editor_sync_config_resources(EditorState *es)
     if (fogs < 0 || fogs > MAX_FOG_TEXTURES) fogs = 0;
     editor_replace_texture(&es->textures.sky, es->preview_sky_path,
                            sizeof(es->preview_sky_path),
-                           layers > 0 ? es->level.background_layers[0].path : NULL);
+                           layers > 0 ? es->level.background_layers[0].path : NULL,
+                           &es->preview_layer_metrics[0],
+                           &es->preview_layer_has_metrics[0]);
     for (int i = 1; i < MAX_BACKGROUND_LAYERS; i++)
         editor_replace_texture(&es->preview_layers[i], es->preview_layer_paths[i],
                                sizeof(es->preview_layer_paths[i]),
-                               i < layers ? es->level.background_layers[i].path : NULL);
+                               i < layers ? es->level.background_layers[i].path : NULL,
+                               &es->preview_layer_metrics[i],
+                               &es->preview_layer_has_metrics[i]);
     for (int i = 0; i < MAX_FOG_TEXTURES; i++)
         editor_replace_texture(&es->preview_fog[i], es->preview_fog_paths[i],
                                sizeof(es->preview_fog_paths[i]),
-                               i < fogs ? es->level.fog_layers[i].path : NULL);
+                               i < fogs ? es->level.fog_layers[i].path : NULL,
+                               &es->preview_fog_metrics[i],
+                               &es->preview_fog_has_metrics[i]);
     editor_replace_texture(&es->textures.floor_tile, es->preview_floor_path,
                            sizeof(es->preview_floor_path),
-                           es->level.floor_tile_path);
+                           es->level.floor_tile_path, NULL, NULL);
     editor_textures_clear_missing_tiles(es);
 }
 

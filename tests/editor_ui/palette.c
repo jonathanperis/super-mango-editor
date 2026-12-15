@@ -907,6 +907,14 @@ static int canvas_draws_the_level_layers_and_its_edges(void)
     CHECK(es.textures.sky != NULL);
     for (int i = 1; i < es.level.background_layer_count; i++) CHECK(es.preview_layers[i] != NULL);
     for (int i = 0; i < es.level.fog_layer_count; i++) CHECK(es.preview_fog[i] != NULL);
+    /* Exercise fog layer rendering, zoomed-in sky coverage, and unmeasured fallback. */
+    es.show_fog = 1;
+    es.camera.zoom = 3.0f;
+    ui_frame(&es, NEUTRAL_X, NEUTRAL_Y);
+    es.preview_layer_has_metrics[0] = 0;
+    ui_frame(&es, NEUTRAL_X, NEUTRAL_Y);
+    es.show_fog = 0;
+    es.camera.zoom = 2.0f;
     /* Fewer layers drop the images they no longer name. */
     int last = es.level.background_layer_count - 1;
     es.level.background_layer_count = 1;

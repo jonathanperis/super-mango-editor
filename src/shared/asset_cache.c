@@ -61,6 +61,9 @@ static CachedAsset *cache_find_asset(AssetCache *cache, AssetKind kind, const vo
     return NULL;
 }
 
+static const CachedImageMetrics *cache_find_metrics(const AssetCache *cache, const char *path);
+static void cache_store_metrics(AssetCache *cache, const char *path, ImageMetrics metrics);
+
 /*
  * cache_acquire — Return the asset for (kind, path) and count one more holder.
  *
@@ -69,14 +72,22 @@ static CachedAsset *cache_find_asset(AssetCache *cache, AssetKind kind, const vo
  * entry, so the caller's next attempt reads the disk again: putting a
  * missing file back fixes the next game without a restart.
  */
-static void *cache_acquire(AssetCache *cache, AssetKind kind, const char *path)
+static void *cache_acquire_ex(AssetCache *cache, AssetKind kind, const char *path,
+                              ImageMetrics *metrics_out, int *has_metrics_out)
 {
+    if (has_metrics_out) *has_metrics_out = 0;
     if (!path) return NULL;
-    if (!cache) return asset_load(kind, path);  /* a private copy */
+    if (!cache) {
+        if (kind == ASSET_TEXTURE && metrics_out)
+            return texture_load_with_metrics(path, metrics_out, has_metrics_out);
+        return asset_load(kind, path);  /* a private copy */
+    }
 
     CachedAsset *entry = cache_find_path(cache, kind, path);
     if (entry) {
         entry->holders++;
+        if (metrics_out)
+            *has_metrics_out = asset_cache_texture_metrics(cache, path, metrics_out);
         return entry->asset;
     }
 
@@ -92,17 +103,43 @@ static void *cache_acquire(AssetCache *cache, AssetKind kind, const char *path)
         return NULL;
     }
 
-    void *asset = asset_load(kind, path);
+    ImageMetrics metrics = {0};
+    int has_metrics = 0;
+    void *asset = NULL;
+    if (metrics_out) {
+        const CachedImageMetrics *cached = cache_find_metrics(cache, path);
+        if (cached) {
+            metrics = cached->metrics;
+            has_metrics = 1;
+            asset = texture_load(path);
+        } else {
+            asset = texture_load_with_metrics(path, &metrics, &has_metrics);
+        }
+    } else {
+        asset = asset_load(kind, path);
+    }
     if (!asset) return NULL;
+    if (has_metrics) cache_store_metrics(cache, path, metrics);
 
     entry = &cache->entries[cache->count++];
     *entry = (CachedAsset){
         .kind = kind,
         .asset = asset,
         .holders = 1,
+        .metrics = metrics,
+        .has_metrics = has_metrics,
     };
     memcpy(entry->path, path, strlen(path) + 1);
+    if (metrics_out) {
+        *metrics_out = metrics;
+        *has_metrics_out = has_metrics;
+    }
     return asset;
+}
+
+static void *cache_acquire(AssetCache *cache, AssetKind kind, const char *path)
+{
+    return cache_acquire_ex(cache, kind, path, NULL, NULL);
 }
 
 /*
@@ -146,6 +183,12 @@ static CachedAsset *cache_release(AssetCache *cache, AssetKind kind, void *asset
 Texture2D *asset_cache_texture_acquire(AssetCache *cache, const char *path)
 {
     return cache_acquire(cache, ASSET_TEXTURE, path);
+}
+
+Texture2D *asset_cache_texture_acquire_with_metrics(AssetCache *cache, const char *path,
+                                                    ImageMetrics *out, int *has_metrics)
+{
+    return cache_acquire_ex(cache, ASSET_TEXTURE, path, out, has_metrics);
 }
 
 void asset_cache_texture_release(AssetCache *cache, Texture2D *texture)

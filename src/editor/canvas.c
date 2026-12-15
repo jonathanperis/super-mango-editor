@@ -33,6 +33,7 @@
 #include <string.h>    /* strcmp for platform texture selection          */
 
 #include "editor.h"     /* EditorState, EntityType, CANVAS_W, TOOLBAR_H, etc. */
+#include <rlgl.h>       /* rlDisableColorBlend / rlEnableColorBlend        */
 #include "editor_campaign.h" /* the Campaign view drawn in the canvas's place  */
 #include "entity_meta.h" /* Editor display dimensions and rail helpers          */
 #include "hit_test.h"    /* editor_entity_bounds: sprites, selection outline     */
@@ -451,9 +452,24 @@ void canvas_center_on(EditorState *es, const EditorRect *r)
  * editor's camera stands in for the game's, so scrolling the canvas moves
  * each layer at its own rate, as playing does.
  */
-static void draw_parallax_layer(EditorState *es, Texture2D *tex, float speed)
+static ImageMetrics canvas_layer_metrics(const Texture2D *tex, const ImageMetrics *stored,
+                                         int has_stored)
 {
-    if (!tex || tex->width <= 0 || tex->height <= 0) return;
+    if (has_stored) return *stored;
+    return (ImageMetrics){
+        .opaque = 0,
+        .first_row = 0,
+        .row_count = tex->height,
+        .first_col = 0,
+        .col_count = tex->width,
+        .opaque_from_row = tex->height,
+    };
+}
+
+static void draw_parallax_layer(EditorState *es, Texture2D *tex, float speed,
+                                const ImageMetrics *m, int draw_rows)
+{
+    if (draw_rows <= 0 || m->col_count <= 0) return;
     int tex_w = tex->width;
     float zoom = es->camera.zoom > 0.0f ? es->camera.zoom : 1.0f;
     float shift = (isfinite(speed) && isfinite(es->camera.x))
@@ -463,31 +479,83 @@ static void draw_parallax_layer(EditorState *es, Texture2D *tex, float speed)
     if (shift < 0.0f) shift += (float)tex_w;
     int offset = (int)shift;
     float view_w = (float)CANVAS_W / zoom;
+    if (m->opaque) {
+        rlDrawRenderBatchActive();
+        rlDisableColorBlend();
+    }
     /* `offset` and `tex_w` are whole pixels, so the counter stays an int.
      * A float counter would be exact here too, and clang-tidy flags it. */
     for (int dx = -offset; (float)dx < view_w; dx += tex_w) {
+        if ((float)(dx + m->first_col + m->col_count) <= 0.0f ||
+            (float)(dx + m->first_col) >= view_w) continue;
         IntRect dst = { (int)((float)dx * zoom), w2s_y(es, 0.0f),
                         w2s_w(es, tex_w), w2s_h(es, GAME_H) };
-        sprite_draw(tex, NULL, &dst, 0, SPRITE_NORMAL, WHITE);
+        sprite_draw_region(tex, m->first_col, m->first_row, m->col_count, draw_rows,
+                           &dst, WHITE);
+    }
+    if (m->opaque) {
+        rlDrawRenderBatchActive();
+        rlEnableColorBlend();
     }
 }
 
 /*
- * render_sky — The backdrop: a flat blue fill (all a level without layers
- * shows), then every background layer in order, each with
- * draw_parallax_layer.  Layer 0 is textures.sky; the others are
- * preview_layers[i].
+ * render_sky — The backdrop: a flat blue fill where opaque sky does not
+ * cover the canvas, then every visible background band in order.
  */
 static void render_sky(EditorState *es)
 {
     int layers = es->level.background_layer_count;
     if (layers > MAX_BACKGROUND_LAYERS) layers = MAX_BACKGROUND_LAYERS;
-    /* Flat blue under everything: a level without layers, or a layer
-     * image that did not load. */
-    DrawRectangle(0, TOOLBAR_H, CANVAS_W, CANVAS_H, (Color){0x87,0xCE,0xEB,255});
+
+    Texture2D *texs[MAX_BACKGROUND_LAYERS] = {0};
+    ImageMetrics metrics[MAX_BACKGROUND_LAYERS] = {0};
+    int draw_rows[MAX_BACKGROUND_LAYERS] = {0};
+
+    for (int i = 0; i < layers; i++) {
+        Texture2D *t = (i == 0) ? es->textures.sky : es->preview_layers[i];
+        if (!t || t->width <= 0 || t->height <= 0) continue;
+        texs[i] = t;
+        metrics[i] = canvas_layer_metrics(t, &es->preview_layer_metrics[i],
+                                          es->preview_layer_has_metrics[i]);
+        draw_rows[i] = metrics[i].row_count;
+    }
+
+    for (int i = 0; i < layers; i++) {
+        if (draw_rows[i] <= 0) continue;
+        float min_opaque_y = (float)GAME_H;
+        for (int j = i + 1; j < layers; j++) {
+            if (!texs[j] || metrics[j].opaque_from_row >= texs[j]->height) continue;
+            float opaque_y = (float)metrics[j].opaque_from_row * (float)GAME_H / (float)texs[j]->height;
+            if (opaque_y < min_opaque_y) min_opaque_y = opaque_y;
+        }
+        if (min_opaque_y <= 0.0f) {
+            draw_rows[i] = 0;
+        } else if (min_opaque_y < (float)GAME_H) {
+            int keep_end = (int)ceilf(min_opaque_y * (float)texs[i]->height / (float)GAME_H) + 1;
+            int vis_end = metrics[i].first_row + draw_rows[i];
+            if (keep_end < vis_end) {
+                draw_rows[i] = (keep_end > metrics[i].first_row)
+                               ? (keep_end - metrics[i].first_row) : 0;
+            }
+        }
+    }
+
+    const Color sky_blue = {0x87, 0xCE, 0xEB, 255};
+    int top = w2s_y(es, 0.0f);
+    int bot = top + w2s_h(es, GAME_H);
+    if (layers > 0 && texs[0] && metrics[0].opaque && top <= TOOLBAR_H) {
+        if (bot < TOOLBAR_H + CANVAS_H) {
+            int y = bot > TOOLBAR_H ? bot : TOOLBAR_H;
+            DrawRectangle(0, y, CANVAS_W, (TOOLBAR_H + CANVAS_H) - y, sky_blue);
+        }
+    } else {
+        DrawRectangle(0, TOOLBAR_H, CANVAS_W, CANVAS_H, sky_blue);
+    }
+
     for (int i = 0; i < layers; i++)
-        draw_parallax_layer(es, i == 0 ? es->textures.sky : es->preview_layers[i],
-                            es->level.background_layers[i].speed);
+        draw_parallax_layer(es, texs[i], es->level.background_layers[i].speed,
+                            &metrics[i], draw_rows[i]);
 }
 
 /*
@@ -506,6 +574,9 @@ static void render_fog(EditorState *es)
     for (int i = 0; i < fogs; i++) {
         Texture2D *tex = es->preview_fog[i];
         if (!tex) continue;
+        ImageMetrics m = canvas_layer_metrics(tex, &es->preview_fog_metrics[i],
+                                              es->preview_fog_has_metrics[i]);
+        if (m.row_count <= 0 || m.col_count <= 0) continue;
         float start = floorf(es->camera.x / PREVIEW_FOG_W) * PREVIEW_FOG_W;
         float end = es->camera.x + (float)CANVAS_W / zoom;
         if (!isfinite(start) || !isfinite(end)) continue;
@@ -513,7 +584,8 @@ static void render_fog(EditorState *es)
         for (int wx = (int)start; (float)wx < end; wx += PREVIEW_FOG_W) {
             IntRect dst = { w2s_x(es, (float)wx), w2s_y(es, 0.0f),
                             w2s_w(es, PREVIEW_FOG_W), w2s_h(es, GAME_H) };
-            sprite_draw(tex, NULL, &dst, 0, SPRITE_NORMAL, (Color){255, 255, 255, PREVIEW_FOG_ALPHA});
+            sprite_draw_region(tex, m.first_col, m.first_row, m.col_count, m.row_count,
+                               &dst, (Color){255, 255, 255, PREVIEW_FOG_ALPHA});
         }
     }
 }

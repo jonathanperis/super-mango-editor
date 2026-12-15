@@ -28,10 +28,12 @@ int editor_init(EditorState *es, int hidden)
     es->frame_target = LoadRenderTexture(EDITOR_W, EDITOR_H);
     if (!IsRenderTextureValid(es->frame_target)) goto fail;
     SetTextureFilter(es->frame_target.texture, TEXTURE_FILTER_POINT);
+    SetTextureWrap(es->frame_target.texture, TEXTURE_WRAP_CLAMP);
     /* Prompts show the last frame behind them (dialog_choice.c). */
     es->prompt_backdrop = LoadRenderTexture(EDITOR_W, EDITOR_H);
     if (!IsRenderTextureValid(es->prompt_backdrop)) goto fail;
     SetTextureFilter(es->prompt_backdrop.texture, TEXTURE_FILTER_POINT);
+    SetTextureWrap(es->prompt_backdrop.texture, TEXTURE_WRAP_CLAMP);
     es->font = font_load();
     if (!es->font) goto fail;
 

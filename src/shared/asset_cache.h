@@ -98,6 +98,10 @@ typedef struct AssetCache {
 
 /* The texture for path: the cached one, or a newly loaded one. */
 Texture2D *asset_cache_texture_acquire(AssetCache *cache, const char *path);
+/* Acquire a texture and populate *out on a cold decode without reading the
+ * PNG a second time. *has_metrics is set to 1 when *out is valid, 0 on failure. */
+Texture2D *asset_cache_texture_acquire_with_metrics(AssetCache *cache, const char *path,
+                                                    ImageMetrics *out, int *has_metrics);
 void asset_cache_texture_release(AssetCache *cache, Texture2D *texture);
 
 /* Alpha bounds for path: served from the cache entry once measured so

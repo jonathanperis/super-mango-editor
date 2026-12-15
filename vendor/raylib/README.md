@@ -109,6 +109,25 @@ the ten standard shapes once and reuses it; `glfwTerminate` frees them, and
 `ClosePlatform` forgets them so a later window in the same process creates
 fresh ones.
 
+### Memory software rasterizer fast paths
+
+The Memory test and benchmark backend compiles raylib's software rasterizer
+(`src/external/rlsw.h`). Without changing Desktop/Web builds or the public
+raylib 6.2 API, `patches.json` adds bit-exact fast paths to `rlsw.h`:
+
+- `sw_texture_sample_nearest` clamps `SW_CLAMP` coordinates to `wMinus1`/`hMinus1`
+  when `u` or `v` reaches `1.0f`.
+- `sw_framebuffer_fill_color` clears 32-bit `R8G8B8A8` framebuffers with a
+  32-bit `memcpy` fill instead of per-byte loops.
+- `sw_framebuffer_output_fast` converts `R8G8B8A8` framebuffers to BGRA using
+  SSE4.1/SSSE3 shuffle intrinsics when `RLSW_USE_SIMD_INTRINSICS` enables them,
+  or a portable 32-bit little-endian byte swap otherwise.
+- `SW_RASTER_QUAD` adds `sw_quad_fast_raster` (plus flat solid-fill and `1x1`
+  texture fast paths) for depth-test-off quads on `R8G8B8A8` framebuffers:
+  row-hoisted `v` sampling, unblended repeated-row `memcpy`, fast interior `u`
+  indexing, transparent-pixel skip, and direct 32-bit stores for opaque pixels,
+  falling back to the exact float blender for partial alpha or color tints.
+
 ### WAV decoder hardening
 
 raylib 6.2's `src/external/dr_wav.h` is an unmodified copy of mackron/dr_libs
