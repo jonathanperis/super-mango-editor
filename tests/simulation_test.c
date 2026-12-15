@@ -1081,26 +1081,73 @@ static int render_view_interpolates_without_touching_the_run(void)
     gs.world.fish_count = 1;
     gs.world.fish[0].x = 20.0f;
     gs.world.fish[0].y = 80.0f;
+    gs.world.jumping_spider_count = 1;
+    gs.world.jumping_spiders[0].x = 30.0f;
+    gs.world.jumping_spiders[0].y = -4.0f;
+    gs.world.faster_bird_count = 1;
+    gs.world.faster_birds[0].x = 50.0f;
+    gs.world.faster_fish_count = 1;
+    gs.world.faster_fish[0].x = 60.0f;
+    gs.world.faster_fish[0].y = 90.0f;
+    gs.world.float_platform_count = 3;
+    gs.world.float_platforms[0].active = 1;
+    gs.world.float_platforms[0].w = 48;
+    gs.world.float_platforms[0].x = 100.0f;
+    gs.world.float_platforms[0].y = 120.0f;
+    gs.world.float_platforms[1].active = 0;
+    gs.world.float_platforms[1].w = 48;
+    gs.world.float_platforms[1].x = 120.0f;
+    gs.world.float_platforms[1].y = 120.0f;
+    gs.world.float_platforms[2].active = 1;
+    gs.world.float_platforms[2].w = 0;
+    gs.world.float_platforms[2].x = 140.0f;
+    gs.world.float_platforms[2].y = 130.0f;
     game_timing_note_step(&gs);
     gs.world.spiders[0].x = 18.0f;
     gs.world.birds[0].x = 44.0f;
     gs.world.fish[0].x = 24.0f;
     gs.world.fish[0].y = 70.0f;
+    gs.world.jumping_spiders[0].x = 34.0f;
+    gs.world.jumping_spiders[0].y = -12.0f;
+    gs.world.faster_birds[0].x = 58.0f;
+    gs.world.faster_fish[0].x = 68.0f;
+    gs.world.faster_fish[0].y = 82.0f;
+    gs.world.float_platforms[0].x = 108.0f;
+    gs.world.float_platforms[0].y = 116.0f;
+    gs.world.float_platforms[2].x = 144.0f;
+    gs.world.float_platforms[2].y = 134.0f;
     view = game_timing_render_view(&gs, 54);
     CHECK(view.t == 0.5f);
     {
         Spider spiders[MAX_SPIDERS];
+        JumpingSpider jspiders[MAX_JUMPING_SPIDERS];
         Bird birds[MAX_BIRDS];
+        FasterBird fbirds[MAX_FASTER_BIRDS];
         Fish fish[MAX_FISH];
+        FasterFish ffish[MAX_FASTER_FISH];
+        FloatPlatform fplats[MAX_FLOAT_PLATFORMS];
         int count = -1;
         const Spider *spider = game_movers_shown(&gs, MOVER_SPIDERS, view.t,
                                                  spiders, sizeof(spiders), &count);
         CHECK(count == 1 && spider == spiders && NEAR(spider[0].x, 14.0f));
         CHECK(gs.world.spiders[0].x == 18.0f);            /* the world is not written */
+        const JumpingSpider *jspider = game_movers_shown(&gs, MOVER_JUMPING_SPIDERS, view.t,
+                                                           jspiders, sizeof(jspiders), &count);
+        CHECK(count == 1 && NEAR(jspider[0].x, 32.0f) && NEAR(jspider[0].y, -8.0f));
         const Bird *bird = game_movers_shown(&gs, MOVER_BIRDS, view.t, birds, sizeof(birds), &count);
         CHECK(count == 1 && NEAR(bird[0].x, 42.0f));
+        const FasterBird *fbird = game_movers_shown(&gs, MOVER_FASTER_BIRDS, view.t,
+                                                     fbirds, sizeof(fbirds), &count);
+        CHECK(count == 1 && NEAR(fbird[0].x, 54.0f));
         const Fish *one = game_movers_shown(&gs, MOVER_FISH, view.t, fish, sizeof(fish), &count);
         CHECK(count == 1 && NEAR(one[0].x, 22.0f) && NEAR(one[0].y, 75.0f));
+        const FasterFish *fone = game_movers_shown(&gs, MOVER_FASTER_FISH, view.t,
+                                                   ffish, sizeof(ffish), &count);
+        CHECK(count == 1 && NEAR(fone[0].x, 64.0f) && NEAR(fone[0].y, 86.0f));
+        const FloatPlatform *fplat = game_movers_shown(&gs, MOVER_FLOAT_PLATFORMS, view.t,
+                                                         fplats, sizeof(fplats), &count);
+        CHECK(count == 2 && NEAR(fplat[0].x, 104.0f) && NEAR(fplat[0].y, 118.0f) &&
+              NEAR(fplat[1].x, 142.0f) && NEAR(fplat[1].y, 132.0f));
         /* A latest-step view draws the world's own array, uncopied. */
         CHECK(game_movers_shown(&gs, MOVER_SPIDERS, 1.0f, spiders, sizeof(spiders), &count) ==
               (const void *)gs.world.spiders);

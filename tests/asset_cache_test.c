@@ -469,6 +469,16 @@ static int texture_metrics_are_cached_per_entry(void)
                          direct_tex != NULL && has_direct_m == 1, 1);
     failed |= expect_int("NULL-cache metrics match", metrics_equal(&first, &direct_m), 1);
     asset_cache_texture_release(NULL, direct_tex);
+    direct_m = (ImageMetrics){0};
+    direct_tex = asset_cache_texture_acquire_with_metrics(NULL, COIN_PNG, &direct_m, NULL);
+    failed |= expect_int("NULL has_metrics still populates out",
+                         direct_tex != NULL && metrics_equal(&first, &direct_m), 1);
+    asset_cache_texture_release(NULL, direct_tex);
+    has_direct_m = 1;
+    direct_tex = asset_cache_texture_acquire_with_metrics(NULL, COIN_PNG, NULL, &has_direct_m);
+    failed |= expect_int("NULL out clears has_metrics",
+                         direct_tex != NULL && has_direct_m == 0, 1);
+    asset_cache_texture_release(NULL, direct_tex);
     failed |= expect_int("missing texture_load_with_metrics returns NULL",
                          texture_load_with_metrics("assets/no-such-metrics.png",
                                                    &direct_m, &has_direct_m) == NULL &&

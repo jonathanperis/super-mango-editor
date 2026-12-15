@@ -72,14 +72,18 @@ static void cache_store_metrics(AssetCache *cache, const char *path, ImageMetric
  * entry, so the caller's next attempt reads the disk again: putting a
  * missing file back fixes the next game without a restart.
  */
+typedef struct {
+    ImageMetrics metrics;
+    int          valid;
+} AcquireMetrics;
+
 static void *cache_acquire_ex(AssetCache *cache, AssetKind kind, const char *path,
-                              ImageMetrics *metrics_out, int *has_metrics_out)
+                              AcquireMetrics *metrics_out)
 {
-    if (has_metrics_out) *has_metrics_out = 0;
     if (!path) return NULL;
     if (!cache) {
-        if (kind == ASSET_TEXTURE && metrics_out)
-            return texture_load_with_metrics(path, metrics_out, has_metrics_out);
+        if (metrics_out)
+            return texture_load_with_metrics(path, &metrics_out->metrics, &metrics_out->valid);
         return asset_load(kind, path);  /* a private copy */
     }
 
@@ -87,7 +91,7 @@ static void *cache_acquire_ex(AssetCache *cache, AssetKind kind, const char *pat
     if (entry) {
         entry->holders++;
         if (metrics_out)
-            *has_metrics_out = asset_cache_texture_metrics(cache, path, metrics_out);
+            metrics_out->valid = asset_cache_texture_metrics(cache, path, &metrics_out->metrics);
         return entry->asset;
     }
 
@@ -131,15 +135,15 @@ static void *cache_acquire_ex(AssetCache *cache, AssetKind kind, const char *pat
     };
     memcpy(entry->path, path, strlen(path) + 1);
     if (metrics_out) {
-        *metrics_out = metrics;
-        *has_metrics_out = has_metrics;
+        metrics_out->metrics = metrics;
+        metrics_out->valid = has_metrics;
     }
     return asset;
 }
 
 static void *cache_acquire(AssetCache *cache, AssetKind kind, const char *path)
 {
-    return cache_acquire_ex(cache, kind, path, NULL, NULL);
+    return cache_acquire_ex(cache, kind, path, NULL);
 }
 
 /*
@@ -188,7 +192,11 @@ Texture2D *asset_cache_texture_acquire(AssetCache *cache, const char *path)
 Texture2D *asset_cache_texture_acquire_with_metrics(AssetCache *cache, const char *path,
                                                     ImageMetrics *out, int *has_metrics)
 {
-    return cache_acquire_ex(cache, ASSET_TEXTURE, path, out, has_metrics);
+    AcquireMetrics result = {0};
+    Texture2D *tex = cache_acquire_ex(cache, ASSET_TEXTURE, path, out ? &result : NULL);
+    if (out && result.valid) *out = result.metrics;
+    if (has_metrics) *has_metrics = result.valid;
+    return tex;
 }
 
 void asset_cache_texture_release(AssetCache *cache, Texture2D *texture)
