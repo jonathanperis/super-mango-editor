@@ -1255,11 +1255,85 @@ static int render_view_interpolates_without_touching_the_run(void)
             const Spider *spider = game_movers_shown(&gs, MOVER_SPIDERS, view.t,
                                                      spiders, sizeof(spiders), &count);
             CHECK(count == 0 && spider == spiders);
+            /* Leftward movement, t < 0 clamp, negative snap jump, NULL shown,
+             * empty arrays, out-of-range kinds, and camera jump paths. */
+            gs.world.spider_count = 1;
+            gs.world.spiders[0].x = 120.0f;
+            gs.screen.loop.movers.spiders[0] = 130.0f;
+            spider = game_movers_shown(&gs, MOVER_SPIDERS, 0.5f, spiders, sizeof(spiders), &count);
+            CHECK(count == 1 && NEAR(spider[0].x, 125.0f));
+            spider = game_movers_shown(&gs, MOVER_SPIDERS, -0.5f, spiders, sizeof(spiders), &count);
+            CHECK(count == 1 && NEAR(spider[0].x, 130.0f));
+            gs.world.spiders[0].x = 50.0f;
+            gs.screen.loop.movers.spiders[0] = 50.0f + GAME_INTERP_MAX_JUMP + 10.0f;
+            spider = game_movers_shown(&gs, MOVER_SPIDERS, 0.5f, spiders, sizeof(spiders), &count);
+            CHECK(count == 1 && spider[0].x == 50.0f);
+            CHECK(game_movers_shown(&gs, MOVER_SPIDERS, 0.5f, NULL, sizeof(spiders), &count) ==
+                  (const void *)gs.world.spiders);
+            CHECK(game_movers_shown(&gs, (GameMoverKind)-1, view.t,
+                                    spiders, sizeof(spiders), &count) == NULL);
+            CHECK(game_movers_shown(&gs, MOVER_KIND_COUNT, view.t,
+                                    spiders, sizeof(spiders), &count) == NULL);
+            gs.screen.loop.prev_camera_x = 0.0f;
+            gs.world.camera.x = GAME_INTERP_MAX_JUMP + 100.0f;
+            gs.world.spiders[0].x = gs.world.camera.x + 20.0f;
+            gs.screen.loop.movers.spiders[0] = gs.world.spiders[0].x;
+            spider = game_movers_shown(&gs, MOVER_SPIDERS, 0.5f, spiders, sizeof(spiders), &count);
+            CHECK(count == 1);
+            gs.screen.loop.prev_camera_x = GAME_INTERP_MAX_JUMP + 100.0f;
+            gs.world.camera.x = 0.0f;
+            gs.world.spiders[0].x = 20.0f;
+            gs.screen.loop.movers.spiders[0] = 20.0f;
+            spider = game_movers_shown(&gs, MOVER_SPIDERS, 0.5f, spiders, sizeof(spiders), &count);
+            CHECK(count == 1);
+            gs.screen.loop.prev_camera_x = 54.0f;
+            gs.world.camera.x = 54.0f;
+            gs.world.spider_count = 0;
+            CHECK(game_movers_shown(&gs, MOVER_SPIDERS, 0.5f, spiders, sizeof(spiders), &count) ==
+                      (const void *)gs.world.spiders &&
+                  count == 0);
+        }
+        /* Positive angle wrap (4 -> 356), off-screen active axe, inactive & custom-width
+         * flames/saws/spike blocks, and all-inactive / 0-brick bridges. */
+        gs.world.axe_trap_count = 2;
+        gs.world.axe_traps[0] = (AxeTrap){.active = 1, .x = 2000.0f, .angle = 0.0f};
+        gs.world.axe_traps[1] = (AxeTrap){.active = 1, .x = 60.0f, .angle = 4.0f};
+        gs.world.blue_flame_count = 3;
+        gs.world.blue_flames[0] = (BlueFlame){.active = 1, .w = 24, .x = 60.0f, .y = 200.0f};
+        gs.world.blue_flames[1] = (BlueFlame){.active = 0, .w = 24, .x = 60.0f, .y = 200.0f};
+        gs.world.blue_flames[2] = (BlueFlame){.active = 1, .w = 0, .x = 2000.0f, .y = 200.0f};
+        gs.world.circular_saw_count = 2;
+        gs.world.circular_saws[0] = (CircularSaw){.active = 1, .w = 32, .x = 60.0f, .y = 60.0f};
+        gs.world.circular_saws[1] = (CircularSaw){.active = 0, .w = 32, .x = 60.0f, .y = 60.0f};
+        gs.world.spike_block_count = 2;
+        gs.world.spike_blocks[0] = (SpikeBlock){.active = 1, .w = 32, .x = 70.0f, .y = 90.0f};
+        gs.world.spike_blocks[1] = (SpikeBlock){.active = 0, .w = 32, .x = 70.0f, .y = 90.0f};
+        gs.world.bridge_count = 2;
+        gs.world.bridges[0] = (Bridge){.x = 60.0f, .brick_count = 3};
+        gs.world.bridges[1] = (Bridge){.x = 60.0f, .brick_count = 0};
+        game_timing_note_step(&gs);
+        gs.world.axe_traps[1].angle = 356.0f;
+        {
+            CircularSaw saws[MAX_CIRCULAR_SAWS];
+            SpikeBlock blocks[MAX_SPIKE_BLOCKS];
+            axe = game_movers_shown(&gs, MOVER_AXE_TRAPS, 0.5f, axes, sizeof(axes), &count);
+            CHECK(count == 1 && (NEAR(axe[0].angle, 0.0f) || NEAR(axe[0].angle, 360.0f)));
+            flame = game_movers_shown(&gs, MOVER_BLUE_FLAMES, 0.5f, flames, sizeof(flames), &count);
+            CHECK(count == 1);
+            CHECK(game_movers_shown(&gs, MOVER_CIRCULAR_SAWS, 0.5f, saws, sizeof(saws), &count) ==
+                      (const void *)saws &&
+                  count == 1);
+            CHECK(game_movers_shown(&gs, MOVER_SPIKE_BLOCKS, 0.5f, blocks, sizeof(blocks), &count) ==
+                      (const void *)blocks &&
+                  count == 1);
+            bridge = game_movers_shown(&gs, MOVER_BRIDGES, 0.5f, bridges, sizeof(bridges), &count);
+            CHECK(count == 0 && bridge == bridges);
         }
     }
     /* Every kind has a row, and a kind out of range has none. */
     for (int kind = 0; kind < MOVER_KIND_COUNT; kind++)
         CHECK(game_mover_name((GameMoverKind)kind) != NULL);
+    CHECK(game_mover_name((GameMoverKind)-1) == NULL);
     CHECK(game_mover_name(MOVER_KIND_COUNT) == NULL);
 
     /* Restarting the clock (a level load does) forgets the noted positions,
@@ -1267,6 +1341,14 @@ static int render_view_interpolates_without_touching_the_run(void)
     game_timing_restart_clock(&gs);
     view = game_timing_render_view(&gs, 54);
     CHECK(view.t == 1.0f && view.cam_x == 54);
+    {
+        Bridge bridges_buf[MAX_BRIDGES];
+        int count = -1;
+        CHECK(game_movers_shown(&gs, MOVER_BRIDGES, 0.5f,
+                                bridges_buf, sizeof(bridges_buf), &count) ==
+                  (const void *)gs.world.bridges &&
+              count == 2);
+    }
 
     /* Noting each step changes nothing the simulation keeps. */
     GameState a = {0}, b = {0};
