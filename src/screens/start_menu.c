@@ -222,6 +222,7 @@ int start_menu_init(StartMenu *menu)
     menu->frame_target = LoadRenderTexture(GAME_W, GAME_H);
     if (!IsRenderTextureValid(menu->frame_target)) return -1;
     SetTextureFilter(menu->frame_target.texture, TEXTURE_FILTER_POINT);
+    SetTextureWrap(menu->frame_target.texture, TEXTURE_WRAP_CLAMP);
     /*
      * The font, logo and confirm sound come from the asset cache. The first
      * menu of a session reads the two files; a menu opened later (after

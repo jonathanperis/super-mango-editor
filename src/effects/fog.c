@@ -150,7 +150,10 @@ void fog_init(FogSystem *fog, AssetCache *cache,
          * uploads it to GPU memory only the first time it is asked for.
          * Returns NULL on failure (file not found, corrupt PNG, etc.).
          */
-        fog->textures[i] = asset_cache_texture_acquire(cache, paths[i]);
+        ImageMetrics metrics = {0};
+        int has_metrics = 0;
+        fog->textures[i] = asset_cache_texture_acquire_with_metrics(
+            cache, paths[i], &metrics, &has_metrics);
         if (!fog->textures[i]) {
             fprintf(stderr, "Warning: fog layer %s not loaded\n", paths[i]);
             continue;
@@ -164,8 +167,7 @@ void fog_init(FogSystem *fog, AssetCache *cache,
          */
         fog->first_row[i] = 0;
         fog->row_count[i] = fog->textures[i]->height;
-        ImageMetrics metrics;
-        if (asset_cache_texture_metrics(cache, paths[i], &metrics)) {
+        if (has_metrics) {
             fog->first_row[i] = metrics.first_row;
             fog->row_count[i] = metrics.row_count;
         }

@@ -61,7 +61,8 @@ static const struct {
  * measure_layer — Populate alpha visibility bounds once from cached image
  * metrics. Falls back to full-texture bounds if metrics cannot be read.
  */
-static void measure_layer(ParallaxLayer *layer, AssetCache *cache, const char *path)
+static void apply_layer_metrics(ParallaxLayer *layer, const ImageMetrics *metrics,
+                                int has_metrics)
 {
     layer->opaque          = 0;
     layer->first_row       = 0;
@@ -70,15 +71,14 @@ static void measure_layer(ParallaxLayer *layer, AssetCache *cache, const char *p
     layer->col_count       = layer->tex_w;
     layer->opaque_from_row = layer->tex_h;
 
-    ImageMetrics metrics;
-    if (!asset_cache_texture_metrics(cache, path, &metrics)) return;
+    if (!has_metrics) return;
 
-    layer->opaque          = metrics.opaque;
-    layer->first_row       = metrics.first_row;
-    layer->row_count       = metrics.row_count;
-    layer->first_col       = metrics.first_col;
-    layer->col_count       = metrics.col_count;
-    layer->opaque_from_row = metrics.opaque_from_row;
+    layer->opaque          = metrics->opaque;
+    layer->first_row       = metrics->first_row;
+    layer->row_count       = metrics->row_count;
+    layer->first_col       = metrics->first_col;
+    layer->col_count       = metrics->col_count;
+    layer->opaque_from_row = metrics->opaque_from_row;
 }
 
 /*
@@ -147,7 +147,10 @@ void parallax_init(ParallaxSystem *ps, AssetCache *cache)
          * memory the first time, handed back as it is afterwards.
          * Returns NULL on failure (file not found, unsupported format, etc.).
          */
-        layer->texture = asset_cache_texture_acquire(cache, LAYER_CONFIG[i].path);
+        ImageMetrics metrics = {0};
+        int has_metrics = 0;
+        layer->texture = asset_cache_texture_acquire_with_metrics(
+            cache, LAYER_CONFIG[i].path, &metrics, &has_metrics);
         if (!layer->texture) {
             fprintf(stderr, "Warning: parallax layer %s not loaded\n", LAYER_CONFIG[i].path);
             continue;   /* leave tex_w/tex_h at 0; render will skip this layer */
@@ -160,7 +163,7 @@ void parallax_init(ParallaxSystem *ps, AssetCache *cache)
          */
         layer->tex_w = layer->texture->width;
         layer->tex_h = layer->texture->height;
-        measure_layer(layer, cache, LAYER_CONFIG[i].path);
+        apply_layer_metrics(layer, &metrics, has_metrics);
     }
 
     trim_occluded_layers(ps);
@@ -186,7 +189,10 @@ void parallax_init_from_def(ParallaxSystem *ps, AssetCache *cache,
 
         *layer = (ParallaxLayer){ .speed = speeds[i] };
 
-        layer->texture = asset_cache_texture_acquire(cache, paths[i]);
+        ImageMetrics metrics = {0};
+        int has_metrics = 0;
+        layer->texture = asset_cache_texture_acquire_with_metrics(
+            cache, paths[i], &metrics, &has_metrics);
         if (!layer->texture) {
             fprintf(stderr, "Warning: parallax layer %s not loaded\n", paths[i]);
             continue;
@@ -194,7 +200,7 @@ void parallax_init_from_def(ParallaxSystem *ps, AssetCache *cache,
 
         layer->tex_w = layer->texture->width;
         layer->tex_h = layer->texture->height;
-        measure_layer(layer, cache, paths[i]);
+        apply_layer_metrics(layer, &metrics, has_metrics);
     }
 
     trim_occluded_layers(ps);

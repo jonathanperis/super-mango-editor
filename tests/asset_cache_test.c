@@ -395,7 +395,6 @@ static int texture_metrics_are_cached_per_entry(void)
         remove(path2);
         return 1;
     }
-    UnloadFileData(bytes);
 
     Texture2D *tex = asset_cache_texture_acquire(&cache, path);
     failed |= expect_int("metrics test acquires texture", tex != NULL, 1);
@@ -459,6 +458,54 @@ static int texture_metrics_are_cached_per_entry(void)
 
     asset_cache_texture_release(&cache, tex2);
     asset_cache_texture_release(&cache, tex);
+
+    /* Single-decode acquire_with_metrics caches metrics alongside the texture
+     * (including across trim/re-acquire and NULL-cache private loads). */
+    ImageMetrics direct_m = {0};
+    int has_direct_m = 0;
+    Texture2D *direct_tex = asset_cache_texture_acquire_with_metrics(
+        NULL, COIN_PNG, &direct_m, &has_direct_m);
+    failed |= expect_int("NULL-cache acquire_with_metrics loads",
+                         direct_tex != NULL && has_direct_m == 1, 1);
+    failed |= expect_int("NULL-cache metrics match", metrics_equal(&first, &direct_m), 1);
+    asset_cache_texture_release(NULL, direct_tex);
+    failed |= expect_int("missing texture_load_with_metrics returns NULL",
+                         texture_load_with_metrics("assets/no-such-metrics.png",
+                                                   &direct_m, &has_direct_m) == NULL &&
+                             has_direct_m == 0,
+                         1);
+
+    if (SaveFileData(path, bytes, size)) {
+        ImageMetrics cold_m = {0};
+        int has_cold_m = 0;
+        Texture2D *cold_tex = asset_cache_texture_acquire_with_metrics(
+            &cache, path, &cold_m, &has_cold_m);
+        failed |= expect_int("cached acquire_with_metrics loads",
+                             cold_tex != NULL && has_cold_m == 1, 1);
+        failed |= expect_int("cached acquire_with_metrics matches",
+                             metrics_equal(&first, &cold_m), 1);
+        ImageMetrics warm_m = {0};
+        int has_warm_m = 0;
+        Texture2D *warm_tex = asset_cache_texture_acquire_with_metrics(
+            &cache, path, &warm_m, &has_warm_m);
+        failed |= expect_int("second acquire_with_metrics reuses entry",
+                             warm_tex == cold_tex && has_warm_m == 1, 1);
+        asset_cache_texture_release(&cache, warm_tex);
+        asset_cache_texture_release(&cache, cold_tex);
+        asset_cache_trim(&cache);
+        ImageMetrics re_m = {0};
+        int has_re_m = 0;
+        Texture2D *re_tex = asset_cache_texture_acquire_with_metrics(
+            &cache, path, &re_m, &has_re_m);
+        failed |= expect_int("re-acquire after trim hits persistent metrics",
+                             re_tex != NULL && has_re_m == 1 &&
+                                 metrics_equal(&first, &re_m),
+                             1);
+        asset_cache_texture_release(&cache, re_tex);
+        remove(path);
+    }
+
+    UnloadFileData(bytes);
     asset_cache_clear(&cache);
     failed |= expect_int("clear resets metrics cache", cache.metrics_count, 0);
     failed |= expect_counts("metrics test leaves nothing loaded", live_now(), live);

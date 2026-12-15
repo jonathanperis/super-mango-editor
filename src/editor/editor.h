@@ -631,8 +631,12 @@ typedef struct {
      * does; slot 0 of preview_layers is unused. */
     Texture2D     *preview_layers[MAX_BACKGROUND_LAYERS];
     char           preview_layer_paths[MAX_BACKGROUND_LAYERS][64];
+    ImageMetrics   preview_layer_metrics[MAX_BACKGROUND_LAYERS];
+    int            preview_layer_has_metrics[MAX_BACKGROUND_LAYERS];
     Texture2D     *preview_fog[MAX_FOG_TEXTURES];
     char           preview_fog_paths[MAX_FOG_TEXTURES][64];
+    ImageMetrics   preview_fog_metrics[MAX_FOG_TEXTURES];
+    int            preview_fog_has_metrics[MAX_FOG_TEXTURES];
 
     /* ---- Viewport ---------------------------------------------------- */
     EditorCamera   camera;

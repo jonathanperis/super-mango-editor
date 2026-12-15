@@ -26,6 +26,7 @@ Texture2D *texture_own(Texture2D value)
     *texture = value;
     /* Nearest-neighbor sampling keeps pixel-art edges sharp when scaled. */
     SetTextureFilter(value, TEXTURE_FILTER_POINT);
+    SetTextureWrap(value, TEXTURE_WRAP_CLAMP);
 #ifdef MANGO_TESTING
     s_test_live++;
 #endif
@@ -54,19 +55,13 @@ void texture_unload(Texture2D *texture)
 #endif
 }
 
-int image_file_metrics(const char *path, ImageMetrics *out)
+static int compute_image_metrics(Image image, ImageMetrics *out)
 {
-    if (!path || !out) return 0;
-    Image image = LoadImage(path);
-    if (!IsImageValid(image) || image.width <= 0 || image.height <= 0) {
-        if (IsImageValid(image)) UnloadImage(image);
-        return 0;
-    }
-    Color *pixels = LoadImageColors(image);  /* RGBA8, whatever the file held */
-    if (!pixels) {
-        UnloadImage(image);
-        return 0;
-    }
+    if (image.width <= 0 || image.height <= 0) return 0;
+    Color *loaded = (image.format == PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 && image.data)
+                        ? NULL : LoadImageColors(image);  /* RGBA8, whatever the file held */
+    const Color *pixels = loaded ? loaded : (const Color *)image.data;
+    if (!pixels) return 0;
 
     const int w = image.width;
     const int h = image.height;
@@ -92,8 +87,7 @@ int image_file_metrics(const char *path, ImageMetrics *out)
         }
     }
 
-    UnloadImageColors(pixels);
-    UnloadImage(image);
+    if (loaded) UnloadImageColors(loaded);
 
     out->opaque          = (last_non_opaque_row < 0);
     out->first_row       = (max_r < 0) ? 0 : min_r;
@@ -102,6 +96,31 @@ int image_file_metrics(const char *path, ImageMetrics *out)
     out->col_count       = (max_c < 0) ? 0 : (max_c - min_c + 1);
     out->opaque_from_row = last_non_opaque_row + 1;
     return 1;
+}
+
+Texture2D *texture_load_with_metrics(const char *path, ImageMetrics *out, int *has_metrics)
+{
+    *has_metrics = 0;
+    Image image = LoadImage(path);
+    if (!IsImageValid(image)) return NULL;
+    *has_metrics = compute_image_metrics(image, out);
+    Texture2D value = LoadTextureFromImage(image);
+    UnloadImage(image);
+    if (!IsTextureValid(value)) return NULL;
+#ifdef MANGO_TESTING
+    s_test_loads++;
+#endif
+    return texture_own(value);
+}
+
+int image_file_metrics(const char *path, ImageMetrics *out)
+{
+    if (!path || !out) return 0;
+    Image image = LoadImage(path);
+    if (!IsImageValid(image)) return 0;
+    int ok = compute_image_metrics(image, out);
+    UnloadImage(image);
+    return ok;
 }
 
 int image_file_is_opaque(const char *path)
