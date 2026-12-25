@@ -15,6 +15,10 @@ on:
     tags:
       - 'v*'
   pull_request:
+  schedule:
+    # Weekly refresh keeps main's raylib and MSYS2 caches warm for coverage
+    # and windows-extras even when ordinary main pushes skip those jobs.
+    - cron: "0 2 * * 1"
 
   workflow_dispatch:
 permissions:
@@ -108,25 +112,32 @@ jobs:
     outputs:
       code: ${{ steps.classify.outputs.code }}
       contracts: ${{ steps.classify.outputs.contracts }}
+      raylib_or_ci: ${{ steps.classify.outputs.raylib_or_ci }}
     steps:
       # A pull request's checkout is the merge commit, whose first parent is
-      # the base branch, so two commits are enough for the diff below.
+      # the base branch, so two commits are enough for the diff below. On
+      # pushes to main, full history lets us diff the entire push range
+      # (BEFORE_SHA..HEAD) so multi-commit rebase merges cannot miss earlier
+      # raylib/toolchain/CI edits.
       # --no-renames lists both sides of a rename, so moving a source file
       # into docs/ still counts as a code change.
       - name: Checkout source
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
 
       - name: Classify the changed files
         id: classify
         env:
           EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           code=true
           contracts=true
+          raylib_or_ci=true
           if [ "$EVENT_NAME" = "pull_request" ] && files=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$files" ]; then
             code=false
             contracts=false
@@ -141,9 +152,21 @@ jobs:
               esac
             done <<< "$files"
             printf '%s\n' "$files" | sed 's/^/  /'
+          elif [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" = "refs/heads/main" ]; then
+            if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git rev-parse --verify "${BEFORE_SHA}^{commit}" >/dev/null 2>&1 && files=$(git diff --name-only --no-renames "$BEFORE_SHA" HEAD) && [ -n "$files" ]; then
+              raylib_or_ci=false
+              while IFS= read -r file; do
+                case "$file" in
+                  vendor/raylib/*|tools/build_raylib.py|.github/actions/*|.github/workflows/build.yml)
+                    raylib_or_ci=true ;;
+                esac
+              done <<< "$files"
+              printf '%s\n' "$files" | sed 's/^/  /'
+            fi
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
           echo "contracts=$contracts" | tee -a "$GITHUB_OUTPUT"
+          echo "raylib_or_ci=$raylib_or_ci" | tee -a "$GITHUB_OUTPUT"
 
   # ────────────────────────────────────────────────────────────────────────────
   # BUILD JOB
@@ -324,11 +347,11 @@ jobs:
           cc: ${{ matrix.cc }}
 
       # The optimized raylib tree `make dist-native` links (out/release/raylib),
-      # in an entry of its own (variant *-release). Without it "Package release
-      # archive" rebuilt raylib on every run (22-51 s). The source archive was
-      # handled by the step above.
+      # in an entry of its own (variant *-release). Deferred on pull requests
+      # (along with `make dist-native`) to avoid a third full native compile on
+      # every PR push; main pushes, tags, schedules and manual runs still build it.
       - name: Cache release raylib
-        if: env.CODE_CHANGED != 'false' && (matrix.raylib_release_cache != '')
+        if: env.CODE_CHANGED != 'false' && matrix.raylib_release_cache != '' && github.event_name != 'pull_request'
         uses: ./.github/actions/raylib-cache
         with:
           variant: ${{ matrix.raylib_release_cache }}
@@ -470,14 +493,17 @@ jobs:
       # binary plus assets/, levels/, LICENSE, and a short run README so users
       # do not need to clone the repository just to play. WebAssembly archives
       # include the generated HTML/JS/WASM/data artifacts.
+      # Native release archives compile a third optimized tree (dist-native)
+      # and are deferred on pull requests; main pushes, tags, schedules and
+      # manual runs still build and verify them.
       - name: Package release archive (Linux / macOS)
-        if: env.CODE_CHANGED != 'false' && (matrix.target == 'native' && runner.os != 'Windows')
+        if: env.CODE_CHANGED != 'false' && matrix.target == 'native' && runner.os != 'Windows' && github.event_name != 'pull_request'
         env:
           RELEASE_PLATFORM: ${{ matrix.artifact }}
         run: make dist-native
 
       - name: Package release archive (Windows)
-        if: env.CODE_CHANGED != 'false' && (runner.os == 'Windows' && matrix.package)
+        if: env.CODE_CHANGED != 'false' && runner.os == 'Windows' && matrix.package && github.event_name != 'pull_request'
         shell: msys2 {0}
         env:
           RELEASE_PLATFORM: ${{ matrix.artifact }}
@@ -591,7 +617,7 @@ jobs:
   coverage:
     name: Coverage (Linux x86_64)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && (github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.changes.outputs.raylib_or_ci != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -698,7 +724,7 @@ jobs:
   windows-extras:
     name: Windows x86_64 extras (clang -Werror, Mesa desktop backend)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && (github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.changes.outputs.raylib_or_ci != 'false') }}
     runs-on: windows-latest
     # The two former jobs had 60 and 45 minutes, each sized for building its
     # raylib trees from source under MSYS2 when the cache key changes; one
