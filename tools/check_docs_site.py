@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from html.parser import HTMLParser
@@ -161,7 +162,8 @@ def check_page_csp(
 def check_site(out: Path) -> list[str]:
     failures: list[str] = []
     # Standalone Emscripten shells are added by deployment, not Astro routes.
-    pages = {path: Page(path.read_text(encoding="utf-8")) for path in sorted(out.rglob("index.html"))}
+    page_texts = {path: path.read_text(encoding="utf-8") for path in sorted(out.rglob("index.html"))}
+    pages = {path: Page(text) for path, text in page_texts.items()}
     if not pages:
         return [f"{out}: no built pages; run bun run build first"]
 
@@ -182,14 +184,16 @@ def check_site(out: Path) -> list[str]:
     # inline scripts. They must be hash-listed (never 'unsafe-inline'), every
     # script must come from this origin, and the policy must precede them.
     home_path = out / "index.html"
-    home = home_path.read_text(encoding="utf-8")
+    home = page_texts[home_path]
     failures.extend(check_page_csp("index.html", home, pages[home_path], allow_wasm=True, allow_ga=False))
 
     # No page or stylesheet may ask a font CDN for anything: every visitor's
     # browser would otherwise contact Google on each page view.
     for path in sorted(out.rglob("*")):
         if path.suffix in {".html", ".css"}:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = page_texts.get(path)
+            if text is None:
+                text = path.read_text(encoding="utf-8", errors="replace")
             for host in ("fonts.googleapis.com", "fonts.gstatic.com"):
                 if host in text:
                     failures.append(f"{path.relative_to(out).as_posix()}: loads fonts from {host}; self-host them")
@@ -228,7 +232,7 @@ def check_site(out: Path) -> list[str]:
         url = urljoin(SITE, relative.removesuffix("index.html"))
         check_page_links_and_meta(relative, url, page, is_noindex=False)
         if relative != "index.html":
-            doc_html = path.read_text(encoding="utf-8")
+            doc_html = page_texts[path]
             failures.extend(
                 check_page_csp(
                     relative,
@@ -310,16 +314,22 @@ def check_font_sources(root: Path) -> list[str]:
     """
     failures: list[str] = []
     for folder in ("docs", "tools"):
-        for path in sorted((root / folder).rglob("*")):
-            relative = path.relative_to(root)
-            if (path.suffix not in SOURCE_SUFFIXES or not path.is_file()
-                    or GENERATED_DIRS.intersection(relative.parts)):
-                continue
-            text = path.read_text(encoding="utf-8", errors="replace")
-            for number, line in enumerate(text.splitlines(), 1):
-                if GOOGLE_FONTS_URL.search(line):
-                    failures.append(f"{relative.as_posix()}:{number}: Google Fonts URL; "
-                                    "use the self-hosted @fontsource files")
+        base = root / folder
+        if not base.exists():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(d for d in dirnames if d not in GENERATED_DIRS)
+            dp = Path(dirpath)
+            for fname in sorted(filenames):
+                path = dp / fname
+                if path.suffix not in SOURCE_SUFFIXES:
+                    continue
+                relative = path.relative_to(root)
+                text = path.read_text(encoding="utf-8", errors="replace")
+                for number, line in enumerate(text.splitlines(), 1):
+                    if GOOGLE_FONTS_URL.search(line):
+                        failures.append(f"{relative.as_posix()}:{number}: Google Fonts URL; "
+                                        "use the self-hosted @fontsource files")
     return failures
 
 

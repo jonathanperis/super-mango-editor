@@ -42,18 +42,29 @@ class DocsSiteChecksTest(unittest.TestCase):
              "404.html:"),
         ]
         original_read = Path.read_text
-        for name, old, new, expected in cases:
-            with self.subTest(name=name):
-                target = site.OUT / name
-                self.assertIn(old, original_read(target, encoding="utf-8"))
+        original_page = site.Page
+        page_cache: dict[str, site.Page] = {}
 
-                def mutated(path, *args, **kwargs):
-                    text = original_read(path, *args, **kwargs)
-                    return text.replace(old, new) if path == target else text
+        def cached_page(text: str):
+            page = page_cache.get(text)
+            if page is None:
+                page = original_page(text)
+                page_cache[text] = page
+            return page
 
-                with patch.object(Path, "read_text", mutated):
-                    failures = site.check_site(site.OUT)
-                self.assertTrue(any(expected in error for error in failures), failures)
+        with patch.object(site, "Page", side_effect=cached_page):
+            for name, old, new, expected in cases:
+                with self.subTest(name=name):
+                    target = site.OUT / name
+                    self.assertIn(old, original_read(target, encoding="utf-8"))
+
+                    def mutated(path, *args, **kwargs):
+                        text = original_read(path, *args, **kwargs)
+                        return text.replace(old, new) if path == target else text
+
+                    with patch.object(Path, "read_text", mutated):
+                        failures = site.check_site(site.OUT)
+                    self.assertTrue(any(expected in error for error in failures), failures)
 
 
 

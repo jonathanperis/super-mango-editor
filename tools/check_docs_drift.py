@@ -1207,14 +1207,20 @@ def check_function_locations() -> None:
                          "name the file that defines it")
 
 
+_DEFINE_RE = re.compile(r"^\s*#\s*define\s+(\w+)(?!\()\s+(.+?)\s*$")
+
+
 def source_defines() -> dict[str, list[str]]:
     defines: dict[str, list[str]] = {}
     for path in sorted((ROOT / "src").rglob("*.[ch]")):
         rel = path.relative_to(ROOT).as_posix()
         if any(rel.startswith(prefix) for prefix in ignored_src_prefixes()):
             continue
-        for line in code_mask(read(path), mask_strings=False, mask_preproc=False).splitlines():
-            match = re.match(r"^\s*#\s*define\s+(\w+)(?!\()\s+(.+?)\s*$", line)
+        raw = read(path)
+        if "define" not in raw:
+            continue
+        for line in code_mask(raw, mask_strings=False, mask_preproc=False).splitlines():
+            match = _DEFINE_RE.match(line)
             if match:
                 defines.setdefault(match.group(1), []).append(match.group(2))
     return defines
