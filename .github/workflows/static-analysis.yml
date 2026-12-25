@@ -14,13 +14,18 @@ name: Static analysis
 # waiting.
 on:
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - 'assets/**'
-      - 'levels/**'
-      - '.specs/**'
-      - '.github/*.md'
-      - '*.md'
+    paths:
+      - 'src/**'
+      - 'tools/*.c'
+      - 'tools/run_clang_tidy.py'
+      - 'tools/gen_compile_commands.py'
+      - 'tools/build_raylib.py'
+      - '.clang-tidy'
+      - 'Makefile'
+      - 'vendor/**'
+      - '.github/workflows/static-analysis.yml'
+      - '.github/actions/raylib-cache/**'
+      - '.github/actions/install-linux-deps/**'
   workflow_dispatch:
 
 permissions:
@@ -45,6 +50,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - name: Setup Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -78,6 +84,12 @@ jobs:
       # a new clang-tidy that rejects the config) from failing the workflow.
       - name: Run clang-tidy
         continue-on-error: true
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           make compile-commands
-          python3 tools/run_clang_tidy.py --summary "$GITHUB_STEP_SUMMARY"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            python3 tools/run_clang_tidy.py --changed-from HEAD^1 --summary "$GITHUB_STEP_SUMMARY"
+          else
+            python3 tools/run_clang_tidy.py --summary "$GITHUB_STEP_SUMMARY"
+          fi
