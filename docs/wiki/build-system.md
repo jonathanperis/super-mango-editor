@@ -763,7 +763,7 @@ Seven workflow files handle automated builds, docs checks, analysis, fuzzing, mu
 | Fuzz | `fuzz.yml` | Weekly, manual | Coverage-guided libFuzzer (`make fuzz`, 300 seconds per harness) on the level loader, the editor's save → load round trip, the profile and ghost decoders, the campaign manifest loader and experiment capture decoder, the `--replay-script` parser and the key/button bindings. After a successful search `make fuzz-merge` minimises each corpus (`-merge=1`); the result is kept in the Actions cache for the next run and uploaded as the `fuzz-corpus` artifact (90 days), and a run that finds no cache entry downloads the newest such artifact with `gh run download` instead of starting from the seeds. `make fuzz-corpus-export` then picks out the inputs that reach code the committed seeds do not; they are uploaded as the `fuzz-corpus-new` artifact and listed in the job summary, to be committed into `tests/fuzz/corpus/` by hand (the job has read-only access). Not a required check. Every pull request still replays the fuzz seed corpus, plus 50 blind mutations of each seed, under `make sanitize` |
 | Mutation | `mutation.yml` | Weekly, manual (optional `max` sample size) | `make mutate` on Linux: `tools/mutate.py` flips one comparison, operator or constant at a time in `src/collision/` and the serializer's parsing code, rebuilds and reruns the tests that exercise the file, and writes the kill rate and every surviving mutant to the job summary and the `mutation-report` artifact. Informational: it fails only when the unmutated code does not build or pass, never because mutants survived. Not a required check |
 | Static analysis | `static-analysis.yml` | Pull requests (not documentation-only ones), manual | `clang-tidy (informational)`: builds the pinned raylib for its headers, writes `compile_commands.json` and runs `tools/run_clang_tidy.py` with the checks in `.clang-tidy` (Clang static analyzer, `bugprone-*`, a few CERT C rules) over `src/` and `tools/` only. Findings go to the job summary; the job never fails on them and is not a required check |
-| Bench | `bench.yml` | Push to `main`, pull requests (except docs-only), manual | `make bench BENCH_CHECK=1` on Linux: per-level CPU time of update and drawing on the headless Memory backend compared against `tools/bench_budget.json`, with numbers posted to the job summary. Informational: not a required check |
+| Bench | `bench.yml` | Push to `main` and pull requests (except non-code/docs paths), manual | `make bench BENCH_CHECK=1` on Linux: per-level CPU time of update and drawing on the headless Memory backend compared against `tools/bench_budget.json`, with `out/bench/raylib` cached and numbers posted to the job summary. Informational: not a required check |
 | Pages | `build.yml` jobs `pages-build` → `pages-deploy` → `live-site-check` | Main push/manual run on main, after `Docs drift`, the build matrix and `Sanitizers (Linux x86_64)` pass | Lints, builds and checks docs at the run's commit with read-only permissions, adds the same run's WASM artifact, HTTP-smokes the assembly; a separate job with only Pages/OIDC permissions deploys `docs/out/`. Keeping both in one workflow avoids a `workflow_run` trust boundary (no artifact from another run is consumed). `Live site check` then loads the published game in headless Chromium (`tools/live-check/check_live_site.mjs`, see [Testing](../testing/)) and reports without blocking anything |
 
 Every job sets `timeout-minutes`. The build legs and the sanitizers take 1 to
@@ -781,22 +781,28 @@ The release job needs the legs that ship an archive (`build`), the
 attests archives a failing gate blocks; the `Windows x86_64 extras` and
 `Coverage (Linux x86_64)` jobs report separately and never block a release.
 
-**Documentation-only pull requests.** The `Changed paths` job diffs a pull
+**Non-code and documentation-only pull requests.** The `Changed paths` job diffs a pull
 request's merge commit against its base (`git diff --name-only --no-renames HEAD^1 HEAD`,
-no third-party action) and reports `code=false` only when every changed file is
-documentation: `docs/wiki/`, `docs/archive/`, `docs/README.md`, `.specs/`, or a
-Markdown file at the top of the repository or in `.github/`, except
-`THIRD_PARTY_NOTICES.md`, which every release archive packs. `docs/src/` and
-`docs/package.json` count as code because `make test` reads them. On such a
-pull request `Sanitizers (Linux x86_64)`, `Coverage (Linux x86_64)` and the
-Windows extras job are skipped through a job-level `if:` (a skipped required
-check counts as passing), and each `Build (<platform>)` leg runs on a Linux
-runner with every step skipped: a matrix job skipped through its own `if:`
-reports one check under its unexpanded name, so the four required build checks
-would never report. `Docs drift` and the `docs.yml` site build still run, and
-so does CodeQL. Pushes to `main`, tags and manual runs always build
-everything, and so does any pull request when `Changed paths` itself fails.
-`static-analysis.yml` skips the same paths with a `paths-ignore` filter.
+no third-party action) and reports `code=false` when every changed file is
+documentation, docs-site assets/config/styles/pages, non-build workflows, or
+repository metadata, except `THIRD_PARTY_NOTICES.md`, which every release
+archive packs. Changes to `docs/package.json`,
+`docs/src/components/home/Dashboard.astro`, or `tools/live-check/*` keep
+`code=false` and set `contracts=true`, so the Linux build leg runs
+`make web-host-contract` and `tests/doctor_test.py` without compiling C or
+raylib. On `code=false` pull requests `Sanitizers (Linux x86_64)`,
+`Coverage (Linux x86_64)` and the Windows extras job are skipped through a
+job-level `if:` (a skipped required check counts as passing), and each
+`Build (<platform>)` leg runs on a Linux runner with its C steps skipped: a
+matrix job skipped through its own `if:` reports one check under its unexpanded
+name, so the four required build checks would never report. `Docs drift` and the
+`docs.yml` site build still run, and so does CodeQL. Pushes to
+`main`, tags and manual runs always build everything, and so does any pull
+request when `Changed paths` itself fails. `Sanitizers` and `Windows x86_64
+extras` run `make test-native` (`SANITIZE_TEST_TARGET=test-native`) because the
+`Build` legs already run the Python and Node contract tests, and pull requests
+skip uploading release zip artifacts. `static-analysis.yml` skips non-code
+paths with a `paths-ignore` filter.
 
 **Why a pull request can wait an hour or two.** The jobs themselves take
 about five minutes. `Build (macOS arm64)` is a required check, and GitHub's

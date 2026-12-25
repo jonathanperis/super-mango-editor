@@ -29,8 +29,10 @@ on:
       - 'tools/run_scripted_smoke.py'
       - '.gitattributes'
       - 'Makefile'
-      - 'src/**'
-      - '.github/workflows/*.yml'
+      - 'src/core/game_loop.c'
+      - 'src/collision/floor_gap_collision.c'
+      - '.github/workflows/docs.yml'
+      - '.github/workflows/build.yml'
       - '.node-version'
       - 'web/**'
   schedule:

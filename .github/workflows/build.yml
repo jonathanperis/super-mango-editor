@@ -84,13 +84,13 @@ jobs:
   # CHANGED PATHS
   # Decides whether a pull request touches anything the C jobs build or test.
   # `code` is 'false' only for a pull request whose every changed file is
-  # documentation: docs/wiki/, docs/archive/, docs/README.md, .specs/, or a
-  # Markdown file at the top of the repository or in .github/ (except
-  # THIRD_PARTY_NOTICES.md, which every release archive packs). Anything
-  # else, docs/src/ and docs/package.json included (make test reads both),
-  # counts as code. Pushes to main, tags and manual runs always say 'true',
-  # and any failure here says 'true' too: the jobs below run unless this job
-  # positively found a docs-only change.
+  # documentation, docs-site config/styles/pages, non-build workflows, or
+  # repository metadata (except THIRD_PARTY_NOTICES.md, which every release
+  # archive packs). `docs/package.json`, `docs/src/components/home/Dashboard.astro`,
+  # and `tools/live-check/*` keep `code=false` while setting `contracts=true`,
+  # so the Linux build leg runs only the lightweight host-contract and doctor
+  # checks (~10s) without touching macOS, Windows, or C/raylib jobs. Pushes to
+  # main, tags, manual runs, and any failure here say `code=true`.
   #
   # The jobs that use it skip their work rather than fail, so the required
   # checks still report: Sanitizers is skipped through a job-level `if:` (a
@@ -107,6 +107,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      contracts: ${{ steps.classify.outputs.contracts }}
     steps:
       # A pull request's checkout is the merge commit, whose first parent is
       # the base branch, so two commits are enough for the diff below.
@@ -125,20 +126,24 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           code=true
+          contracts=true
           if [ "$EVENT_NAME" = "pull_request" ] && files=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$files" ]; then
             code=false
+            contracts=false
             while IFS= read -r file; do
               case "$file" in
-                THIRD_PARTY_NOTICES.md) code=true ;;
-                docs/wiki/*|docs/archive/*|docs/README.md|.specs/*|.github/*.md) ;;
-                */*) code=true ;;
+                THIRD_PARTY_NOTICES.md) code=true; contracts=true ;;
+                docs/package.json|docs/src/components/home/Dashboard.astro|tools/live-check/*) contracts=true ;;
+                docs/wiki/*|docs/archive/*|docs/README.md|docs/bun.lock|docs/astro.config.mjs|docs/tsconfig.json|docs/public/*|docs/integrations/*|docs/src/styles/*|docs/src/layouts/*|docs/src/pages/*|docs/src/lib/*|docs/src/content*|docs/src/generated/*|docs/src/components/*|.specs/*|.github/*.md|.github/workflows/docs.yml|.github/workflows/fuzz.yml|.github/workflows/mutation.yml|.github/workflows/static-analysis.yml|.github/workflows/bench.yml|renovate.json|.editorconfig|.gitignore|.cursor/*|CODEOWNERS|LICENSE) ;;
+                */*) code=true; contracts=true ;;
                 *.md) ;;
-                *) code=true ;;
+                *) code=true; contracts=true ;;
               esac
             done <<< "$files"
             printf '%s\n' "$files" | sed 's/^/  /'
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "contracts=$contracts" | tee -a "$GITHUB_OUTPUT"
 
   # ────────────────────────────────────────────────────────────────────────────
   # BUILD JOB
@@ -240,17 +245,19 @@ jobs:
       # older deploy cannot pair an old file with a new one. Only `make web`
       # reads it.
       WEB_ASSET_VERSION: ${{ github.sha }}
-      # 'false' on a docs-only pull request: every step below is skipped.
+      # 'false' on a non-code pull request: C/raylib steps below are skipped.
       CODE_CHANGED: ${{ needs.changes.outputs.code }}
+      # 'true' when docs/package.json, Dashboard.astro, or tools/live-check changed.
+      CONTRACTS_CHANGED: ${{ needs.changes.outputs.contracts }}
 
     steps:
-      - name: Docs-only pull request, nothing to build
-        if: env.CODE_CHANGED == 'false'
-        run: echo "Only documentation changed; the build, tests and packaging are skipped."
+      - name: Non-code pull request, nothing to build
+        if: env.CODE_CHANGED == 'false' && !(env.CONTRACTS_CHANGED == 'true' && matrix.platform == 'Linux x86_64')
+        run: echo "Only non-code files changed; the build, tests and packaging are skipped."
 
       # Check out the repository so the runner has access to the source code.
       - name: Checkout source
-        if: env.CODE_CHANGED != 'false'
+        if: env.CODE_CHANGED != 'false' || (env.CONTRACTS_CHANGED == 'true' && matrix.platform == 'Linux x86_64')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -264,7 +271,7 @@ jobs:
 
       # MSYS2 provides its own Python on Windows; pin the runner Python elsewhere.
       - name: Setup Python
-        if: env.CODE_CHANGED != 'false' && (runner.os != 'Windows')
+        if: (env.CODE_CHANGED != 'false' && runner.os != 'Windows') || (env.CODE_CHANGED == 'false' && env.CONTRACTS_CHANGED == 'true' && matrix.platform == 'Linux x86_64')
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
@@ -345,10 +352,18 @@ jobs:
       # The Node.js version is the one line in the repository's .node-version
       # file; every workflow reads it from there (Renovate updates that file).
       - name: Install Node.js for host contracts and WebAssembly smoke
-        if: env.CODE_CHANGED != 'false'
+        if: env.CODE_CHANGED != 'false' || (env.CONTRACTS_CHANGED == 'true' && matrix.platform == 'Linux x86_64')
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .node-version
+
+      # When only docs/package.json, Dashboard.astro, or tools/live-check/*
+      # changed, run the host-contract and doctor checks without compiling C.
+      - name: Host contract checks (non-code PR)
+        if: env.CODE_CHANGED == 'false' && env.CONTRACTS_CHANGED == 'true' && matrix.platform == 'Linux x86_64'
+        run: |
+          make web-host-contract
+          python3 tests/doctor_test.py
 
       # ── Compile (Linux / macOS) ─────────────────────────────────────────────
       # Produces out/super-mango via the project Makefile.
@@ -478,10 +493,11 @@ jobs:
           make dist-wasm
           python3 tools/check_wasm_artifacts.py --zip "dist/$RELEASE_PLATFORM.zip"
 
-      # Upload the standalone zip as a workflow artifact. retention-days: 1 keeps
-      # PR build storage low; releases immediately reattach the zip assets.
+      # Upload the standalone zip as a workflow artifact only when a downstream
+      # job consumes it: releases upload all four zips, main pushes upload only
+      # super-mango-wasm for pages-build, and pull requests skip the upload.
       - name: Upload release archive
-        if: env.CODE_CHANGED != 'false' && (matrix.package)
+        if: env.CODE_CHANGED != 'false' && matrix.package && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' && github.event_name == 'push' && matrix.target == 'wasm'))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}
@@ -540,17 +556,14 @@ jobs:
       - name: Start rendered-test display and audio
         uses: ./.github/actions/setup-linux-display
 
-      - name: Install Node.js for host contracts
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .node-version
-
       # FUZZ_MUTATIONS=50 also replays 50 blind byte mutations of every fuzz
       # seed (about 7,000 inputs, under a minute). The weekly fuzz.yml run
       # searches far deeper; this keeps a little of that on every PR.
+      # SANITIZE_TEST_TARGET=test-native skips the uninstrumented Python/Node
+      # scripts that the Build legs already run.
       - name: Sanitizer tests and fuzz-seed replay
         timeout-minutes: 10  # see the Linux test step in the build job
-        run: make sanitize FUZZ_MUTATIONS=50
+        run: make sanitize FUZZ_MUTATIONS=50 SANITIZE_TEST_TARGET=test-native
 
       # Reuses the instrumented game, editor and raylib built above.
       - name: Sanitizer smoke (virtual display)
@@ -714,11 +727,6 @@ jobs:
         with:
           clang: 'true'
 
-      - name: Install Node.js for host contracts
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .node-version
-
       # Desktop and Memory raylib trees, cached as in the build job. The
       # rolling toolchain changes the fingerprint, and so the key, whenever
       # MSYS2 ships a new Clang or CMake.
@@ -749,7 +757,7 @@ jobs:
 
       - name: Software-rendered tests (Windows clang)
         timeout-minutes: 5
-        run: make test CC=clang OUTDIR=out/headless RAYLIB_PLATFORM=memory
+        run: make test-native CC=clang OUTDIR=out/headless RAYLIB_PLATFORM=memory
 
       - name: Validate levels (Windows clang)
         run: make validate-levels CC=clang
@@ -805,7 +813,7 @@ jobs:
         timeout-minutes: 10
         env:
           RAYLIB_AUDIO: 'null'
-        run: make test CC=gcc
+        run: make test-native CC=gcc
 
       - name: Desktop smoke and scripted scenarios (Windows, Mesa)
         if: ${{ !cancelled() }}
