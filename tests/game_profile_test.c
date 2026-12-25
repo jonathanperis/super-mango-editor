@@ -1419,36 +1419,42 @@ fail:
 
 int game_profile_contract_test(void)
 {
+    int rc = 1;
     applied_width = applied_height = borderless = borderless_toggles = 0;
     last_warning[0] = '\0';
     test_last_music_volume = -1;
+    /* Skip fsync during contract checks; fault-injection seams run before this flag. */
+    serializer_set_durable(0);
     puts("profile: codec/storage");
-    if (codec_and_storage()) return 1;
-    if (legacy_level_keys_are_dropped()) return 1;
-    if (profile_null_and_resume_bounds_contract()) return 1;
+    if (codec_and_storage()) goto done;
+    if (legacy_level_keys_are_dropped()) goto done;
+    if (profile_null_and_resume_bounds_contract()) goto done;
     puts("profile: resume codec/migration");
-    if (resume_codec_and_migration()) return 1;
-    if (level_key_boundaries()) return 1;
-    if (pending_snapshot_bookkeeping()) return 1;
-    if (result_cap_and_record_failure()) return 1;
+    if (resume_codec_and_migration()) goto done;
+    if (level_key_boundaries()) goto done;
+    if (pending_snapshot_bookkeeping()) goto done;
+    if (result_cap_and_record_failure()) goto done;
     puts("profile: settings/bindings");
-    if (settings_and_bindings()) return 1;
-    if (settings_mouse_changes_values()) return 1;
+    if (settings_and_bindings()) goto done;
+    if (settings_mouse_changes_values()) goto done;
     puts("profile: session integration");
-    if (persistent_session()) return 1;
+    if (persistent_session()) goto done;
     puts("profile: continue round trip");
-    if (continue_round_trip()) return 1;
-    if (checkpoint_continue_point_is_written_at_the_next_pause()) return 1;
+    if (continue_round_trip()) goto done;
+    if (checkpoint_continue_point_is_written_at_the_next_pause()) goto done;
     puts("profile: ghost codec and session");
-    if (truncated_profile_path_rejected()) return 1;
-    if (ghost_codec_and_paths()) return 1;
-    if (ghost_session_keeps_the_fastest_run()) return 1;
+    if (truncated_profile_path_rejected()) goto done;
+    if (ghost_codec_and_paths()) goto done;
+    if (ghost_session_keeps_the_fastest_run()) goto done;
     puts("profile: start-point runs");
-    if (start_point_runs_leave_the_profile_alone()) return 1;
-    if (ghost_hidden_on_partial_runs()) return 1;
-    if (ghost_save_keeps_a_faster_stored_run()) return 1;
+    if (start_point_runs_leave_the_profile_alone()) goto done;
+    if (ghost_hidden_on_partial_runs()) goto done;
+    if (ghost_save_keeps_a_faster_stored_run()) goto done;
     puts("profile: campaign flow");
-    if (campaign_flow_refuses_unavailable_entries()) return 1;
+    if (campaign_flow_refuses_unavailable_entries()) goto done;
     puts("game_profile_contract_test: ok");
-    return 0;
+    rc = 0;
+done:
+    serializer_set_durable(1);
+    return rc;
 }

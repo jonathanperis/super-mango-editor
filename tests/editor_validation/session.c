@@ -63,7 +63,9 @@ static int playtest_blocks_editing_and_stop_cleans_up(void)
 
         es.playtest.pid = (int)pid;
         strncpy(es.playtest_path, level_path, sizeof(es.playtest_path) - 1);
+        editor_test_set_play_stop_wait_ms(20);
         editor_stop_play(&es);
+        editor_test_set_play_stop_wait_ms(0);
         if (expect_int("stop clears playing", es.playtest.running, 0) != 0 ||
             expect_int("stop clears pid", es.playtest.pid, 0) != 0 ||
             expect_int("child reaped", waitpid(pid, NULL, WNOHANG) == -1 &&
