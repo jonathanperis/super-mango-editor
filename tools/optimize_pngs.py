@@ -18,7 +18,7 @@ import sys
 import zlib
 from pathlib import Path
 
-from snes_budget import _paeth, decode_png_bytes
+from snes_budget import decode_png_bytes
 from validate_levels import active_asset_paths
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,28 +37,41 @@ def _read_ihdr(data: bytes) -> tuple[int, int, int, int]:
     return width, height, bit_depth, color_type
 
 
+_ABS_BYTE_SCORE = tuple(b if b < 128 else 256 - b for b in range(256))
+
+
 def _apply_filter_row(row: bytes, prev: bytes, ftype: int) -> bytes:
     """Apply PNG scanline filter 0..4 to one packed 1-byte-per-unit row."""
     if ftype == 0:
         return row
-    out = bytearray(len(row))
+    row_len = len(row)
+    out = bytearray(row_len)
     if ftype == 1:
-        for i, v in enumerate(row):
-            left = row[i - 1] if i > 0 else 0
-            out[i] = (v - left) & 0xFF
+        if row_len:
+            out[0] = row[0]
+            for i in range(1, row_len):
+                out[i] = (row[i] - row[i - 1]) & 0xFF
     elif ftype == 2:
-        for i, v in enumerate(row):
-            out[i] = (v - prev[i]) & 0xFF
+        for i in range(row_len):
+            out[i] = (row[i] - prev[i]) & 0xFF
     elif ftype == 3:
-        for i, v in enumerate(row):
-            left = row[i - 1] if i > 0 else 0
-            out[i] = (v - ((left + prev[i]) >> 1)) & 0xFF
+        if row_len:
+            out[0] = (row[0] - (prev[0] >> 1)) & 0xFF
+            for i in range(1, row_len):
+                out[i] = (row[i] - ((row[i - 1] + prev[i]) >> 1)) & 0xFF
     elif ftype == 4:
-        for i, v in enumerate(row):
-            left = row[i - 1] if i > 0 else 0
-            up = prev[i]
-            up_left = prev[i - 1] if i > 0 else 0
-            out[i] = (v - _paeth(left, up, up_left)) & 0xFF
+        if row_len:
+            out[0] = (row[0] - prev[0]) & 0xFF
+            for i in range(1, row_len):
+                a = row[i - 1]
+                b = prev[i]
+                c = prev[i - 1]
+                p = a + b - c
+                pa = p - a if p >= a else a - p
+                pb = p - b if p >= b else b - p
+                pc = p - c if p >= c else c - p
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                out[i] = (row[i] - pr) & 0xFF
     else:
         raise ValueError(f"unsupported PNG filter type {ftype}")
     return bytes(out)
@@ -67,32 +80,31 @@ def _apply_filter_row(row: bytes, prev: bytes, ftype: int) -> bytes:
 def _best_idat(raw_rows: list[bytes]) -> bytes:
     """Pick the smallest zlib-9 stream across uniform filters and adaptive rows."""
     row_len = len(raw_rows[0]) if raw_rows else 0
-    candidates: list[bytes] = []
-
-    for ftype in range(5):
-        buf = bytearray()
-        prev = bytes(row_len)
-        for row in raw_rows:
-            buf.append(ftype)
-            buf.extend(_apply_filter_row(row, prev, ftype))
-            prev = row
-        candidates.append(zlib.compress(bytes(buf), 9))
-
+    uniform = [bytearray() for _ in range(5)]
     adaptive = bytearray()
     prev = bytes(row_len)
+    score_lut = _ABS_BYTE_SCORE
+
     for row in raw_rows:
         best_score: int | None = None
-        best_chunk = b""
+        best_ftype = 0
+        best_filtered = row
         for ftype in range(5):
             filtered = _apply_filter_row(row, prev, ftype)
-            score = sum(b if b < 128 else 256 - b for b in filtered)
+            buf = uniform[ftype]
+            buf.append(ftype)
+            buf.extend(filtered)
+            score = sum(map(score_lut.__getitem__, filtered))
             if best_score is None or score < best_score:
                 best_score = score
-                best_chunk = bytes([ftype]) + filtered
-        adaptive.extend(best_chunk)
+                best_ftype = ftype
+                best_filtered = filtered
+        adaptive.append(best_ftype)
+        adaptive.extend(best_filtered)
         prev = row
-    candidates.append(zlib.compress(bytes(adaptive), 9))
 
+    candidates = [zlib.compress(bytes(buf), 9) for buf in uniform]
+    candidates.append(zlib.compress(bytes(adaptive), 9))
     return min(candidates, key=len)
 
 
@@ -136,19 +148,35 @@ def encode_indexed_png(
     bit_depth = 1 if pal_len <= 2 else (2 if pal_len <= 4 else (4 if pal_len <= 16 else 8))
     per_byte = 8 // bit_depth
 
+    indices = [0 if a == 0 else index_of[(r, g, b)] for r, g, b, a in pixels]
     raw_rows: list[bytes] = []
-    for y in range(height):
-        row = bytearray()
-        base = y * width
-        for x in range(0, width, per_byte):
-            packed = 0
-            for k in range(per_byte):
-                if x + k < width:
-                    r, g, b, a = pixels[base + x + k]
-                    idx = 0 if a == 0 else index_of[(r, g, b)]
-                    packed |= idx << (8 - bit_depth * (k + 1))
-            row.append(packed)
-        raw_rows.append(bytes(row))
+    if bit_depth == 8:
+        for y in range(height):
+            base = y * width
+            raw_rows.append(bytes(indices[base:base + width]))
+    elif bit_depth == 4:
+        full = width // 2
+        odd = width & 1
+        for y in range(height):
+            base = y * width
+            row = bytearray(full + odd)
+            for i in range(full):
+                j = base + i * 2
+                row[i] = (indices[j] << 4) | indices[j + 1]
+            if odd:
+                row[full] = indices[base + full * 2] << 4
+            raw_rows.append(bytes(row))
+    else:
+        for y in range(height):
+            row = bytearray()
+            base = y * width
+            for x in range(0, width, per_byte):
+                packed = 0
+                for k in range(per_byte):
+                    if x + k < width:
+                        packed |= indices[base + x + k] << (8 - bit_depth * (k + 1))
+                row.append(packed)
+            raw_rows.append(bytes(row))
 
     ihdr = struct.pack(">IIBBBBB", width, height, bit_depth, 3, 0, 0, 0)
     plte = b"".join(bytes(rgb) for rgb in palette)
