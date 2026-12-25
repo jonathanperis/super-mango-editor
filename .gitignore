@@ -67,6 +67,8 @@ levels/_playtest.toml
 compile_commands.json
 .cache/clangd/
 .cache/raylib/
+.cache/raylib-web-builds/
+emsdk-cache/
 
 # Docs generation
 node_modules/

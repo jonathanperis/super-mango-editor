@@ -243,10 +243,10 @@ jobs:
             cc: emcc
             extra_cflags: ''
             package: true
-            # Only the source archive is cached for this leg: setup-emsdk
-            # installs the SDK under a new temporary folder on every run, so
-            # a restored CMake build tree would name an emcc that no longer
-            # exists and its reconfigure would fail.
+            # raylib-cache still caches only the source archive for this leg;
+            # compiled WebAssembly libraylib.a artifacts are cached separately
+            # in .cache/raylib-web-builds after setup-emsdk installs Emscripten
+            # (keyed on emcc --version so ephemeral SDK paths do not bust it).
             raylib_cache: ''
             raylib_release_cache: ''
 
@@ -367,10 +367,33 @@ jobs:
         with:
           # renovate: datasource=github-tags depName=emscripten-core/emsdk
           version: 6.0.13
+          actions-cache-folder: emsdk-cache
 
       - name: Verify Emscripten
+        id: emcc
         if: env.CODE_CHANGED != 'false' && (matrix.target == 'wasm')
-        run: emcc --version
+        shell: bash
+        run: |
+          emcc_version="$(emcc --version)"
+          printf '%s\n' "$emcc_version"
+          emcc_line="$(printf '%s\n' "$emcc_version" | head -n 1)"
+          echo "version=$(printf '%s\n' "$emcc_line" "$(make -s raylib-options)" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      # Sibling of .cache/raylib so the cross-OS source archive cache does not
+      # sweep in compiled WebAssembly raylib artifacts.
+      - name: Cache compiled WebAssembly raylib (main saves)
+        if: env.CODE_CHANGED != 'false' && matrix.target == 'wasm' && github.ref == 'refs/heads/main'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/raylib-web-builds
+          key: raylib-web-builds-${{ steps.emcc.outputs.version }}-${{ hashFiles('vendor/raylib/manifest.json', 'vendor/raylib/patches.json', 'vendor/raylib/gamecontrollerdb/gamecontrollerdb.txt', 'tools/build_raylib.py') }}
+
+      - name: Restore compiled WebAssembly raylib (other runs)
+        if: env.CODE_CHANGED != 'false' && matrix.target == 'wasm' && github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/raylib-web-builds
+          key: raylib-web-builds-${{ steps.emcc.outputs.version }}-${{ hashFiles('vendor/raylib/manifest.json', 'vendor/raylib/patches.json', 'vendor/raylib/gamecontrollerdb/gamecontrollerdb.txt', 'tools/build_raylib.py') }}
 
       # The Node.js version is the one line in the repository's .node-version
       # file; every workflow reads it from there (Renovate updates that file).
@@ -481,6 +504,8 @@ jobs:
       # the .data file via --preload-file.
       - name: Build (WebAssembly)
         if: env.CODE_CHANGED != 'false' && (matrix.target == 'wasm')
+        env:
+          RAYLIB_CACHE_DIR: .cache/raylib-web-builds
         run: make web
 
       - name: Smoke test (WebAssembly artifacts)

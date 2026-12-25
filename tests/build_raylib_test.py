@@ -541,6 +541,94 @@ def main() -> None:
                 k_target = build_raylib.artifact_cache_key(pin_obj, b"{}", db_bytes, b"s", ns, "cc")
             assert len({k_base, k_sdk, k_target}) == 3, (k_base, k_sdk, k_target)
 
+            # 13) Web fingerprints and cache keys ignore ephemeral emsdk paths.
+            web_ver = {"text": "emcc (Emscripten) 6.0.13\nCopyright (C) 2026\n"}
+            emcc_a = str(root2 / "temp-emsdk/emcc")
+            emcc_b = str(root2 / "emsdk-cache/emcc")
+            clang_a = str(root2 / "bin-a/clang")
+            clang_b = str(root2 / "bin-b/clang")
+            active_emcc = {"path": emcc_a}
+            active_clang = {"path": clang_a}
+
+            def fake_which(name):
+                if name == "emcc":
+                    return active_emcc["path"]
+                if name == "emcmake":
+                    return "emcmake"
+                if name == "clang":
+                    return active_clang["path"]
+                return name
+
+            def fake_web_run(cmd, **kw):
+                seen_cmds.append(cmd)
+                if len(cmd) == 2 and cmd[1] == "--version":
+                    return subprocess.CompletedProcess(cmd, 0, stdout=web_ver["text"], stderr="")
+                if len(cmd) >= 3 and cmd[1] == "--build":
+                    lib_dir = Path(cmd[2]) / "raylib"
+                    (lib_dir / "include").mkdir(parents=True, exist_ok=True)
+                    (lib_dir / "libraylib.a").write_bytes(b"fake-web-libraylib")
+                    (lib_dir / "include/raylib.h").write_text("/* h */\n", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with (
+                patch.object(build_raylib.shutil, "which", side_effect=fake_which),
+                patch.object(build_raylib.subprocess, "run", side_effect=fake_web_run),
+            ):
+                fp_web_a = build_raylib.compiler_fingerprint("emcc", "web")
+                active_emcc["path"] = emcc_b
+                fp_web_b = build_raylib.compiler_fingerprint("emcc", "web")
+                assert fp_web_a == fp_web_b and emcc_a not in fp_web_a and emcc_b not in fp_web_b, (fp_web_a, fp_web_b)
+                web_ver["text"] = "emcc (Emscripten) 6.0.14\nCopyright (C) 2026\n"
+                fp_web_c = build_raylib.compiler_fingerprint("emcc", "web")
+                assert fp_web_c != fp_web_a, (fp_web_a, fp_web_c)
+
+                fp_native_a = build_raylib.compiler_fingerprint("clang", "native")
+                active_clang["path"] = clang_b
+                fp_native_b = build_raylib.compiler_fingerprint("clang", "native")
+                assert fp_native_a != fp_native_b, (fp_native_a, fp_native_b)
+
+                ns_web = argparse.Namespace(platform="web", mode="release", sanitize=False, null_audio=False)
+                with _clean_build_env(EMSDK="/tmp/emsdk-1", EM_CONFIG="/tmp/em1/.emscripten"):
+                    kw_a = build_raylib.artifact_cache_key(pin_obj, b"{}", db_bytes, b"s", ns_web, fp_web_a)
+                with _clean_build_env(EMSDK="/ws/emsdk-cache", EM_CONFIG="/ws/emsdk-cache/.emscripten"):
+                    kw_b = build_raylib.artifact_cache_key(pin_obj, b"{}", db_bytes, b"s", ns_web, fp_web_b)
+                    kw_c = build_raylib.artifact_cache_key(pin_obj, b"{}", db_bytes, b"s", ns_web, fp_web_c)
+                assert kw_a == kw_b and kw_c != kw_a, (kw_a, kw_b, kw_c)
+
+                # End-to-end web cache miss then hit across different EMSDK/EM_CONFIG and emcc path.
+                web_ver["text"] = "emcc (Emscripten) 6.0.13\nCopyright (C) 2026\n"
+                web_cache = root2 / "web-cache"
+                wb1 = root2 / "out-web-1/raylib-web"
+                wb2 = root2 / "out-web-2/raylib-web"
+                seen_cmds.clear()
+                active_emcc["path"] = emcc_a
+                with (
+                    _clean_build_env(EMSDK="/tmp/emsdk-1", EM_CONFIG="/tmp/em1/.emscripten"),
+                    patch.object(sys, "argv", [
+                        "build_raylib.py", "--build-dir", str(wb1), "--platform", "web",
+                        "--mode", "release", "--archive", str(archive2),
+                        "--cache-dir", str(web_cache),
+                    ]),
+                ):
+                    build_raylib.main()
+                assert any(c[0] == "emcmake" for c in seen_cmds), seen_cmds
+
+                seen_cmds.clear()
+                active_emcc["path"] = emcc_b
+                with (
+                    _clean_build_env(EMSDK="/ws/emsdk-cache", EM_CONFIG="/ws/emsdk-cache/.emscripten"),
+                    patch.object(sys, "argv", [
+                        "build_raylib.py", "--build-dir", str(wb2), "--platform", "web",
+                        "--mode", "release", "--archive", str(archive2),
+                        "--cache-dir", str(web_cache),
+                    ]),
+                ):
+                    build_raylib.main()
+                assert not any(c[0] in ("cmake", "emcmake") for c in seen_cmds), seen_cmds
+                assert (wb2 / "build/raylib/libraylib.a").read_bytes() == b"fake-web-libraylib"
+                assert (wb2 / "build/raylib/include/raylib.h").is_file()
+                assert (wb2 / f"{TOP}/LICENSE").is_file()
+
         assert build_raylib.resolve_cache_dir("none") is None
         assert build_raylib.resolve_cache_dir("") is None
         expect_exit(lambda: build_raylib.resolve_jobs(0), "--jobs 0 must fail")

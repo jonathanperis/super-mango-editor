@@ -410,7 +410,13 @@ def compiler_fingerprint(cc: str, platform_name: str) -> str:
     if result.returncode != 0:
         return ""
     lines = (result.stdout + result.stderr).splitlines()
-    return "\n".join([resolved, *(line.strip() for line in lines[:2] if line.strip())])
+    header = [line.strip() for line in lines[:2] if line.strip()]
+    if platform_name == "web":
+        # setup-emsdk installs under /home/runner/work/_temp/... on a cache miss
+        # and under $GITHUB_WORKSPACE/emsdk-cache/... on a cache hit while
+        # shipping identical compilers, so omit the binary path for web builds.
+        return "\n".join(header)
+    return "\n".join([resolved, *header])
 
 
 def artifact_cache_key(pin: dict, patches_bytes: bytes, db_bytes: bytes,
@@ -425,8 +431,6 @@ def artifact_cache_key(pin: dict, patches_bytes: bytes, db_bytes: bytes,
         "CPPFLAGS",
         "LDFLAGS",
     )
-    if args.platform == "web":
-        env_names = (*env_names, "EMSDK", "EM_CONFIG")
     hasher = hashlib.sha256()
     parts = (
         pin["sha256"],
