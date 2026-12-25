@@ -100,10 +100,19 @@ WEB_RAYLIB_BUILD = $(OUTDIR)/raylib-web
 WEB_RAYLIB_LIB = $(WEB_RAYLIB_BUILD)/build/raylib/libraylib.a
 FUZZ_RAYLIB_BUILD = $(OUTDIR)/fuzz-raylib
 FUZZ_RAYLIB_LIB = $(FUZZ_RAYLIB_BUILD)/build/raylib/libraylib.a
-# Optional shared, checksum-verified source archive (CI caches this one file
-# instead of downloading it once per build directory).
+# Optional shared, checksum-verified source archive and compiled-artifact cache.
+# Locally (when CI is unset), RAYLIB_CACHE_DIR defaults into the primary
+# checkout's .cache/raylib/builds so multiple OUTDIRs and git worktrees reuse
+# one build per toolchain/mode and commit-keyed source archives under archives/.
+# RAYLIB_ARCHIVE stays empty locally (CI passes it explicitly).
+GIT_COMMON_DIR := $(strip $(shell git rev-parse --git-common-dir 2>/dev/null))
+RAYLIB_DEFAULT_CACHE_ROOT := $(if $(GIT_COMMON_DIR),$(abspath $(GIT_COMMON_DIR)/..)/.cache/raylib,.cache/raylib)
 RAYLIB_ARCHIVE ?=
 RAYLIB_ARCHIVE_ARG = $(if $(RAYLIB_ARCHIVE),--archive "$(RAYLIB_ARCHIVE)",)
+RAYLIB_CACHE_DIR ?= $(if $(CI),none,$(RAYLIB_DEFAULT_CACHE_ROOT)/builds)
+RAYLIB_CACHE_ARG = --cache-dir "$(if $(RAYLIB_CACHE_DIR),$(RAYLIB_CACHE_DIR),none)"
+RAYLIB_JOBS ?=
+RAYLIB_JOBS_ARG = $(if $(RAYLIB_JOBS),--jobs "$(RAYLIB_JOBS)",)
 RELEASE_RAYLIB_BUILD = $(if $(filter command line environment,$(origin RAYLIB_BUILD)),$(RAYLIB_BUILD),$(OUTDIR)/release/raylib)
 ifeq ($(OS),Windows_NT)
 PLATFORM_LIBS = -lopengl32 -lgdi32 -lwinmm -lshell32 -lole32 -lpsapi -lbcrypt -lm
@@ -315,15 +324,15 @@ define mark_raylib_done
 endef
 
 $(RAYLIB_DONE): $(RAYLIB_INPUTS) $(RAYLIB_OPTIONS_STAMP) $(if $(wildcard $(RAYLIB_LIB)),,FORCE)
-	python3 tools/build_raylib.py --build-dir "$(RAYLIB_BUILD)" $(RAYLIB_OPTIONS) $(RAYLIB_ARCHIVE_ARG)
+	python3 tools/build_raylib.py --build-dir "$(RAYLIB_BUILD)" $(RAYLIB_OPTIONS) $(RAYLIB_ARCHIVE_ARG) $(RAYLIB_CACHE_ARG) $(RAYLIB_JOBS_ARG)
 	$(call mark_raylib_done,$(RAYLIB_LIB))
 
 $(WEB_RAYLIB_DONE): $(RAYLIB_INPUTS) $(WEB_RAYLIB_OPTIONS_STAMP) $(if $(wildcard $(WEB_RAYLIB_LIB)),,FORCE) | web-toolchain
-	python3 tools/build_raylib.py --build-dir "$(WEB_RAYLIB_BUILD)" $(WEB_RAYLIB_OPTIONS) $(RAYLIB_ARCHIVE_ARG)
+	python3 tools/build_raylib.py --build-dir "$(WEB_RAYLIB_BUILD)" $(WEB_RAYLIB_OPTIONS) $(RAYLIB_ARCHIVE_ARG) $(RAYLIB_CACHE_ARG) $(RAYLIB_JOBS_ARG)
 	$(call mark_raylib_done,$(WEB_RAYLIB_LIB))
 
 $(FUZZ_RAYLIB_DONE): $(RAYLIB_INPUTS) $(FUZZ_RAYLIB_OPTIONS_STAMP) $(if $(wildcard $(FUZZ_RAYLIB_LIB)),,FORCE)
-	python3 tools/build_raylib.py --build-dir "$(FUZZ_RAYLIB_BUILD)" $(FUZZ_RAYLIB_OPTIONS) $(RAYLIB_ARCHIVE_ARG)
+	python3 tools/build_raylib.py --build-dir "$(FUZZ_RAYLIB_BUILD)" $(FUZZ_RAYLIB_OPTIONS) $(RAYLIB_ARCHIVE_ARG) $(RAYLIB_CACHE_ARG) $(RAYLIB_JOBS_ARG)
 	$(call mark_raylib_done,$(FUZZ_RAYLIB_LIB))
 
 # The libraries are made by the rules above; these empty recipes (the ";")

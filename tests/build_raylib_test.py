@@ -8,9 +8,13 @@ that the build script runs before CMake.
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import hashlib
 import io
 import json
+import os
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -21,6 +25,38 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import build_raylib  # noqa: E402
+
+_HOST_ENV_KEYS = (
+    "RAYLIB_CACHE_DIR",
+    "RAYLIB_JOBS",
+    "CMAKE_BUILD_PARALLEL_LEVEL",
+    "SDKROOT",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "CMAKE_OSX_SYSROOT",
+    "CMAKE_OSX_ARCHITECTURES",
+    "CFLAGS",
+    "CPPFLAGS",
+    "LDFLAGS",
+    "EMSDK",
+    "EM_CONFIG",
+)
+
+
+@contextlib.contextmanager
+def _clean_build_env(**overrides: str):
+    saved = {key: os.environ.get(key) for key in _HOST_ENV_KEYS}
+    try:
+        for key in _HOST_ENV_KEYS:
+            os.environ.pop(key, None)
+        os.environ.update(overrides)
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
 
 COMMIT = "a" * 40
 OLD_COMMIT = "b" * 40
@@ -218,6 +254,7 @@ def main() -> None:
             if len(cmd) >= 2 and cmd[1] == "--build":
                 (bdir / "build/raylib/include").mkdir(parents=True, exist_ok=True)
         with (
+            _clean_build_env(RAYLIB_CACHE_DIR="none"),
             patch.object(build_raylib, "ROOT", root2),
             patch.object(build_raylib.subprocess, "run", side_effect=fake_cmake),
             patch.object(sys, "argv", [
@@ -236,10 +273,277 @@ def main() -> None:
             "sha256": arch_sha, "gamecontrollerdb": {"sha256": db_sha},
         }), encoding="utf-8")
         with (
+            _clean_build_env(RAYLIB_CACHE_DIR="none"),
             patch.object(build_raylib, "ROOT", root2),
             patch.object(sys, "argv", ["build_raylib.py", "--build-dir", str(bdir), "--archive", str(archive2)]),
         ):
             expect_exit(build_raylib.main, "mismatched url/commit in manifest must fail")
+
+        # Shared compiled-artifact cache: miss builds and saves, second build-dir hits without CMake.
+        (root2 / "vendor/raylib/manifest.json").write_text(json.dumps({
+            "version": "6.2",
+            "commit": COMMIT,
+            "url": f"https://example.invalid/{COMMIT}",
+            "sha256": arch_sha,
+            "gamecontrollerdb": {"sha256": db_sha},
+        }), encoding="utf-8")
+        cache_dir = root2 / "shared-cache"
+        b1 = root2 / "out1/raylib"
+        b2 = root2 / "out2/raylib"
+        b3 = root2 / "out3/raylib"
+        b4 = root2 / "out4/raylib"
+        b5 = root2 / "out5/raylib"
+        seen_cmds: list[list[str]] = []
+        cc_ver = {"text": "clang version 17.0.0\n"}
+
+        def fake_build_and_cc(cmd, **kw):
+            seen_cmds.append(cmd)
+            if len(cmd) >= 2 and cmd[1] == "--version":
+                return subprocess.CompletedProcess(cmd, 0, stdout=cc_ver["text"], stderr="")
+            if len(cmd) >= 2 and cmd[1] == "--build":
+                out_dir = Path(cmd[2])
+                (out_dir / "raylib/include").mkdir(parents=True, exist_ok=True)
+                (out_dir / "raylib/include/raylib.h").write_text("/* cached raylib */\n", encoding="utf-8")
+                (out_dir / "raylib/libraylib.a").write_bytes(b"fake-libraylib")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with (
+            _clean_build_env(),
+            patch.object(build_raylib, "ROOT", root2),
+            patch.object(build_raylib.subprocess, "run", side_effect=fake_build_and_cc),
+        ):
+            # 1) Cache miss builds with --jobs 2 and saves to cache.
+            with patch.object(sys, "argv", [
+                "build_raylib.py", "--build-dir", str(b1), "--platform", "memory",
+                "--mode", "debug", "--archive", str(archive2),
+                "--cache-dir", str(cache_dir), "--jobs", "2",
+            ]):
+                build_raylib.main()
+            build_cmd = next(c for c in seen_cmds if len(c) >= 2 and c[1] == "--build")
+            assert "--parallel" in build_cmd and build_cmd[build_cmd.index("--parallel") + 1] == "2", build_cmd
+            entries = [p for p in cache_dir.iterdir() if p.is_dir()]
+            assert len(entries) == 1, entries
+
+            # 2) Second build-dir hits cache without running CMake.
+            seen_cmds.clear()
+            with patch.object(sys, "argv", [
+                "build_raylib.py", "--build-dir", str(b2), "--platform", "memory",
+                "--mode", "debug", "--archive", str(archive2),
+                "--cache-dir", str(cache_dir),
+            ]):
+                build_raylib.main()
+            assert not any(c[0] == "cmake" for c in seen_cmds), seen_cmds
+            assert (b2 / "build/raylib/libraylib.a").read_bytes() == b"fake-libraylib"
+            assert (b2 / "build/raylib/include/raylib.h").is_file()
+            assert (b2 / "build/raylib/include/GLFW/glfw3.h").is_file()
+            assert (b2 / f"{TOP}/LICENSE").is_file()
+            assert (b2 / f"{TOP}/src/external/glfw/LICENSE.md").is_file()
+
+            # 3) Changing mode misses cache.
+            seen_cmds.clear()
+            with patch.object(sys, "argv", [
+                "build_raylib.py", "--build-dir", str(b3), "--platform", "memory",
+                "--mode", "release", "--archive", str(archive2),
+                "--cache-dir", str(cache_dir),
+            ]):
+                build_raylib.main()
+            assert any(c[0] == "cmake" for c in seen_cmds), seen_cmds
+
+            # 4) Changing compiler version misses cache.
+            cc_ver["text"] = "clang version 18.0.0\n"
+            seen_cmds.clear()
+            with patch.object(sys, "argv", [
+                "build_raylib.py", "--build-dir", str(b4), "--platform", "memory",
+                "--mode", "debug", "--archive", str(archive2),
+                "--cache-dir", str(cache_dir),
+            ]):
+                build_raylib.main()
+            assert any(c[0] == "cmake" for c in seen_cmds), seen_cmds
+
+            # 5) --cache-dir none disables caching.
+            cc_ver["text"] = "clang version 17.0.0\n"
+            seen_cmds.clear()
+            with patch.object(sys, "argv", [
+                "build_raylib.py", "--build-dir", str(b5), "--platform", "memory",
+                "--mode", "debug", "--archive", str(archive2),
+                "--cache-dir", "none",
+            ]):
+                build_raylib.main()
+            assert any(c[0] == "cmake" for c in seen_cmds), seen_cmds
+
+            # 6) Cache-restored dir (notices only, no CMakeCache.txt) rebuilds cleanly on cache miss.
+            seen_cmds.clear()
+            with patch.object(sys, "argv", [
+                "build_raylib.py", "--build-dir", str(b2), "--platform", "memory",
+                "--mode", "release", "--archive", str(archive2),
+                "--cache-dir", "none",
+            ]):
+                build_raylib.main()
+            assert any(c[0] == "cmake" for c in seen_cmds), seen_cmds
+            assert (b2 / f"{TOP}/CMakeLists.txt").is_file() and (b2 / f"{TOP}/src").is_dir()
+
+            # 7) Cache save OSError warns without failing a successful build.
+            b6 = root2 / "out6/raylib"
+            unwritable = root2 / "unwritable-cache"
+            stderr_buf = io.StringIO()
+            real_copyfile = build_raylib.shutil.copyfile
+            def fail_cache_copy(src, dst, *args, **kw):
+                if str(unwritable) in str(dst):
+                    raise OSError("disk full")
+                return real_copyfile(src, dst, *args, **kw)
+            with (
+                patch.object(build_raylib.shutil, "copyfile", side_effect=fail_cache_copy),
+                patch.object(sys, "stderr", stderr_buf),
+                patch.object(sys, "argv", [
+                    "build_raylib.py", "--build-dir", str(b6), "--platform", "memory",
+                    "--mode", "release", "--archive", str(archive2),
+                    "--cache-dir", str(unwritable),
+                ]),
+            ):
+                build_raylib.main()
+            assert "warning: could not save cache entry" in stderr_buf.getvalue(), stderr_buf.getvalue()
+
+            # 8) Shared commit-keyed archives under cache_dir/archives survive a pin upgrade.
+            pin_cache = root2 / "pin-cache"
+            new_commit = "c" * 40
+            new_top = f"raylib-{new_commit}"
+            archive_new = root2 / "source-new.tar.gz"
+            def add_glfw_new(pkg):
+                add_dir(pkg, new_top + "/src/external/glfw/include")
+                add_dir(pkg, new_top + "/src/external/glfw/include/GLFW")
+                add_file(pkg, new_top + "/src/external/glfw/include/GLFW/glfw3.h", "/* h */\n")
+                add_dir(pkg, new_top + "/src/external/glfw/src")
+                add_file(pkg, new_top + "/src/external/glfw/src/mappings.h.in",
+                         "@GLFW_WIN32_MAPPINGS@\n@GLFW_COCOA_MAPPINGS@\n@GLFW_LINUX_MAPPINGS@\n")
+                add_file(pkg, new_top + "/src/external/glfw/src/mappings.h", "old\n")
+            with tarfile.open(archive_new, "w:gz") as pkg:
+                add_dir(pkg, new_top)
+                add_file(pkg, new_top + "/CMakeLists.txt", "# cmake\n")
+                add_file(pkg, new_top + "/LICENSE", "zlib\n")
+                add_dir(pkg, new_top + "/src")
+                add_file(pkg, new_top + "/src/raylib.h", "/* h */\n")
+                add_dir(pkg, new_top + "/src/external/glfw")
+                add_file(pkg, new_top + "/src/external/glfw/LICENSE.md", "zlib\n")
+                add_glfw_new(pkg)
+            new_bytes = archive_new.read_bytes()
+            old_bytes = archive2.read_bytes()
+            # Pre-populate the old commit archive, then build against the new pin.
+            old_cached_arch = pin_cache / "archives" / f"raylib-{COMMIT[:12]}.tar.gz"
+            old_cached_arch.parent.mkdir(parents=True, exist_ok=True)
+            old_cached_arch.write_bytes(old_bytes)
+            (root2 / "vendor/raylib/manifest.json").write_text(json.dumps({
+                "version": "6.3",
+                "commit": new_commit,
+                "url": f"https://example.invalid/{new_commit}",
+                "sha256": hashlib.sha256(new_bytes).hexdigest(),
+                "gamecontrollerdb": {"sha256": db_sha},
+            }), encoding="utf-8")
+
+            class FakeResp:
+                def __init__(self, data: bytes) -> None:
+                    self._data = data
+                def read(self) -> bytes:
+                    return self._data
+                def __enter__(self) -> "FakeResp":
+                    return self
+                def __exit__(self, *args) -> None:
+                    return None
+
+            b7 = root2 / "out7/raylib"
+            with (
+                patch.object(build_raylib.urllib.request, "urlopen", return_value=FakeResp(new_bytes)),
+                patch.object(sys, "argv", [
+                    "build_raylib.py", "--build-dir", str(b7), "--platform", "memory",
+                    "--mode", "debug", "--cache-dir", str(pin_cache),
+                ]),
+            ):
+                build_raylib.main()
+            assert (pin_cache / "archives" / f"raylib-{new_commit[:12]}.tar.gz").is_file()
+            assert old_cached_arch.is_file()
+
+            # 9) Cache restore OSError warns, cleans up partials, and falls back to CMake.
+            b8 = root2 / "out8/raylib"
+            stderr_buf = io.StringIO()
+            seen_cmds.clear()
+            real_copytree = build_raylib.shutil.copytree
+            def fail_restore_copytree(src, dst, *args, **kw):
+                if str(b8) in str(dst):
+                    (b8 / "build/raylib").mkdir(parents=True, exist_ok=True)
+                    (b8 / "build/raylib/libraylib.a").write_bytes(b"partial")
+                    raise OSError("unreadable cache file")
+                return real_copytree(src, dst, *args, **kw)
+            (root2 / "vendor/raylib/manifest.json").write_text(json.dumps({
+                "version": "6.2",
+                "commit": COMMIT,
+                "url": f"https://example.invalid/{COMMIT}",
+                "sha256": arch_sha,
+                "gamecontrollerdb": {"sha256": db_sha},
+            }), encoding="utf-8")
+            with (
+                patch.object(build_raylib.shutil, "copytree", side_effect=fail_restore_copytree),
+                patch.object(sys, "stderr", stderr_buf),
+                patch.object(sys, "argv", [
+                    "build_raylib.py", "--build-dir", str(b8), "--platform", "memory",
+                    "--mode", "debug", "--archive", str(archive2),
+                    "--cache-dir", str(cache_dir),
+                ]),
+            ):
+                build_raylib.main()
+            assert "warning: could not restore cache entry" in stderr_buf.getvalue(), stderr_buf.getvalue()
+            assert any(c[0] == "cmake" for c in seen_cmds), seen_cmds
+
+            # 10) Unwritable cache_dir/archives falls back cleanly to build/source.tar.gz.
+            b9 = root2 / "out9/raylib"
+            blocked_cache = root2 / "blocked-cache"
+            blocked_cache.write_text("not a directory", encoding="utf-8")
+            stderr_buf = io.StringIO()
+            with (
+                patch.object(build_raylib.urllib.request, "urlopen", return_value=FakeResp(old_bytes)),
+                patch.object(sys, "stderr", stderr_buf),
+                patch.object(sys, "argv", [
+                    "build_raylib.py", "--build-dir", str(b9), "--platform", "memory",
+                    "--mode", "debug", "--cache-dir", str(blocked_cache),
+                ]),
+            ):
+                build_raylib.main()
+            assert "using build directory" in stderr_buf.getvalue(), stderr_buf.getvalue()
+            assert (b9 / "source.tar.gz").is_file()
+
+            # 11) Windows-style PermissionError on shared archive replace falls back safely.
+            b10 = root2 / "out10/raylib"
+            win_cache = root2 / "win-cache"
+            stderr_buf = io.StringIO()
+            real_replace = build_raylib.os.replace
+            def fail_archive_replace(src, dst):
+                if "archives" in str(dst):
+                    raise PermissionError("file in use")
+                return real_replace(src, dst)
+            with (
+                patch.object(build_raylib.urllib.request, "urlopen", return_value=FakeResp(old_bytes)),
+                patch.object(build_raylib.os, "replace", side_effect=fail_archive_replace),
+                patch.object(sys, "stderr", stderr_buf),
+                patch.object(sys, "argv", [
+                    "build_raylib.py", "--build-dir", str(b10), "--platform", "memory",
+                    "--mode", "debug", "--cache-dir", str(win_cache),
+                ]),
+            ):
+                build_raylib.main()
+            assert "using build directory" in stderr_buf.getvalue(), stderr_buf.getvalue()
+            assert (b10 / "source.tar.gz").is_file()
+
+            # 12) SDKROOT / MACOSX_DEPLOYMENT_TARGET alter the cache key.
+            ns = argparse.Namespace(platform="memory", mode="debug", sanitize=False, null_audio=False)
+            pin_obj = {"sha256": arch_sha, "commit": COMMIT, "gamecontrollerdb": {"sha256": db_sha}}
+            k_base = build_raylib.artifact_cache_key(pin_obj, b"{}", db_bytes, b"s", ns, "cc")
+            with _clean_build_env(SDKROOT="/sdk/a"):
+                k_sdk = build_raylib.artifact_cache_key(pin_obj, b"{}", db_bytes, b"s", ns, "cc")
+            with _clean_build_env(MACOSX_DEPLOYMENT_TARGET="14.0"):
+                k_target = build_raylib.artifact_cache_key(pin_obj, b"{}", db_bytes, b"s", ns, "cc")
+            assert len({k_base, k_sdk, k_target}) == 3, (k_base, k_sdk, k_target)
+
+        assert build_raylib.resolve_cache_dir("none") is None
+        assert build_raylib.resolve_cache_dir("") is None
+        expect_exit(lambda: build_raylib.resolve_jobs(0), "--jobs 0 must fail")
     print("build_raylib_test: ok")
 
 

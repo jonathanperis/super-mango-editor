@@ -144,7 +144,9 @@ commit and retained project-patch inventory are recorded in
 | `BUILD_MODE` | `debug` | `debug` (`-g -O0`) or `release` (`-O2` plus hardening); `make debug`/`make release` set it |
 | `RAYLIB_PLATFORM` | `native` | `memory` selects the headless test backend (rejected by `release`/`dist-native`) |
 | `RAYLIB_AUDIO` | `device` | `null` builds raylib with miniaudio's null playback device in `$(OUTDIR)/raylib-nullaudio` (test-only; rejected by `release`/`dist-native`) |
-| `RAYLIB_ARCHIVE` | empty | Optional shared, SHA-256-verified raylib source archive |
+| `RAYLIB_ARCHIVE` | empty | Optional shared, SHA-256-verified raylib source archive (CI passes it explicitly; local builds store commit-keyed archives under `RAYLIB_CACHE_DIR/archives/`) |
+| `RAYLIB_CACHE_DIR` | `.cache/raylib/builds` locally (`none` in CI) | Content-addressed cache of compiled `libraylib.a`, headers, notices and commit-keyed source archives shared across `OUTDIR`s and git worktrees; pass `none` to disable |
+| `RAYLIB_JOBS` | empty | Optional parallelism cap for `cmake --build` (`build_raylib.py --jobs`; defaults to `CMAKE_BUILD_PARALLEL_LEVEL` or `min(cpu_count, 8)`) |
 | `EXTRA_CFLAGS` / `EXTRA_LDFLAGS` / `EXTRA_WEB_CFLAGS` | empty | Appended flags; CI passes `-Werror` |
 
 The Makefile declares `.DELETE_ON_ERROR`, so a recipe that fails part-way (for
