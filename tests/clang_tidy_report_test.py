@@ -3,8 +3,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import json
+import os
 import subprocess
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -58,6 +63,78 @@ def main() -> None:
     with patch.object(module.subprocess, "run", side_effect=FileNotFoundError("no binary")):
         res_missing = module.run_one("missing-tidy", "src/main.c")
     assert res_missing[0] == 127 and "not found" in res_missing[2], res_missing
+
+    # default_jobs caps workers at <= 4 unless CLANG_TIDY_JOBS overrides it.
+    with patch.dict(os.environ, {}, clear=True), patch.object(module.os, "cpu_count", return_value=16):
+        assert module.default_jobs() == 4
+    with patch.dict(os.environ, {"CLANG_TIDY_JOBS": "2"}, clear=True):
+        assert module.default_jobs() == 2
+
+    # select_sources: --files, --changed-from, and sound full-scan fallbacks.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        src_a = root / "src/a.c"
+        src_b = root / "src/b.c"
+        src_a.parent.mkdir(parents=True)
+        src_a.write_text("int a(void) { return 0; }\n", encoding="utf-8")
+        src_b.write_text("int b(void) { return 0; }\n", encoding="utf-8")
+        db = root / "compile_commands.json"
+        db.write_text(json.dumps([{"file": str(src_a)}, {"file": str(src_b)}]), encoding="utf-8")
+
+        with patch.object(module, "ROOT", root):
+            picked, inc = module.select_sources(db, files=[str(src_b)])
+            assert picked == [str(src_b)] and inc is True
+
+            with patch.object(module, "changed_paths_from_git", return_value=["src/a.c", "README.md"]):
+                picked, inc = module.select_sources(db, changed_from="HEAD^1")
+                assert picked == [str(src_a)] and inc is True
+
+            for full_trigger in (
+                ["src/game.h"],
+                [".clang-tidy"],
+                ["Makefile"],
+                ["tools/build_raylib.py"],
+                [".github/workflows/static-analysis.yml"],
+                [".github/actions/raylib-cache/action.yml"],
+                [".github/actions/install-linux-deps/action.yml"],
+                ["vendor/raylib/manifest.json"],
+                ["vendor/raygui/raygui_icons.h"],
+                None,
+            ):
+                with patch.object(module, "changed_paths_from_git", return_value=full_trigger):
+                    picked, inc = module.select_sources(db, changed_from="HEAD^1")
+                    assert picked == sorted([str(src_a), str(src_b)]) and inc is False, (full_trigger, picked, inc)
+
+            # changed_paths_from_git includes working-tree edits and untracked files, and fails open on git error.
+            def fake_git(cmd, **kw):
+                if cmd[:2] == ["git", "merge-base"]:
+                    return subprocess.CompletedProcess(cmd, 0, "abc123\n", "")
+                if cmd[:2] == ["git", "diff"]:
+                    assert cmd == ["git", "diff", "--name-only", "--no-renames", "abc123"], cmd
+                    return subprocess.CompletedProcess(cmd, 0, "src/a.c\n", "")
+                if cmd[:2] == ["git", "ls-files"]:
+                    return subprocess.CompletedProcess(cmd, 0, "src/new.c\n", "")
+                raise AssertionError(cmd)
+
+            with patch.object(module.subprocess, "run", side_effect=fake_git):
+                assert module.changed_paths_from_git("origin/main") == ["src/a.c", "src/new.c"]
+            with patch.object(module.subprocess, "run",
+                              return_value=subprocess.CompletedProcess([], 1, "", "err")):
+                assert module.changed_paths_from_git("origin/main") is None
+
+            # 0 changed C files skips spawning clang-tidy completely.
+            summary_file = root / "summary.md"
+            buf = io.StringIO()
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(module, "changed_paths_from_git", return_value=["docs/wiki/testing.md"]),
+                patch.object(module, "run_one") as mock_run_one,
+                contextlib.redirect_stdout(buf),
+            ):
+                rc = module.main(["--changed-from", "HEAD^1", "--summary", str(summary_file)])
+            assert rc == 0 and mock_run_one.call_count == 0
+            assert "0 findings in 0 changed files" in buf.getvalue()
+            assert "No findings in 0 files" in summary_file.read_text(encoding="utf-8")
     print("clang_tidy_report_test: ok")
 
 

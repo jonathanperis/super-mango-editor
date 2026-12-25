@@ -47,6 +47,27 @@ make test CC=clang OUTDIR=out/headless RAYLIB_PLATFORM=memory
 it. A desktop with a display but no playback device can use
 `RAYLIB_AUDIO=null` the same way; that is test-only too.
 
+## Local compute guardrails
+
+On an 8-core / 16 GB machine, parallel worktrees and multi-agent runs saturate
+CPU, RAM, and disk quickly unless bounded:
+
+- **Cap concurrency per worker:** pass `MAKEFLAGS=-j2` and `CLANG_TIDY_JOBS=2`
+  when 2–3 worktrees build at once (`tools/run_clang_tidy.py` defaults to at
+  most 4 workers so it stays within RAM limits).
+- **Reuse raylib instead of cloning `OUTDIR`s:** `RAYLIB_CACHE_DIR` defaults
+  to the primary checkout's `.cache/raylib/builds` across worktrees (with
+  `RAYLIB_ARCHIVE` available for explicit archives); clean up temporary
+  `out/<scratch>` folders after use.
+- **Follow the verification ladder:** run the targeted `--case` first, then
+  `make test-native`, then `make compile-commands` plus
+  `python3 tools/run_clang_tidy.py --changed-from origin/main`. Run full
+  `make test` and `make sanitize` once at integration rather than from every
+  parallel subagent.
+- **Reuse local Linux containers and avoid polling loops:** build one local
+  `ubuntu:24.04` image instead of reinstalling apt packages per session, and
+  wait on CI events instead of shell `gh pr checks` loops.
+
 ## What not to change
 
 `labs/debugging/` plants bugs on purpose (`coin_overflow`, `score_overflow`,
