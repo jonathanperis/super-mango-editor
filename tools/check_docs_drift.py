@@ -829,7 +829,10 @@ def check_readme_prerequisites() -> None:
     makefile = read(ROOT / "Makefile")
     test_rule = re.search(r"^test:([^\n#]*)", makefile, re.M)
     host_rule = makefile.split("\nweb-host-contract:", 1)[-1].split("\n\n", 1)[0]
-    if not test_rule or "web-host-contract" not in test_rule.group(1) or "$(NODE)" not in host_rule:
+    runs_node = "$(NODE)" in host_rule or (
+        "$(NODE_TEST_RUN_TARGETS)" in host_rule and "$(NODE)" in makefile
+    )
+    if not test_rule or "web-host-contract" not in test_rule.group(1) or not runs_node:
         return  # make test no longer runs Node; nothing to require
     readme = read(ROOT / "README.md")
     section = readme.split("### Prerequisites", 1)[-1].split("\n### ", 1)[0]

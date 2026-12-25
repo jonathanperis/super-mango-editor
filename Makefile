@@ -441,12 +441,43 @@ PYTHON_TESTS = tests/validate_levels_test.py tests/gen_sounds_test.py \
                tests/optimize_pngs_test.py tests/analyze_sprite_test.py \
                tests/mutate_test.py tests/run_scripted_smoke_test.py
 
-.PHONY: test-native
-test-native: $(OUTDIR) $(TEST_TARGETS) parser-allocation-probe
-	$(foreach program,$(TEST_TARGETS),$(call run_native_test,$(program))$(newline))
+define native_test_run_rule
+.PHONY: test-run-$(notdir $(basename $(1)))
+test-run-$(notdir $(basename $(1))): $(1)
+	$$(call run_native_test,$(1))
+endef
 
-test: test-native web-host-contract parser-encoding-probe ## Test: Native test binaries plus the Python and Node host checks
-	$(foreach script,$(PYTHON_TESTS),python3 $(script)$(newline))
+# editor-ui-test also opens a desktop OpenGL window via editor_init(es, 1)
+# without setting TEST_ENV_*, so include it with the four TEST_ENV_* programs.
+WINDOWED_TEST_TARGETS = $(sort $(foreach p,$(TEST_TARGETS),$(if $(TEST_ENV_$(notdir $(basename $(p)))),$(p),)) \
+                               $(filter $(OUTDIR)/editor-ui-test$(EXEEXT),$(TEST_TARGETS)))
+HEADLESS_TEST_TARGETS = $(filter-out $(WINDOWED_TEST_TARGETS),$(TEST_TARGETS))
+
+ifeq ($(RAYLIB_PLATFORM),memory)
+TEST_RUN_TARGETS = $(foreach p,$(TEST_TARGETS),test-run-$(notdir $(basename $(p))))
+$(foreach p,$(TEST_TARGETS),$(eval $(call native_test_run_rule,$(p))))
+else
+# Keep windowed tests serialized on desktop backends so Xvfb/Mesa do not
+# contend on concurrent OpenGL windows, while headless binaries run in parallel.
+TEST_RUN_TARGETS = $(foreach p,$(HEADLESS_TEST_TARGETS),test-run-$(notdir $(basename $(p)))) test-run-windowed
+$(foreach p,$(HEADLESS_TEST_TARGETS),$(eval $(call native_test_run_rule,$(p))))
+.PHONY: test-run-windowed
+test-run-windowed: $(WINDOWED_TEST_TARGETS)
+	$(foreach program,$(WINDOWED_TEST_TARGETS),$(call run_native_test,$(program))$(newline))
+endif
+
+.PHONY: test-native
+test-native: $(OUTDIR) parser-allocation-probe $(TEST_RUN_TARGETS)
+
+define python_test_run_rule
+.PHONY: test-py-$(notdir $(basename $(1)))
+test-py-$(notdir $(basename $(1))):
+	python3 $(1)
+endef
+PYTHON_TEST_RUN_TARGETS = $(foreach s,$(PYTHON_TESTS),test-py-$(notdir $(basename $(s))))
+$(foreach s,$(PYTHON_TESTS),$(eval $(call python_test_run_rule,$(s))))
+
+test: test-native web-host-contract parser-encoding-probe $(PYTHON_TEST_RUN_TARGETS) ## Test: Native test binaries plus the Python and Node host checks
 
 $(TEST_TARGETS): | $(OUTDIR)
 $(filter-out $(OUTDIR)/session-test$(EXEEXT) $(OUTDIR)/game-events-test$(EXEEXT),$(TEST_TARGETS)): $(PLATFORM_OBJS)
@@ -532,10 +563,26 @@ NODE_TESTS = tests/boot_test.cjs tests/web_host_test.cjs tests/profile_storage_t
 WEB_PYTHON_TESTS = tests/web_boot_contract_test.py tests/web_shell_test.py \
                    tests/web_debug_page_test.py tests/wasm_artifacts_test.py \
                    tests/package_release_test.py tests/filter_codeql_sarif_test.py
-web-host-contract: ## Check: Web shell, storage and packaging contract tests
+define node_test_run_rule
+.PHONY: test-node-$(notdir $(basename $(1)))
+test-node-$(notdir $(basename $(1))):
+	$$(NODE) $(1)
+endef
+define web_python_test_run_rule
+.PHONY: test-web-py-$(notdir $(basename $(1)))
+test-web-py-$(notdir $(basename $(1))):
+	python3 $(1)
+endef
+NODE_TEST_RUN_TARGETS = $(foreach s,$(NODE_TESTS),test-node-$(notdir $(basename $(s))))
+WEB_PYTHON_TEST_RUN_TARGETS = $(foreach s,$(WEB_PYTHON_TESTS),test-web-py-$(notdir $(basename $(s))))
+$(foreach s,$(NODE_TESTS),$(eval $(call node_test_run_rule,$(s))))
+$(foreach s,$(WEB_PYTHON_TESTS),$(eval $(call web_python_test_run_rule,$(s))))
+
+.PHONY: web-boot-contract-check
+web-boot-contract-check:
 	python3 tools/check_web_boot_contract.py
-	$(foreach script,$(NODE_TESTS),$(NODE) $(script)$(newline))
-	$(foreach script,$(WEB_PYTHON_TESTS),python3 $(script)$(newline))
+
+web-host-contract: web-boot-contract-check $(NODE_TEST_RUN_TARGETS) $(WEB_PYTHON_TEST_RUN_TARGETS) ## Check: Web shell, storage and packaging contract tests
 
 # clangd / IDE / clang-tidy compile database. The script is handed the flags
 # this Makefile compiles with (mode flags, the Memory backend define,
