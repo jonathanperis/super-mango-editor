@@ -252,6 +252,15 @@ void editor_play_test_from(EditorState *es, const LevelStart *start)
 #define PLAYTEST_STOP_WAIT_MS 1000
 #define PLAYTEST_STOP_POLL_MS 10
 
+#ifdef MANGO_TESTING
+static int s_test_stop_wait_ms;
+
+void editor_test_set_play_stop_wait_ms(int wait_ms)
+{
+    s_test_stop_wait_ms = wait_ms > 0 ? wait_ms : 0;
+}
+#endif
+
 /*
  * stop_child — Ask the game to exit, wait a bounded time, then force it.
  *
@@ -264,10 +273,14 @@ void editor_play_test_from(EditorState *es, const LevelStart *start)
 static int stop_child(pid_t pid)
 {
     struct timespec pause = { 0, PLAYTEST_STOP_POLL_MS * 1000000L };
+    int wait_ms = PLAYTEST_STOP_WAIT_MS;
     pid_t result;
 
+#ifdef MANGO_TESTING
+    if (s_test_stop_wait_ms > 0) wait_ms = s_test_stop_wait_ms;
+#endif
     if (kill(pid, SIGTERM) < 0 && errno != ESRCH) return 0;
-    for (int waited = 0; waited < PLAYTEST_STOP_WAIT_MS;
+    for (int waited = 0; waited < wait_ms;
          waited += PLAYTEST_STOP_POLL_MS) {
         result = waitpid(pid, NULL, WNOHANG);
         if (result > 0 || (result < 0 && errno == ECHILD)) return 1;

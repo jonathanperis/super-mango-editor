@@ -51,6 +51,9 @@ int editor_playtest_arguments(const char *binary, const char *level, int debug,
  * child the editor then follows and reaps (or -1 for a failed launch).
  * NULL (the default) launches the real game. */
 void editor_test_set_play_launcher(int (*launch)(const char *const *argv));
+
+/* Test seam: override the SIGTERM->SIGKILL wait bound in milliseconds (0 restores default). */
+void editor_test_set_play_stop_wait_ms(int wait_ms);
 #endif
 
 /* Stop the active playtest process and restore editor mode. */

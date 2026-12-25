@@ -188,6 +188,10 @@ static int props_top(const EditorState *es)
 /*
  * One editor frame with the pointer at (mx, my): queued events, hover and
  * drawing in editor_run_frame's order, into the tiny target.
+ * BeginDrawing/EndDrawing are omitted here: EndTextureMode() flushes the FBO
+ * batch without copying the untouched 1280x720 window framebuffer back via
+ * SwapScreenBuffer(); full-window tests still call editor_run_frame() or
+ * their own BeginDrawing/EndDrawing pair.
  */
 static void ui_frame(EditorState *es, int mx, int my)
 {
@@ -209,7 +213,6 @@ static void ui_frame(EditorState *es, int mx, int my)
         es->validation_cache_valid = 1;
     }
     canvas_clamp_camera(es);
-    BeginDrawing();
     BeginTextureMode(tiny_target);
     es->drawing_target = &tiny_target;
     if (es->playtest.running) {
@@ -225,7 +228,6 @@ static void ui_frame(EditorState *es, int mx, int my)
     editor_update_cursor(es);
     EndTextureMode();
     es->drawing_target = NULL;
-    EndDrawing();
     editor_run_pending_action(es);
 }
 
@@ -341,6 +343,7 @@ static void editor_ui_after_each(void)
     editor_test_set_clipboard("");
 #ifndef _WIN32
     editor_test_set_play_launcher(NULL);
+    editor_test_set_play_stop_wait_ms(0);
 #endif
 }
 
