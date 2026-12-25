@@ -129,36 +129,137 @@ def _unfilter_scanlines(raw: bytes, width: int, height: int,
 
     rows: list[bytes] = []
     prev = bytes(row_bytes)
+    mv = memoryview(raw)
     for y in range(height):
         start = y * stride
         ftype = raw[start]
-        scan = raw[start + 1:start + stride]
-        cur = bytearray(row_bytes)
+        scan = mv[start + 1:start + stride]
         if ftype == 0:
-            cur[:] = scan
+            out = bytes(scan)
         elif ftype == 1:
-            for i in range(row_bytes):
-                left = cur[i - filter_bpp] if i >= filter_bpp else 0
-                cur[i] = (scan[i] + left) & 0xFF
+            cur = bytearray(scan)
+            for i in range(filter_bpp, row_bytes):
+                cur[i] = (cur[i] + cur[i - filter_bpp]) & 0xFF
+            out = bytes(cur)
         elif ftype == 2:
+            cur = bytearray(scan)
             for i in range(row_bytes):
-                cur[i] = (scan[i] + prev[i]) & 0xFF
+                cur[i] = (cur[i] + prev[i]) & 0xFF
+            out = bytes(cur)
         elif ftype == 3:
-            for i in range(row_bytes):
-                left = cur[i - filter_bpp] if i >= filter_bpp else 0
-                cur[i] = (scan[i] + ((left + prev[i]) >> 1)) & 0xFF
+            cur = bytearray(scan)
+            for i in range(filter_bpp):
+                cur[i] = (cur[i] + (prev[i] >> 1)) & 0xFF
+            for i in range(filter_bpp, row_bytes):
+                cur[i] = (cur[i] + ((cur[i - filter_bpp] + prev[i]) >> 1)) & 0xFF
+            out = bytes(cur)
         elif ftype == 4:
-            for i in range(row_bytes):
-                left = cur[i - filter_bpp] if i >= filter_bpp else 0
-                up = prev[i]
-                up_left = prev[i - filter_bpp] if i >= filter_bpp else 0
-                cur[i] = (scan[i] + _paeth(left, up, up_left)) & 0xFF
+            cur = bytearray(scan)
+            for i in range(filter_bpp):
+                cur[i] = (cur[i] + prev[i]) & 0xFF
+            for i in range(filter_bpp, row_bytes):
+                a = cur[i - filter_bpp]
+                b = prev[i]
+                c = prev[i - filter_bpp]
+                p = a + b - c
+                pa = p - a if p >= a else a - p
+                pb = p - b if p >= b else b - p
+                pc = p - c if p >= c else c - p
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                cur[i] = (cur[i] + pr) & 0xFF
+            out = bytes(cur)
         else:
             raise ValueError(f"unsupported PNG scanline filter {ftype}")
-        out = bytes(cur)
         rows.append(out)
         prev = out
     return rows
+
+
+def _decode_indexed_pixels(rows: list[bytes], width: int, bit_depth: int,
+                           plte: bytes, trns: bytes) -> list[tuple[int, int, int, int]]:
+    n_pal = len(plte) // 3
+    trns_len = len(trns)
+    pal = [
+        (plte[i * 3], plte[i * 3 + 1], plte[i * 3 + 2], trns[i] if i < trns_len else 255)
+        for i in range(n_pal)
+    ]
+    if bit_depth == 8:
+        try:
+            return [pal[b] for row in rows for b in row[:width]]
+        except IndexError as exc:
+            raise ValueError("PNG palette index out of range") from exc
+    if bit_depth == 4:
+        lut = [
+            (pal[b >> 4], pal[b & 15]) if (b >> 4) < n_pal and (b & 15) < n_pal else None
+            for b in range(256)
+        ]
+        pixels: list[tuple[int, int, int, int]] = []
+        full = width // 2
+        odd = width & 1
+        for row in rows:
+            for i in range(full):
+                pair = lut[row[i]]
+                if pair is None:
+                    raise ValueError("PNG palette index out of range")
+                pixels.append(pair[0])
+                pixels.append(pair[1])
+            if odd:
+                idx = row[full] >> 4
+                if idx >= n_pal:
+                    raise ValueError("PNG palette index out of range")
+                pixels.append(pal[idx])
+        return pixels
+    if bit_depth == 2:
+        lut2 = [
+            (pal[(b >> 6) & 3], pal[(b >> 4) & 3], pal[(b >> 2) & 3], pal[b & 3])
+            if ((b >> 6) & 3) < n_pal and ((b >> 4) & 3) < n_pal and ((b >> 2) & 3) < n_pal and (b & 3) < n_pal
+            else None
+            for b in range(256)
+        ]
+        pixels = []
+        full = width // 4
+        rem = width & 3
+        for row in rows:
+            for i in range(full):
+                quad = lut2[row[i]]
+                if quad is None:
+                    raise ValueError("PNG palette index out of range")
+                pixels.extend(quad)
+            if rem:
+                b = row[full]
+                for k in range(rem):
+                    idx = (b >> (6 - 2 * k)) & 3
+                    if idx >= n_pal:
+                        raise ValueError("PNG palette index out of range")
+                    pixels.append(pal[idx])
+        return pixels
+    # bit_depth == 1
+    if n_pal >= 2:
+        p0, p1 = pal[0], pal[1]
+        lut1 = [tuple(p1 if (b >> (7 - k)) & 1 else p0 for k in range(8)) for b in range(256)]
+    else:
+        lut1 = [
+            tuple(pal[(b >> (7 - k)) & 1] for k in range(8))
+            if (b == 0 and n_pal >= 1) else None
+            for b in range(256)
+        ]
+    pixels = []
+    full = width // 8
+    rem = width & 7
+    for row in rows:
+        for i in range(full):
+            octuple = lut1[row[i]]
+            if octuple is None:
+                raise ValueError("PNG palette index out of range")
+            pixels.extend(octuple)
+        if rem:
+            b = row[full]
+            for k in range(rem):
+                idx = (b >> (7 - k)) & 1
+                if idx >= n_pal:
+                    raise ValueError("PNG palette index out of range")
+                pixels.append(pal[idx])
+    return pixels
 
 
 def decode_png_bytes(data: bytes) -> tuple[int, int, list[tuple[int, int, int, int]]]:
@@ -167,16 +268,17 @@ def decode_png_bytes(data: bytes) -> tuple[int, int, list[tuple[int, int, int, i
         raise ValueError("not a PNG file")
 
     pos = 8
+    data_len = len(data)
     ihdr: tuple[int, int, int, int, int, int, int] | None = None
     plte = b""
     trns = b""
     idat_parts: list[bytes] = []
     saw_iend = False
 
-    while pos + 8 <= len(data):
-        length, ctype = struct.unpack(">I4s", data[pos:pos + 8])
+    while pos + 8 <= data_len:
+        length, ctype = struct.unpack_from(">I4s", data, pos)
         pos += 8
-        if pos + length + 4 > len(data):
+        if pos + length + 4 > data_len:
             raise ValueError("truncated PNG chunk")
         chunk = data[pos:pos + length]
         pos += length + 4  # skip chunk payload + CRC
@@ -210,6 +312,8 @@ def decode_png_bytes(data: bytes) -> tuple[int, int, list[tuple[int, int, int, i
     raw = zlib.decompress(b"".join(idat_parts))
     rows = _unfilter_scanlines(raw, width, height, channels, bit_depth)
 
+    if color_type == 3:
+        return width, height, _decode_indexed_pixels(rows, width, bit_depth, plte, trns)
     pixels: list[tuple[int, int, int, int]] = []
     if color_type == 6:
         for row in rows:
@@ -227,26 +331,19 @@ def decode_png_bytes(data: bytes) -> tuple[int, int, list[tuple[int, int, int, i
             for x in range(0, width * 2, 2):
                 g, a = row[x], row[x + 1]
                 pixels.append((g, g, g, a))
-    elif color_type in (0, 3):
+    else:
         mask = (1 << bit_depth) - 1
         per_byte = 8 // bit_depth
         max_val = (1 << bit_depth) - 1
-        gray_key = struct.unpack(">H", trns[:2])[0] if (color_type == 0 and len(trns) >= 2) else None
+        gray_key = struct.unpack(">H", trns[:2])[0] if len(trns) >= 2 else None
         for row in rows:
             for x in range(width):
                 byte_val = row[x // per_byte]
                 shift = 8 - bit_depth * ((x % per_byte) + 1)
                 idx = (byte_val >> shift) & mask
-                if color_type == 3:
-                    base = idx * 3
-                    if base + 2 >= len(plte):
-                        raise ValueError("PNG palette index out of range")
-                    alpha = trns[idx] if idx < len(trns) else 255
-                    pixels.append((plte[base], plte[base + 1], plte[base + 2], alpha))
-                else:
-                    g = round(idx * 255 / max_val)
-                    a = 0 if gray_key == idx else 255
-                    pixels.append((g, g, g, a))
+                g = round(idx * 255 / max_val)
+                a = 0 if gray_key == idx else 255
+                pixels.append((g, g, g, a))
     return width, height, pixels
 
 
@@ -270,53 +367,72 @@ def analyze_png(path: Path) -> dict:
     w, h, pixels = decode_png(path)
     semi_alpha = 0
     rgb555_colors: set[tuple[int, int, int]] = set()
+    color_pack_cache: dict[tuple[int, int, int], int] = {}
     shape_map: dict[tuple[int, int, int], int] = {}
-    shape_idx: list[int] = []
-    rgb555_grid: list[tuple[int, int, int]] = []
-    transparent = (-1, -1, -1)
+    n_px = len(pixels)
+    shape_idx = [0] * n_px
+    rgb555_grid = [-1] * n_px
 
-    for r, g, b, a in pixels:
+    for i, (r, g, b, a) in enumerate(pixels):
         if a == 0:
-            shape_idx.append(0)
-            rgb555_grid.append(transparent)
-        else:
-            if a < 255:
-                semi_alpha += 1
+            continue
+        if a < 255:
+            semi_alpha += 1
+        rgb = (r, g, b)
+        packed = color_pack_cache.get(rgb)
+        if packed is None:
             c555 = (r >> 3, g >> 3, b >> 3)
             rgb555_colors.add(c555)
-            rgb555_grid.append(c555)
-            key = (r, g, b)
-            if key not in shape_map:
-                shape_map[key] = len(shape_map) + 1
-            shape_idx.append(shape_map[key])
+            packed = (c555[0] << 10) | (c555[1] << 5) | c555[2]
+            color_pack_cache[rgb] = packed
+        rgb555_grid[i] = packed
+        sid = shape_map.get(rgb)
+        if sid is None:
+            sid = len(shape_map) + 1
+            shape_map[rgb] = sid
+        shape_idx[i] = sid
 
     color_tiles: set[tuple[tuple[object, ...], ...]] = set()
     shape_tiles: set[tuple[tuple[object, ...], ...]] = set()
+    pad_c = (-1,)
+    pad_s = (0,)
     for ty in range(0, h, 8):
+        full_y = ty + 8 <= h
         for tx in range(0, w, 8):
-            c_rows: list[list[object]] = []
-            s_rows: list[list[object]] = []
-            has_vis = False
-            for dy in range(8):
-                c_row: list[object] = []
-                s_row: list[object] = []
-                for dx in range(8):
-                    if tx + dx < w and ty + dy < h:
-                        idx = (ty + dy) * w + (tx + dx)
-                        c_val = rgb555_grid[idx]
-                        s_val = shape_idx[idx]
-                        if s_val != 0:
+            full_x = tx + 8 <= w
+            if full_x and full_y:
+                base = ty * w + tx
+                s_t0 = tuple(tuple(shape_idx[base + dy * w:base + dy * w + 8]) for dy in range(8))
+                if not any(any(row) for row in s_t0):
+                    continue
+                c_t0 = tuple(tuple(rgb555_grid[base + dy * w:base + dy * w + 8]) for dy in range(8))
+            else:
+                cw = w - tx if tx + 8 > w else 8
+                pad_n = 8 - cw
+                c_list = []
+                s_list = []
+                has_vis = False
+                for dy in range(8):
+                    ry = ty + dy
+                    if ry < h:
+                        start = ry * w + tx
+                        sr = tuple(shape_idx[start:start + cw]) + pad_s * pad_n
+                        if not has_vis and any(sr):
                             has_vis = True
-                        c_row.append(c_val)
-                        s_row.append(s_val)
+                        cr = tuple(rgb555_grid[start:start + cw]) + pad_c * pad_n
                     else:
-                        c_row.append(transparent)
-                        s_row.append(0)
-                c_rows.append(c_row)
-                s_rows.append(s_row)
-            if has_vis:
-                color_tiles.add(canonical_8x8_tile(c_rows))
-                shape_tiles.add(canonical_8x8_tile(s_rows))
+                        cr = pad_c * 8
+                        sr = pad_s * 8
+                    c_list.append(cr)
+                    s_list.append(sr)
+                if not has_vis:
+                    continue
+                c_t0 = tuple(c_list)
+                s_t0 = tuple(s_list)
+            c_th = tuple(row[::-1] for row in c_t0)
+            color_tiles.add(min(c_t0, c_th, c_t0[::-1], c_th[::-1]))
+            s_th = tuple(row[::-1] for row in s_t0)
+            shape_tiles.add(min(s_t0, s_th, s_t0[::-1], s_th[::-1]))
 
     return {
         "width": w,
