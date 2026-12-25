@@ -75,6 +75,20 @@ runs:
     # https://repo.msys2.org/mingw/ucrt64/). If a newer package someday
     # needs a newer libstdc++ than the pin, pacman refuses the downgrade and
     # this step fails, saying so: then move the pin.
+    - name: Cache pinned GCC packages (main saves)
+      if: inputs.pin-gcc == 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/gcc-pin
+        key: msys2-gcc-pin-${{ hashFiles('.github/actions/setup-msys2-toolchain/action.yml') }}
+
+    - name: Restore pinned GCC packages (other runs)
+      if: inputs.pin-gcc == 'true' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/gcc-pin
+        key: msys2-gcc-pin-${{ hashFiles('.github/actions/setup-msys2-toolchain/action.yml') }}
+
     - name: Pin GCC
       if: inputs.pin-gcc == 'true'
       shell: msys2 {0}
@@ -89,8 +103,12 @@ runs:
         files=()
         while read -r file sum; do
           [ -n "$file" ] || continue
-          curl -fsSL --retry 3 -o "$dir/$file" "https://repo.msys2.org/mingw/ucrt64/$file"
-          echo "$sum  $dir/$file" | sha256sum -c - || { echo "::error::$file does not match its pinned SHA-256"; exit 1; }
+          if [ -f "$dir/$file" ] && echo "$sum  $dir/$file" | sha256sum -c --status -; then
+            echo "Using cached $file"
+          else
+            curl -fsSL --retry 3 -o "$dir/$file" "https://repo.msys2.org/mingw/ucrt64/$file"
+            echo "$sum  $dir/$file" | sha256sum -c - || { echo "::error::$file does not match its pinned SHA-256"; exit 1; }
+          fi
           files+=("$dir/$file")
         done <<< "$PINNED"
         pacman -U --noconfirm --needed "${files[@]}" || {

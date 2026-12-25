@@ -11,10 +11,31 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.specs/**'
+      - 'renovate.json'
+      - '.cursor/**'
+      - 'tools/live-check/**'
+      - '.github/workflows/docs.yml'
+      - '.github/workflows/fuzz.yml'
+      - '.github/workflows/mutation.yml'
+      - '.github/workflows/static-analysis.yml'
+      - '.github/workflows/codeql.yml'
   pull_request:
     paths-ignore:
       - 'docs/**'
       - '**.md'
+      - '.specs/**'
+      - 'renovate.json'
+      - '.cursor/**'
+      - 'tools/live-check/**'
+      - '.github/workflows/docs.yml'
+      - '.github/workflows/fuzz.yml'
+      - '.github/workflows/mutation.yml'
+      - '.github/workflows/static-analysis.yml'
+      - '.github/workflows/codeql.yml'
   workflow_dispatch:
 
 permissions:
@@ -47,10 +68,14 @@ jobs:
       - name: Install dependencies
         uses: ./.github/actions/install-linux-deps
 
-      # Source archive only: the bench tree is a release build of its own
-      # (out/bench/raylib), which no other job builds.
-      - name: Cache raylib source
+      # Cache both the source archive and the compiled release Memory-backend
+      # raylib tree (out/bench/raylib) so bench runs do not rebuild raylib.
+      - name: Cache raylib
         uses: ./.github/actions/raylib-cache
+        with:
+          variant: linux-clang-memory-release
+          cc: clang
+          paths: out/bench/raylib
 
       - name: Bench against the budget
         run: |

@@ -713,9 +713,10 @@ scripted-smoke: all editor ## Test: Replay scripted input scenarios for each of 
 
 SANITIZE_MAKE_FLAGS = EXTRA_CFLAGS="$(EXTRA_CFLAGS) $(SANITIZE_CFLAGS)" \
                       EXTRA_LDFLAGS="$(EXTRA_LDFLAGS) $(SANITIZE_LDFLAGS)"
+SANITIZE_TEST_TARGET ?= test
 
 sanitize: ## Test: test and fuzz-corpus under ASan/UBSan in OUTDIR-sanitize
-	$(SANITIZE_ENV) $(MAKE) all editor test OUTDIR="$(OUTDIR)-sanitize" $(SANITIZE_MAKE_FLAGS)
+	$(SANITIZE_ENV) $(MAKE) all editor $(SANITIZE_TEST_TARGET) OUTDIR="$(OUTDIR)-sanitize" $(SANITIZE_MAKE_FLAGS)
 	$(SANITIZE_ENV) $(MAKE) fuzz-corpus OUTDIR="$(OUTDIR)-sanitize" $(SANITIZE_MAKE_FLAGS)
 
 sanitize-smoke: ## Test: smoke under ASan/UBSan in OUTDIR-sanitize
