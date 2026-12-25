@@ -3,6 +3,11 @@
  */
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#ifdef __APPLE__
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE
+#endif
+#endif
 #ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 700
 #endif

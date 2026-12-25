@@ -163,6 +163,76 @@ static int campaign_paths_equal(const char *left, const char *right)
            memcmp(left_canonical, right_canonical, left_canonical_len) == 0;
 }
 
+typedef struct {
+    char (*paths)[4096];
+    signed char *state; /* 0 = unresolved, 1 = resolved, -1 = failed */
+    size_t count;
+} CampaignResolvedCache;
+
+static int campaign_resolved_cache_init(CampaignResolvedCache *cache, size_t count)
+{
+    memset(cache, 0, sizeof(*cache));
+    if (count == 0) return 0;
+    cache->paths = calloc(count, sizeof(*cache->paths));
+    cache->state = calloc(count, sizeof(*cache->state));
+    if (!cache->paths || !cache->state) {
+        free(cache->paths);
+        free(cache->state);
+        memset(cache, 0, sizeof(*cache));
+        return -1;
+    }
+    cache->count = count;
+    return 0;
+}
+
+static void campaign_resolved_cache_free(CampaignResolvedCache *cache)
+{
+    free(cache->paths);
+    free(cache->state);
+    memset(cache, 0, sizeof(*cache));
+}
+
+static const char *campaign_resolved_cache_get(CampaignResolvedCache *cache,
+                                               size_t index, const char *path)
+{
+    size_t path_len;
+    size_t resolved_len;
+
+    if (!cache || index >= cache->count) return NULL;
+    if (cache->state[index] == 0) {
+        if (campaign_cstring_length(path, CAMPAIGN_LEVEL_PATH_SIZE, &path_len) == 0 &&
+            campaign_canonical_path(path, path_len, cache->paths[index],
+                                    sizeof(cache->paths[index])) == 0 &&
+            campaign_cstring_length(cache->paths[index], sizeof(cache->paths[index]),
+                                    &resolved_len) == 0) {
+            cache->state[index] = 1;
+        } else {
+            cache->state[index] = -1;
+        }
+    }
+    return cache->state[index] == 1 ? cache->paths[index] : NULL;
+}
+
+static int campaign_paths_equal_cached(CampaignResolvedCache *cache,
+                                       size_t left_index, const char *left,
+                                       size_t right_index, const char *right)
+{
+    size_t left_len;
+    size_t right_len;
+    const char *left_resolved;
+    const char *right_resolved;
+
+    if (campaign_cstring_length(left, CAMPAIGN_LEVEL_PATH_SIZE, &left_len) != 0 ||
+        campaign_cstring_length(right, CAMPAIGN_LEVEL_PATH_SIZE, &right_len) != 0)
+        return 0;
+    if (left_len == right_len && memcmp(left, right, left_len) == 0)
+        return 1;
+    left_resolved = campaign_resolved_cache_get(cache, left_index, left);
+    right_resolved = campaign_resolved_cache_get(cache, right_index, right);
+    if (!left_resolved || !right_resolved) return 0;
+    return strcmp(left_resolved, right_resolved) == 0;
+}
+
 static toml_datum_t campaign_manifest_get_exact(toml_datum_t table,
                                                  const char *expected,
                                                  size_t expected_len)
@@ -258,6 +328,7 @@ static int campaign_manifest_parse_text(const char *text, size_t size,
     toml_datum_t top;
     toml_datum_t version;
     toml_datum_t levels;
+    CampaignResolvedCache resolved = {0};
     int result = -1;
 
     /* 1. Parse the bytes (already limited to CAMPAIGN_MANIFEST_TEXT_MAX). */
@@ -320,6 +391,10 @@ static int campaign_manifest_parse_text(const char *text, size_t size,
         goto done;
     }
     staged->count = (size_t)levels.u.arr.size;
+    if (campaign_resolved_cache_init(&resolved, staged->count) != 0) {
+        fprintf(stderr, "campaign: catalog allocation failed\n");
+        goto done;
+    }
 
     for (size_t i = 0; i < staged->count; i++) {
         toml_datum_t item = levels.u.arr.elem[i];
@@ -331,7 +406,9 @@ static int campaign_manifest_parse_text(const char *text, size_t size,
             goto done;
         }
         for (size_t previous = 0; previous < i; previous++) {
-            if (campaign_paths_equal(staged->levels[previous].path, item.u.str.ptr)) {
+            if (campaign_paths_equal_cached(&resolved, previous,
+                                            staged->levels[previous].path,
+                                            i, item.u.str.ptr)) {
                 fprintf(stderr, "campaign: duplicate manifest level path '%s'\n",
                         item.u.str.ptr);
                 goto done;
@@ -355,6 +432,7 @@ static int campaign_manifest_parse_text(const char *text, size_t size,
 done:
     /* Single cleanup point: every failure after parsing jumps here, so the
      * parsed TOML tree is freed exactly once on every path. */
+    campaign_resolved_cache_free(&resolved);
     toml_free(parsed);
     return result;
 }
@@ -517,6 +595,9 @@ int campaign_entry_path_valid(const char *path)
 static int campaign_paths_problem(const CampaignCatalog *catalog,
                                   char *err, size_t err_size)
 {
+    CampaignResolvedCache resolved = {0};
+    int result = -1;
+
     if (!catalog || catalog->count == 0) {
         if (err && err_size > 0) snprintf(err, err_size, "the campaign lists no levels");
         return -1;
@@ -527,23 +608,33 @@ static int campaign_paths_problem(const CampaignCatalog *catalog,
                      catalog->count, CAMPAIGN_MAX_LEVELS);
         return -1;
     }
+    if (campaign_resolved_cache_init(&resolved, catalog->count) != 0) {
+        if (err && err_size > 0)
+            snprintf(err, err_size, "out of memory checking campaign paths");
+        return -1;
+    }
     for (size_t i = 0; i < catalog->count; i++) {
         if (!campaign_entry_path_valid(catalog->levels[i].path)) {
             if (err && err_size > 0)
                 snprintf(err, err_size, "levels[%zu] must be a levels/<name>.toml path", i);
-            return -1;
+            goto done;
         }
         for (size_t previous = 0; previous < i; previous++) {
-            if (campaign_paths_equal(catalog->levels[previous].path,
-                                     catalog->levels[i].path)) {
+            if (campaign_paths_equal_cached(&resolved, previous,
+                                            catalog->levels[previous].path,
+                                            i, catalog->levels[i].path)) {
                 if (err && err_size > 0)
                     snprintf(err, err_size, "levels[%zu] repeats levels[%zu] (%s)",
                              i, previous, catalog->levels[i].path);
-                return -1;
+                goto done;
             }
         }
     }
-    return 0;
+    result = 0;
+
+done:
+    campaign_resolved_cache_free(&resolved);
+    return result;
 }
 
 int campaign_catalog_check(CampaignCatalog *catalog, char *err, size_t err_size)
