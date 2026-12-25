@@ -80,9 +80,9 @@ runs:
       shell: msys2 {0}
       env:
         PINNED: |
-          mingw-w64-ucrt-x86_64-gcc-16.2.0-7-any.pkg.tar.zst c7c5ac5a7413e9a3b5afa367288568058dcecce8fdd690059c5bbfa07def01b9
-          mingw-w64-ucrt-x86_64-libgcc-16.2.0-7-any.pkg.tar.zst bc0ae31c582e0847964b4c8c4b55bb2404a9b7ddce7ebf0b176b6693b76e0c62
-          mingw-w64-ucrt-x86_64-libstdc++-16.2.0-7-any.pkg.tar.zst 4dd4b216b0e92ffa160127dd50620372609e98cb219ff1c5dcb9b3fbfe153253
+          mingw-w64-ucrt-x86_64-gcc-16.2.0-8-any.pkg.tar.zst b2c6512797a4c1f359c9aef077225b9584f2db0bc481e0c86e8df830bbf3e77f
+          mingw-w64-ucrt-x86_64-libgcc-16.2.0-8-any.pkg.tar.zst 433e7e569d38ceae215c996aa60ed3c0a554c83e021799d942895ab2bf47f517
+          mingw-w64-ucrt-x86_64-libstdc++-16.2.0-8-any.pkg.tar.zst 6da2ca3989e0f9c35ba9e7caad102a4d616d579985c68dd0f03169c950a524af
       run: |
         dir="$RUNNER_TEMP/gcc-pin"
         mkdir -p "$dir"
