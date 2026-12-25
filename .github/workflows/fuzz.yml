@@ -49,14 +49,16 @@ jobs:
     permissions:
       contents: read
       actions: read
-    # Six harnesses of FUZZ_SECONDS each, plus the build, the merge and the
-    # export.
-    timeout-minutes: 60
+    # Six harnesses of FUZZ_SECONDS each (3 concurrent via FUZZ_JOBS=3 -> ~10 min
+    # search instead of ~30 min), plus the build, the merge and the export.
+    timeout-minutes: 45
     env:
       RAYLIB_ARCHIVE: .cache/raylib/source.tar.gz
       CC: clang
       FUZZ_CC: clang
       FUZZ_SECONDS: "300"
+      FUZZ_JOBS: "3"
+      MAKEFLAGS: -j4
 
     steps:
       - name: Checkout source
@@ -113,7 +115,7 @@ jobs:
           done
           echo "::notice::No fuzz-corpus artifact found; starting from the seeds."
 
-      - name: Search for 300 seconds per harness
+      - name: Search for 300 seconds per harness (3 at a time)
         run: make fuzz
 
       # Keeps only the inputs that add coverage, so the corpus the cache and

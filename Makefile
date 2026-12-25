@@ -129,6 +129,7 @@ BUILD_FLAGS_STAMP    = $(OBJDIR)/build-flags.txt
 TEST_FLAGS_STAMP     = $(OBJDIR)/test-flags.txt
 LINK_FLAGS_STAMP     = $(OBJDIR)/link-flags.txt
 FUZZ_FLAGS_STAMP     = $(OBJDIR)/fuzz-flags.txt
+FUZZ_LIBFUZZER_FLAGS_STAMP = $(OBJDIR)/fuzz-libfuzzer-flags.txt
 RAYLIB_OPTIONS_STAMP = $(RAYLIB_BUILD)/make-options.txt
 WEB_RAYLIB_OPTIONS_STAMP = $(WEB_RAYLIB_BUILD)/make-options.txt
 FUZZ_RAYLIB_OPTIONS_STAMP = $(FUZZ_RAYLIB_BUILD)/make-options.txt
@@ -867,6 +868,7 @@ FUZZ_BINDINGS_SEEDS = tests/fuzz/corpus/bindings
 FUZZ_HARNESSES = level profile editor campaign replay bindings
 FUZZ_MUTATIONS ?= 0
 FUZZ_SECONDS ?= 60
+FUZZ_JOBS ?= 1
 # Words libFuzzer may splice into an input, and the longest input it builds:
 # 64 KiB is several times the largest shipped level, and inputs past the
 # readers' own limits are refused before any parsing.
@@ -877,34 +879,96 @@ FUZZ_RUN_FLAGS = -max_total_time=$(FUZZ_SECONDS) -close_fd_mask=2 \
 FUZZ_REPLAY_RUN_FLAGS = $(filter-out -dict=%,$(FUZZ_RUN_FLAGS)) -dict=tests/fuzz/replay.dict
 FUZZ_CC ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/clang /usr/local/opt/llvm/bin/clang) clang)
 
-.PHONY: fuzz-corpus fuzz
-fuzz-corpus: $(addprefix $(OUTDIR)/fuzz-,$(addsuffix -replay,$(FUZZ_HARNESSES))) ## Test: Replay the fuzz seeds under ASan/UBSan (FUZZ_MUTATIONS=N)
+# Compile shared fuzz replay sources once into $(FUZZ_OBJDIR) with -MMD -MP
+# header tracking instead of recompiling them for every harness binary.
+FUZZ_OBJDIR = $(OBJDIR)/fuzz
+FUZZ_REPLAY_ALL_SRCS = $(sort tests/fuzz_replay_main.c $(FUZZ_LEVEL_SRCS) $(FUZZ_EDITOR_SRCS) \
+                       $(FUZZ_PROFILE_SRCS) $(FUZZ_CAMPAIGN_SRCS) $(FUZZ_REPLAY_SRCS) \
+                       $(FUZZ_BINDINGS_SRCS))
+FUZZ_REPLAY_ALL_OBJS = $(patsubst %.c,$(FUZZ_OBJDIR)/%.o,$(FUZZ_REPLAY_ALL_SRCS))
+$(FUZZ_REPLAY_ALL_OBJS): $(RAYLIB_LIB) $(FUZZ_FLAGS_STAMP)
+-include $(FUZZ_REPLAY_ALL_OBJS:.o=.d)
+
+$(FUZZ_OBJDIR)/%.o: %.c | $(OUTDIR)
+	@mkdir -p $(@D)
+	$(CC) $(FUZZ_FLAGS) -MMD -MP -c -o $@ $<
+
+FUZZ_CORPUS_TARGETS = $(addprefix fuzz-corpus-,$(FUZZ_HARNESSES))
+.PHONY: fuzz-corpus $(FUZZ_CORPUS_TARGETS) fuzz fuzz-check-cc
+fuzz-corpus: $(FUZZ_CORPUS_TARGETS) ## Test: Replay the fuzz seeds under ASan/UBSan (FUZZ_MUTATIONS=N)
+
+fuzz-corpus-level: $(OUTDIR)/fuzz-level-replay
 	"$(abspath $(OUTDIR))/fuzz-level-replay" -mutate=$(FUZZ_MUTATIONS) $(FUZZ_LEVEL_SEEDS)
+fuzz-corpus-profile: $(OUTDIR)/fuzz-profile-replay
 	"$(abspath $(OUTDIR))/fuzz-profile-replay" -mutate=$(FUZZ_MUTATIONS) $(FUZZ_PROFILE_SEEDS)
+fuzz-corpus-editor: $(OUTDIR)/fuzz-editor-replay
 	"$(abspath $(OUTDIR))/fuzz-editor-replay" -mutate=$(FUZZ_MUTATIONS) $(FUZZ_EDITOR_SEEDS)
+fuzz-corpus-campaign: $(OUTDIR)/fuzz-campaign-replay
 	"$(abspath $(OUTDIR))/fuzz-campaign-replay" -mutate=$(FUZZ_MUTATIONS) $(FUZZ_CAMPAIGN_SEEDS)
+fuzz-corpus-replay: $(OUTDIR)/fuzz-replay-replay
 	"$(abspath $(OUTDIR))/fuzz-replay-replay" -mutate=$(FUZZ_MUTATIONS) $(FUZZ_REPLAY_SEEDS)
+fuzz-corpus-bindings: $(OUTDIR)/fuzz-bindings-replay
 	"$(abspath $(OUTDIR))/fuzz-bindings-replay" -mutate=$(FUZZ_MUTATIONS) $(FUZZ_BINDINGS_SEEDS)
 
-# level.h includes raylib's headers, so every replay waits for raylib's build
-# even where it links no raylib code.
-$(OUTDIR)/fuzz-level-replay: tests/fuzz_replay_main.c $(FUZZ_LEVEL_SRCS) $(FUZZ_HEADERS) $(RAYLIB_LIB) $(FUZZ_FLAGS_STAMP) | $(OUTDIR)
-	$(CC) $(FUZZ_FLAGS) -o $@ tests/fuzz_replay_main.c $(FUZZ_LEVEL_SRCS) $(MATH_LIBS)
+# level.h includes raylib's headers, so every replay object waits for raylib.
+$(OUTDIR)/fuzz-level-replay: $(patsubst %.c,$(FUZZ_OBJDIR)/%.o,tests/fuzz_replay_main.c $(FUZZ_LEVEL_SRCS)) | $(OUTDIR)
+	$(CC) $(FUZZ_FLAGS) -o $@ $(filter %.o,$^) $(MATH_LIBS)
 
-$(OUTDIR)/fuzz-editor-replay: tests/fuzz_replay_main.c $(FUZZ_EDITOR_SRCS) $(FUZZ_HEADERS) $(RAYLIB_LIB) $(FUZZ_FLAGS_STAMP) | $(OUTDIR)
-	$(CC) $(FUZZ_FLAGS) -o $@ tests/fuzz_replay_main.c $(FUZZ_EDITOR_SRCS) $(MATH_LIBS)
+$(OUTDIR)/fuzz-editor-replay: $(patsubst %.c,$(FUZZ_OBJDIR)/%.o,tests/fuzz_replay_main.c $(FUZZ_EDITOR_SRCS)) | $(OUTDIR)
+	$(CC) $(FUZZ_FLAGS) -o $@ $(filter %.o,$^) $(MATH_LIBS)
 
-$(OUTDIR)/fuzz-profile-replay: tests/fuzz_replay_main.c $(FUZZ_PROFILE_SRCS) $(FUZZ_HEADERS) $(RAYLIB_LIB) $(FUZZ_FLAGS_STAMP) | $(OUTDIR)
-	$(CC) $(FUZZ_FLAGS) -o $@ tests/fuzz_replay_main.c $(FUZZ_PROFILE_SRCS) $(LIBS)
+$(OUTDIR)/fuzz-profile-replay: $(patsubst %.c,$(FUZZ_OBJDIR)/%.o,tests/fuzz_replay_main.c $(FUZZ_PROFILE_SRCS)) | $(OUTDIR)
+	$(CC) $(FUZZ_FLAGS) -o $@ $(filter %.o,$^) $(LIBS)
 
-$(OUTDIR)/fuzz-campaign-replay: tests/fuzz_replay_main.c $(FUZZ_CAMPAIGN_SRCS) $(FUZZ_HEADERS) $(RAYLIB_LIB) $(FUZZ_FLAGS_STAMP) | $(OUTDIR)
-	$(CC) $(FUZZ_FLAGS) -o $@ tests/fuzz_replay_main.c $(FUZZ_CAMPAIGN_SRCS) $(MATH_LIBS)
+$(OUTDIR)/fuzz-campaign-replay: $(patsubst %.c,$(FUZZ_OBJDIR)/%.o,tests/fuzz_replay_main.c $(FUZZ_CAMPAIGN_SRCS)) | $(OUTDIR)
+	$(CC) $(FUZZ_FLAGS) -o $@ $(filter %.o,$^) $(MATH_LIBS)
 
-$(OUTDIR)/fuzz-replay-replay: tests/fuzz_replay_main.c $(FUZZ_REPLAY_SRCS) $(FUZZ_HEADERS) $(RAYLIB_LIB) $(FUZZ_FLAGS_STAMP) | $(OUTDIR)
-	$(CC) $(FUZZ_FLAGS) -o $@ tests/fuzz_replay_main.c $(FUZZ_REPLAY_SRCS) $(LIBS)
+$(OUTDIR)/fuzz-replay-replay: $(patsubst %.c,$(FUZZ_OBJDIR)/%.o,tests/fuzz_replay_main.c $(FUZZ_REPLAY_SRCS)) | $(OUTDIR)
+	$(CC) $(FUZZ_FLAGS) -o $@ $(filter %.o,$^) $(LIBS)
 
-$(OUTDIR)/fuzz-bindings-replay: tests/fuzz_replay_main.c $(FUZZ_BINDINGS_SRCS) $(FUZZ_HEADERS) $(RAYLIB_LIB) $(FUZZ_FLAGS_STAMP) | $(OUTDIR)
-	$(CC) $(FUZZ_FLAGS) -o $@ tests/fuzz_replay_main.c $(FUZZ_BINDINGS_SRCS) $(LIBS)
+$(OUTDIR)/fuzz-bindings-replay: $(patsubst %.c,$(FUZZ_OBJDIR)/%.o,tests/fuzz_replay_main.c $(FUZZ_BINDINGS_SRCS)) | $(OUTDIR)
+	$(CC) $(FUZZ_FLAGS) -o $@ $(filter %.o,$^) $(LIBS)
+
+# Shared libFuzzer objects compiled once with -fsanitize=fuzzer-no-link.
+FUZZ_LIBFUZZER_OBJDIR = $(OUTDIR)/fuzz/obj
+FUZZ_LIBFUZZER_ALL_SRCS = $(sort $(FUZZ_LEVEL_SRCS) $(FUZZ_EDITOR_SRCS) $(FUZZ_PROFILE_SRCS) \
+                          $(FUZZ_CAMPAIGN_SRCS) $(FUZZ_REPLAY_SRCS) $(FUZZ_BINDINGS_SRCS))
+FUZZ_LIBFUZZER_ALL_OBJS = $(patsubst %.c,$(FUZZ_LIBFUZZER_OBJDIR)/%.o,$(FUZZ_LIBFUZZER_ALL_SRCS))
+FUZZ_LIBFUZZER_BINS = $(foreach h,$(FUZZ_HARNESSES),$(OUTDIR)/fuzz/$(h)-fuzzer)
+$(FUZZ_LIBFUZZER_ALL_OBJS): $(FUZZ_RAYLIB_LIB) $(FUZZ_LIBFUZZER_FLAGS_STAMP) | fuzz-check-cc
+$(FUZZ_LIBFUZZER_BINS): $(FUZZ_LIBFUZZER_FLAGS_STAMP)
+-include $(FUZZ_LIBFUZZER_ALL_OBJS:.o=.d)
+
+$(FUZZ_LIBFUZZER_OBJDIR)/%.o: %.c | $(OUTDIR)
+	@mkdir -p $(@D)
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer-no-link -MMD -MP -c -o $@ $<
+
+$(OUTDIR)/fuzz/level-fuzzer: $(patsubst %.c,$(FUZZ_LIBFUZZER_OBJDIR)/%.o,$(FUZZ_LEVEL_SRCS))
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $@ $(filter %.o,$^) $(NON_RAYLIB_LDFLAGS) $(MATH_LIBS)
+
+$(OUTDIR)/fuzz/profile-fuzzer: $(patsubst %.c,$(FUZZ_LIBFUZZER_OBJDIR)/%.o,$(FUZZ_PROFILE_SRCS))
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $@ $(filter %.o,$^) $(FUZZ_LIBS)
+
+$(OUTDIR)/fuzz/editor-fuzzer: $(patsubst %.c,$(FUZZ_LIBFUZZER_OBJDIR)/%.o,$(FUZZ_EDITOR_SRCS))
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $@ $(filter %.o,$^) $(NON_RAYLIB_LDFLAGS) $(MATH_LIBS)
+
+$(OUTDIR)/fuzz/campaign-fuzzer: $(patsubst %.c,$(FUZZ_LIBFUZZER_OBJDIR)/%.o,$(FUZZ_CAMPAIGN_SRCS))
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $@ $(filter %.o,$^) $(NON_RAYLIB_LDFLAGS) $(MATH_LIBS)
+
+$(OUTDIR)/fuzz/replay-fuzzer: $(patsubst %.c,$(FUZZ_LIBFUZZER_OBJDIR)/%.o,$(FUZZ_REPLAY_SRCS))
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $@ $(filter %.o,$^) $(FUZZ_LIBS)
+
+$(OUTDIR)/fuzz/bindings-fuzzer: $(patsubst %.c,$(FUZZ_LIBFUZZER_OBJDIR)/%.o,$(FUZZ_BINDINGS_SRCS))
+	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $@ $(filter %.o,$^) $(FUZZ_LIBS)
+
+fuzz-check-cc:
+	@printf 'int LLVMFuzzerTestOneInput(const char *d, unsigned long n) { (void)d; (void)n; return 0; }\n' \
+		| $(FUZZ_CC) -x c -fsanitize=fuzzer -o /dev/null - 2>/dev/null || { \
+		echo "fuzz: '$(FUZZ_CC)' cannot link libFuzzer (Apple clang does not ship it)."; \
+		echo "fuzz: install LLVM (brew install llvm) and run"; \
+		echo "      make fuzz FUZZ_CC=\$$(brew --prefix llvm)/bin/clang"; \
+		echo "fuzz: without libFuzzer, 'make fuzz-corpus FUZZ_MUTATIONS=500' runs blind mutations."; \
+		exit 1; }
 
 # -close_fd_mask=2 hides the loaders' per-input error lines; libFuzzer keeps
 # its own and the sanitizer reports.  Crashes land in $(OUTDIR)/fuzz/ and
@@ -916,33 +980,48 @@ $(OUTDIR)/fuzz-bindings-replay: tests/fuzz_replay_main.c $(FUZZ_BINDINGS_SRCS) $
 # every input that reached new code there, and reads them back on the next
 # run, so a folder kept between runs (the weekly CI job caches it) lets the
 # search carry on from where it stopped instead of starting from the seeds.
-fuzz: $(FUZZ_RAYLIB_LIB) | $(OUTDIR) ## Test: libFuzzer search for FUZZ_SECONDS (needs LLVM clang)
-	@printf 'int LLVMFuzzerTestOneInput(const char *d, unsigned long n) { (void)d; (void)n; return 0; }\n' \
-		| $(FUZZ_CC) -x c -fsanitize=fuzzer -o /dev/null - 2>/dev/null || { \
-		echo "fuzz: '$(FUZZ_CC)' cannot link libFuzzer (Apple clang does not ship it)."; \
-		echo "fuzz: install LLVM (brew install llvm) and run"; \
-		echo "      make fuzz FUZZ_CC=\$$(brew --prefix llvm)/bin/clang"; \
-		echo "fuzz: without libFuzzer, 'make fuzz-corpus FUZZ_MUTATIONS=500' runs blind mutations."; \
-		exit 1; }
+# FUZZ_JOBS runs up to N libFuzzer harnesses concurrently (default 1 locally).
+fuzz: fuzz-check-cc $(FUZZ_LIBFUZZER_BINS) | $(OUTDIR) ## Test: libFuzzer search for FUZZ_SECONDS (needs LLVM clang; FUZZ_JOBS=N)
 	mkdir -p $(addprefix $(OUTDIR)/fuzz/,$(FUZZ_HARNESSES))
-	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/level-fuzzer $(FUZZ_LEVEL_SRCS) $(NON_RAYLIB_LDFLAGS) $(MATH_LIBS)
-	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/profile-fuzzer $(FUZZ_PROFILE_SRCS) $(FUZZ_LIBS)
-	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/editor-fuzzer $(FUZZ_EDITOR_SRCS) $(NON_RAYLIB_LDFLAGS) $(MATH_LIBS)
-	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/campaign-fuzzer $(FUZZ_CAMPAIGN_SRCS) $(NON_RAYLIB_LDFLAGS) $(MATH_LIBS)
-	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/replay-fuzzer $(FUZZ_REPLAY_SRCS) $(FUZZ_LIBS)
-	$(FUZZ_CC) $(FUZZ_LIBFUZZER_FLAGS) -fsanitize=fuzzer -o $(OUTDIR)/fuzz/bindings-fuzzer $(FUZZ_BINDINGS_SRCS) $(FUZZ_LIBS)
-	"$(abspath $(OUTDIR))/fuzz/level-fuzzer" $(FUZZ_RUN_FLAGS) \
-		-artifact_prefix=$(OUTDIR)/fuzz/level- $(OUTDIR)/fuzz/level $(FUZZ_LEVEL_SEEDS)
-	"$(abspath $(OUTDIR))/fuzz/profile-fuzzer" $(FUZZ_RUN_FLAGS) \
-		-artifact_prefix=$(OUTDIR)/fuzz/profile- $(OUTDIR)/fuzz/profile $(FUZZ_PROFILE_SEEDS)
-	"$(abspath $(OUTDIR))/fuzz/editor-fuzzer" $(FUZZ_RUN_FLAGS) \
-		-artifact_prefix=$(OUTDIR)/fuzz/editor- $(OUTDIR)/fuzz/editor $(FUZZ_EDITOR_SEEDS)
-	"$(abspath $(OUTDIR))/fuzz/campaign-fuzzer" $(FUZZ_RUN_FLAGS) \
-		-artifact_prefix=$(OUTDIR)/fuzz/campaign- $(OUTDIR)/fuzz/campaign $(FUZZ_CAMPAIGN_SEEDS)
-	"$(abspath $(OUTDIR))/fuzz/replay-fuzzer" $(FUZZ_REPLAY_RUN_FLAGS) \
-		-artifact_prefix=$(OUTDIR)/fuzz/replay- $(OUTDIR)/fuzz/replay $(FUZZ_REPLAY_SEEDS)
-	"$(abspath $(OUTDIR))/fuzz/bindings-fuzzer" $(FUZZ_RUN_FLAGS) \
-		-artifact_prefix=$(OUTDIR)/fuzz/bindings- $(OUTDIR)/fuzz/bindings $(FUZZ_BINDINGS_SEEDS)
+	printf '%s\n' \
+		'import concurrent.futures, os, subprocess, sys, threading' \
+		'jobs = max(1, int(sys.argv[1]))' \
+		'cmds, cur = [], []' \
+		'for arg in sys.argv[2:]:' \
+		'    if arg == "--":' \
+		'        if cur: cmds.append(cur); cur = []' \
+		'    else:' \
+		'        cur.append(arg)' \
+		'if cur: cmds.append(cur)' \
+		'lock = threading.Lock()' \
+		'def run(cmd):' \
+		'    name = os.path.basename(cmd[0])' \
+		'    try:' \
+		'        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1) as p:' \
+		'            for line in p.stdout:' \
+		'                with lock:' \
+		'                    sys.stdout.write(f"[{name}] {line}")' \
+		'                    sys.stdout.flush()' \
+		'            rc = p.wait()' \
+		'    except OSError as exc:' \
+		'        with lock:' \
+		'            sys.stdout.write(f"[{name}] failed to start: {exc}\n")' \
+		'            sys.stdout.flush()' \
+		'        return 1' \
+		'    with lock:' \
+		'        sys.stdout.write(f"=== {name} (exit {rc}) ===\n")' \
+		'        sys.stdout.flush()' \
+		'    return rc' \
+		'with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:' \
+		'    rcs = list(pool.map(run, cmds))' \
+		'sys.exit(1 if any(rc != 0 for rc in rcs) else 0)' \
+		| python3 - "$(FUZZ_JOBS)" \
+		"$(abspath $(OUTDIR))/fuzz/level-fuzzer" $(FUZZ_RUN_FLAGS) "-artifact_prefix=$(OUTDIR)/fuzz/level-" "$(OUTDIR)/fuzz/level" $(FUZZ_LEVEL_SEEDS) -- \
+		"$(abspath $(OUTDIR))/fuzz/profile-fuzzer" $(FUZZ_RUN_FLAGS) "-artifact_prefix=$(OUTDIR)/fuzz/profile-" "$(OUTDIR)/fuzz/profile" $(FUZZ_PROFILE_SEEDS) -- \
+		"$(abspath $(OUTDIR))/fuzz/editor-fuzzer" $(FUZZ_RUN_FLAGS) "-artifact_prefix=$(OUTDIR)/fuzz/editor-" "$(OUTDIR)/fuzz/editor" $(FUZZ_EDITOR_SEEDS) -- \
+		"$(abspath $(OUTDIR))/fuzz/campaign-fuzzer" $(FUZZ_RUN_FLAGS) "-artifact_prefix=$(OUTDIR)/fuzz/campaign-" "$(OUTDIR)/fuzz/campaign" $(FUZZ_CAMPAIGN_SEEDS) -- \
+		"$(abspath $(OUTDIR))/fuzz/replay-fuzzer" $(FUZZ_REPLAY_RUN_FLAGS) "-artifact_prefix=$(OUTDIR)/fuzz/replay-" "$(OUTDIR)/fuzz/replay" $(FUZZ_REPLAY_SEEDS) -- \
+		"$(abspath $(OUTDIR))/fuzz/bindings-fuzzer" $(FUZZ_RUN_FLAGS) "-artifact_prefix=$(OUTDIR)/fuzz/bindings-" "$(OUTDIR)/fuzz/bindings" $(FUZZ_BINDINGS_SEEDS)
 
 # A corpus only grows: every run adds the inputs that reached new code, and
 # many of them are later covered by other inputs too. libFuzzer's -merge=1
@@ -1294,6 +1373,7 @@ TEST_BUILD_FLAGS = $(call stamp_vars,CC TEST_CFLAGS PROJECT_INCLUDES \
                    $(call stamp_text,TEST_OBJ_FLAGS TEST_OBJ_INCLUDES)
 LINK_BUILD_FLAGS = $(call stamp_vars,CC CFLAGS TEST_CFLAGS LIBS EDITOR_LIBS TEST_LIBS MATH_LIBS)
 FUZZ_BUILD_FLAGS = $(call stamp_vars,CC FUZZ_FLAGS LIBS MATH_LIBS)
+FUZZ_LIBFUZZER_BUILD_FLAGS = $(call stamp_vars,FUZZ_CC FUZZ_LIBFUZZER_FLAGS NON_RAYLIB_LDFLAGS FUZZ_LIBS MATH_LIBS RAYLIB_PLATFORM RAYLIB_AUDIO)
 WEB_BUILD_FLAGS  = $(call stamp_vars,EMSCRIPTEN_VERSION WEB_CFLAGS WEB_INCLUDES)
 WEB_LINK_BUILD_FLAGS = $(call stamp_vars,EMSCRIPTEN_VERSION WEB_OPT EXTRA_WEB_CFLAGS WEB_FLAGS \
                          WEB_LINK_FLAGS WEB_ASSET_VERSION)
@@ -1313,6 +1393,7 @@ $(eval $(call flag_stamp,$(BUILD_FLAGS_STAMP),BUILD_FLAGS))
 $(eval $(call flag_stamp,$(TEST_FLAGS_STAMP),TEST_BUILD_FLAGS))
 $(eval $(call flag_stamp,$(LINK_FLAGS_STAMP),LINK_BUILD_FLAGS))
 $(eval $(call flag_stamp,$(FUZZ_FLAGS_STAMP),FUZZ_BUILD_FLAGS))
+$(eval $(call flag_stamp,$(FUZZ_LIBFUZZER_FLAGS_STAMP),FUZZ_LIBFUZZER_BUILD_FLAGS))
 $(eval $(call flag_stamp,$(RAYLIB_OPTIONS_STAMP),RAYLIB_OPTIONS))
 $(eval $(call flag_stamp,$(FUZZ_RAYLIB_OPTIONS_STAMP),FUZZ_RAYLIB_OPTIONS))
 $(eval $(call flag_stamp,$(WEB_FLAGS_STAMP),WEB_BUILD_FLAGS))

@@ -148,23 +148,13 @@ static size_t mutate(uint8_t *data, size_t size, size_t capacity)
     return size;
 }
 
-static int run_file(const char *path)
+static int run_file(const char *path, uint8_t *original, uint8_t *work)
 {
     FILE *fp = fopen(path, "rb");
-    uint8_t *original;
-    uint8_t *work;
     size_t size;
 
     if (!fp) {
         fprintf(stderr, "fuzz replay: cannot open %s\n", path);
-        return -1;
-    }
-    original = malloc(REPLAY_MAX_INPUT);
-    work = malloc(REPLAY_MAX_INPUT);
-    if (!original || !work) {
-        fclose(fp);
-        free(original);
-        free(work);
         return -1;
     }
     size = fread(original, 1, REPLAY_MAX_INPUT, fp);
@@ -173,7 +163,7 @@ static int run_file(const char *path)
     /* Copy into an exact-size buffer so ASan catches reads past the end. */
     {
         uint8_t *exact = malloc(size ? size : 1);
-        if (!exact) { free(original); free(work); return -1; }
+        if (!exact) return -1;
         memcpy(exact, original, size);
         active_seed_path = path;
         active_mutation = -1;
@@ -199,13 +189,10 @@ static int run_file(const char *path)
     }
     active_seed_path = NULL;
     active_mutation = -1;
-
-    free(original);
-    free(work);
     return 0;
 }
 
-static int run_path(const char *path)
+static int run_path(const char *path, uint8_t *original, uint8_t *work)
 {
     struct stat st;
     DIR *dir;
@@ -216,7 +203,7 @@ static int run_path(const char *path)
         fprintf(stderr, "fuzz replay: missing %s\n", path);
         return -1;
     }
-    if (!S_ISDIR(st.st_mode)) return run_file(path);
+    if (!S_ISDIR(st.st_mode)) return run_file(path, original, work);
 
     dir = opendir(path);
     if (!dir) return -1;
@@ -229,7 +216,7 @@ static int run_path(const char *path)
         written = snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
         if (written < 0 || (size_t)written >= sizeof(child)) continue;
         if (stat(child, &child_st) != 0 || !S_ISREG(child_st.st_mode)) continue;
-        if (run_file(child) != 0) failed = 1;
+        if (run_file(child, original, work) != 0) failed = 1;
     }
     closedir(dir);
     return failed ? -1 : 0;
@@ -239,8 +226,18 @@ int main(int argc, char **argv)
 {
     int failed = 0;
     int paths = 0;
+    uint8_t *original;
+    uint8_t *work;
 
     install_crash_handlers();
+    original = malloc(REPLAY_MAX_INPUT);
+    work = malloc(REPLAY_MAX_INPUT);
+    if (!original || !work) {
+        fprintf(stderr, "fuzz replay: out of memory allocating scratch buffers\n");
+        free(original);
+        free(work);
+        return 1;
+    }
     for (int i = 1; i < argc; i++) {
         if (strncmp(argv[i], "-mutate=", 8) == 0) {
             mutations_per_input = strtoul(argv[i] + 8, NULL, 10);
@@ -253,8 +250,10 @@ int main(int argc, char **argv)
             continue;
         }
         paths++;
-        if (run_path(argv[i]) != 0) failed = 1;
+        if (run_path(argv[i], original, work) != 0) failed = 1;
     }
+    free(original);
+    free(work);
     if (paths == 0) {
         fprintf(stderr, "usage: %s [-mutate=N] [-seed=S] DIR_OR_FILE...\n", argv[0]);
         return 2;
