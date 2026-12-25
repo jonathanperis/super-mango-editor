@@ -88,57 +88,36 @@ class Mutant:
         return f"{self.path}:{self.line}: {self.operator}: `{self.old}` -> `{self.new}`"
 
 
+_CODE_MASK_RE = re.compile(
+    r'(?P<preproc>(?:^|(?<=\n))[ \t]*#(?:\\\r?\n|[^\n])*)'
+    r'|(?P<line_cmt>//[^\n]*)'
+    r'|(?P<blk_cmt>/\*[\s\S]*?(?:\*/|$))'
+    r'|(?P<str>"(?:\\[\s\S]|[^"\\])*"?|\'(?:\\[\s\S]|[^\'\\])*\'?)'
+)
+
+
+def _blank_non_newline(text: str) -> str:
+    if "\n" not in text:
+        return " " * len(text)
+    return "\n".join(" " * len(part) for part in text.split("\n"))
+
+
 def code_mask(text: str, *, mask_strings: bool = True, mask_preproc: bool = True) -> str:
     """The text with comments (and optionally string/char literals and
     preprocessor lines) blanked out (same length)."""
-    out = list(text)
-    i, n = 0, len(text)
-    line_start = True
-    while i < n:
-        c = text[i]
-        if line_start and c == "#":
-            # A preprocessor line, with its backslash continuations.
-            while i < n and text[i] != "\n":
-                if text[i] == "\\" and i + 1 < n and text[i + 1] == "\n":
-                    if mask_preproc:
-                        out[i] = " "
-                    i += 2
-                    continue
-                if mask_preproc:
-                    out[i] = " "
-                i += 1
-            continue
-        if c == "\n":
-            line_start = True
-            i += 1
-            continue
-        if c in " \t":
-            i += 1
-            continue
-        line_start = False
-        if text.startswith("//", i):
-            while i < n and text[i] != "\n":
-                out[i] = " "
-                i += 1
-        elif text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            end = n if end < 0 else end + 2
-            for j in range(i, end):
-                if text[j] != "\n":
-                    out[j] = " "
-            i = end
-        elif c in "\"'":
-            j = i + 1
-            while j < n and text[j] != c:
-                j += 2 if text[j] == "\\" else 1
-            if mask_strings:
-                for k in range(i, min(j + 1, n)):
-                    if text[k] != "\n":
-                        out[k] = " "
-            i = j + 1
-        else:
-            i += 1
-    return "".join(out)
+    def replace(match: re.Match[str]) -> str:
+        kind = match.lastgroup
+        token = match.group(0)
+        if kind == "preproc":
+            if not mask_preproc:
+                return token
+            lead = len(token) - len(token.lstrip(" \t"))
+            return token[:lead] + _blank_non_newline(token[lead:])
+        if kind == "str":
+            return _blank_non_newline(token) if mask_strings else token
+        return _blank_non_newline(token)
+
+    return _CODE_MASK_RE.sub(replace, text)
 
 
 RELATIONAL = re.compile(r"<=|>=|==|!=|&&|\|\||<<=?|>>=?|->|<|>")

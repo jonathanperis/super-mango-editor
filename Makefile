@@ -654,15 +654,33 @@ sounds: ## Generate: Every assets/sounds QOA file from tools/gen_sounds.py
 # check-site` in docs/ (tools/check_docs_drift.py knows that file by name, so
 # it is not spelled out here, where it would count as run by make).
 DOCS_PYTHON_TESTS = tests/docs_drift_unit_test.py
-docs-drift: ## Check: Generated docs, sounds and manual facts match the code
+define docs_drift_py_rule
+.PHONY: docs-drift-py-$(notdir $(basename $(1)))
+docs-drift-py-$(notdir $(basename $(1))):
+	python3 $(1)
+endef
+DOCS_DRIFT_PY_TARGETS = $(foreach s,$(DOCS_PYTHON_TESTS),docs-drift-py-$(notdir $(basename $(s))))
+$(foreach s,$(DOCS_PYTHON_TESTS),$(eval $(call docs_drift_py_rule,$(s))))
+DOCS_DRIFT_TARGETS = docs-drift-inventory docs-drift-sounds docs-drift-catalog \
+                     docs-drift-overlays docs-drift-graph docs-drift-semantic \
+                     docs-drift-roadmap $(DOCS_DRIFT_PY_TARGETS)
+.PHONY: docs-drift-inventory docs-drift-sounds docs-drift-catalog \
+        docs-drift-overlays docs-drift-graph docs-drift-semantic docs-drift-roadmap
+docs-drift-inventory:
 	python3 tools/content_inventory.py --check
+docs-drift-sounds:
 	python3 tools/gen_sounds.py --check
+docs-drift-catalog:
 	python3 tools/generate_level_catalog.py --check
+docs-drift-overlays:
 	python3 tools/generate_overlay_snapshots.py --check
+docs-drift-graph:
 	python3 tools/gen_module_graph.py --check
+docs-drift-semantic:
 	python3 tools/check_docs_drift.py
+docs-drift-roadmap:
 	python3 tools/check_roadmap_quality.py
-	$(foreach script,$(DOCS_PYTHON_TESTS),python3 $(script)$(newline))
+docs-drift: $(DOCS_DRIFT_TARGETS) ## Check: Generated docs, sounds and manual facts match the code
 
 roadmap-quality: ## Check: Roadmap entries are complete
 	python3 tools/check_roadmap_quality.py
