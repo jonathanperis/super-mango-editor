@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
 from unittest.mock import patch
 
@@ -134,11 +136,129 @@ def test_main_rejects_uncompiled_source_without_mutating() -> None:
         assert code == 2 and "do not compile src/a.c" in buf.getvalue(), (code, buf.getvalue())
 
 
+def test_parse_make_plan_and_rewrite() -> None:
+    make_out = "\n".join([
+        "mkdir -p out/mutate/obj/tests/src/collision",
+        "clang -std=c11 -Iout/mutate/raylib/build/raylib/include -DMANGO_TEST_OUTDIR='\"out/mutate\"' "
+        + "-Isrc -MMD -MP -MF foo.d -c -o out/mutate/obj/tests/src/collision/a.o src/collision/a.c",
+        "clang -std=c11 -o out/mutate/prog-a out/mutate/obj/tests/src/collision/a.o out/mutate/obj/other.o -lm",
+    ])
+    plan = mutate.parse_make_plan(make_out, "src/collision/a.c", ["prog-a"], "out/mutate")
+    assert list(plan.compiles) == ["out/mutate/obj/tests/src/collision/a.o"]
+    comp = plan.compiles["out/mutate/obj/tests/src/collision/a.o"]
+    assert "-MMD" not in comp and "-MP" not in comp and "-MF" not in comp and "foo.d" not in comp
+    assert plan.program_objs["prog-a"] == ["out/mutate/obj/tests/src/collision/a.o"]
+
+    mut_c = Path("/tmp/w0/mutated.c")
+    mut_o = Path("/tmp/w0/mut_0.o")
+    rewritten = mutate._rewrite_compile_cmd(
+        comp, "src/collision/a.c", "out/mutate/obj/tests/src/collision/a.o", mut_c, mut_o)
+    assert f"-I{mutate.ROOT / 'src/collision'}" in rewritten
+    assert str(mut_c) in rewritten and str(mut_o) in rewritten
+    assert rewritten.index(f"-I{mutate.ROOT / 'src/collision'}") < rewritten.index("-Isrc")
+
+    linked = mutate._rewrite_link_cmd(
+        plan.links["prog-a"], {"out/mutate/obj/tests/src/collision/a.o": mut_o}, Path("/tmp/w0/out/mutate/prog-a"))
+    assert str(mut_o) in linked and "/tmp/w0/out/mutate/prog-a" in linked
+    assert "out/mutate/obj/other.o" in linked
+
+
+def test_parallel_workers_preserve_order_and_source() -> None:
+    if mutate.os.name == "nt":
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "src/collision").mkdir(parents=True)
+        src = root / "src/collision/a.c"
+        original_text = "int f(void) { return 1 < 2 && 3 != 4; }\n"
+        src.write_text(original_text, encoding="utf-8")
+        obj = root / "out/mutate/obj/src/collision/a.o"
+        obj.parent.mkdir(parents=True)
+        obj.write_bytes(b"obj")
+        orig_mtime = src.stat().st_mtime_ns
+
+        plan = mutate.BuildPlan(
+            compiles={"out/mutate/obj/src/collision/a.o": [
+                "cc", "-Isrc", "-c", "-o", "out/mutate/obj/src/collision/a.o", "src/collision/a.c"]},
+            links={"prog": ["cc", "-o", "out/mutate/prog", "out/mutate/obj/src/collision/a.o"]},
+            program_objs={"prog": ["out/mutate/obj/src/collision/a.o"]},
+        )
+
+        def fake_run(cmd, **kw):
+            if cmd[0] == "make":
+                obj.parent.mkdir(parents=True, exist_ok=True)
+                obj.write_bytes(b"obj")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[0] == "cc":
+                mut_text = Path(cmd[-1]).read_text(encoding="utf-8")
+                Path(cmd[cmd.index("-o") + 1]).write_text(mut_text, encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            # Simulate killing only mutations changing `<` to `<=`.
+            bin_text = Path(cmd[0]).read_text(encoding="utf-8") if Path(cmd[0]).is_file() else ""
+            rc = 1 if "<=" in bin_text else 0
+            return subprocess.CompletedProcess(cmd, rc, b"", b"")
+
+        out = io.StringIO()
+        with (
+            patch.object(mutate, "ROOT", root),
+            patch.object(mutate, "discover_build_plan", return_value=plan),
+            patch.object(mutate.subprocess, "run", side_effect=fake_run),
+            contextlib.redirect_stdout(out),
+        ):
+            code = mutate.main(["--target", "src/collision/a.c", "--tests", "prog", "--workers", "2"])
+        assert code == 0
+        assert src.read_text(encoding="utf-8") == original_text
+        assert src.stat().st_mtime_ns == orig_mtime
+        assert not (root / "out/mutate/workers").exists()
+        lines = [line for line in out.getvalue().splitlines() if line.startswith("mutate: [")]
+        assert len(lines) == 7, lines
+        assert any("killed" in l and "`<` -> `<=`" in l for l in lines)
+        assert any("survived" in l and "`!=` -> `==`" in l for l in lines)
+        assert [int(l.split("[")[1].split("/")[0]) for l in lines] == list(range(1, len(lines) + 1))
+
+
+def test_is_contained_relative_path() -> None:
+    assert mutate._is_contained_relative_path("out/mutate") is True
+    for bad in ("src/out", "assets/x", "out/../out2", "../escape", "a/../../escape",
+                ".", "", "/tmp/abs", "\\tmp\\abs", "C:/abs", "C:rel"):
+        assert mutate._is_contained_relative_path(bad) is False, bad
+
+
+def test_discover_build_plan_forces_serial_make() -> None:
+    seen: dict[str, object] = {}
+
+    def fake_run(cmd, cwd=None, env=None, capture_output=False, text=False):
+        seen["cmd"] = cmd
+        seen["env"] = env
+        out = "\n".join([
+            "clang -std=c11 -Isrc -c -o out/mutate/obj/src/a.o src/a.c",
+            "clang -std=c11 -o out/mutate/prog out/mutate/obj/src/a.o",
+        ])
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    args = types.SimpleNamespace(outdir="out/mutate", cc="clang")
+    with (
+        patch.dict(os.environ, {"MAKEFLAGS": "-j8", "GNUMAKEFLAGS": "-j4", "MFLAGS": "-j4"}),
+        patch.object(mutate.subprocess, "run", side_effect=fake_run),
+    ):
+        mutate.discover_build_plan("src/a.c", ["prog"], args)
+    cmd = seen["cmd"]
+    env = seen["env"]
+    assert isinstance(cmd, list) and "-j1" in cmd, cmd
+    assert isinstance(env, dict)
+    for flag in ("MAKEFLAGS", "GNUMAKEFLAGS", "MFLAGS"):
+        assert flag not in env, (flag, env)
+
+
 def main() -> int:
     test_code_mask_options()
     test_find_mutants_unary_and_binary_operators()
     test_build_verifies_source_object_compilation()
     test_main_rejects_uncompiled_source_without_mutating()
+    test_parse_make_plan_and_rewrite()
+    test_is_contained_relative_path()
+    test_discover_build_plan_forces_serial_make()
+    test_parallel_workers_preserve_order_and_source()
     print("mutate_test: ok")
     return 0
 

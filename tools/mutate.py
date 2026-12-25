@@ -45,12 +45,16 @@ import argparse
 import fnmatch
 import glob
 import os
+import queue
 import random
 import re
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -352,6 +356,202 @@ def try_mutant(programs: list[str], args, source: str | None = None) -> tuple[st
     return "survived", ""
 
 
+@dataclass
+class BuildPlan:
+    compiles: dict[str, list[str]]   # orig_obj -> shlex argv compiling source to orig_obj
+    links: dict[str, list[str]]      # program -> shlex argv linking orig_bin
+    program_objs: dict[str, list[str]]  # program -> orig_objs in link argv used by this source
+
+
+def _strip_dep_flags(tokens: list[str]) -> list[str]:
+    """Drop -MMD/-MP/-MD/-MF <file> so isolated worker compiles write no .d files."""
+    out: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in {"-MMD", "-MP", "-MD"}:
+            i += 1
+            continue
+        if tok == "-MF" and i + 1 < len(tokens):
+            i += 2
+            continue
+        out.append(tok)
+        i += 1
+    return out
+
+
+def parse_make_plan(output: str, source: str, programs: list[str], outdir: str) -> BuildPlan:
+    """Parse `make -n -W <source> ...` stdout into reusable compile/link argvs."""
+    compiles: dict[str, list[str]] = {}
+    links: dict[str, list[str]] = {}
+    norm_source = Path(source).as_posix()
+    wanted_bins = {p: f"{outdir.rstrip('/')}/{p}" for p in programs}
+
+    for raw in output.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("mkdir ", "echo ", "@", "make[")):
+            continue
+        try:
+            tokens = shlex.split(line)
+        except ValueError:
+            continue
+        if "-o" not in tokens:
+            continue
+        o_idx = tokens.index("-o")
+        if o_idx + 1 >= len(tokens):
+            continue
+        out_path = Path(tokens[o_idx + 1]).as_posix()
+        if "-c" in tokens:
+            if any(Path(tok).as_posix() == norm_source for tok in tokens):
+                compiles[out_path] = _strip_dep_flags(tokens)
+        else:
+            for prog, bin_path in wanted_bins.items():
+                if out_path == bin_path or out_path == bin_path + ".exe":
+                    links[prog] = tokens
+
+    program_objs: dict[str, list[str]] = {}
+    for prog in programs:
+        link_tokens = links.get(prog)
+        if not link_tokens:
+            raise ValueError(f"no link command discovered for {prog} ({source})")
+        used = [tok for tok in link_tokens if Path(tok).as_posix() in compiles]
+        used_norm = list(dict.fromkeys(Path(tok).as_posix() for tok in used))
+        if not used_norm:
+            raise ValueError(f"link command for {prog} does not use any object from {source}")
+        program_objs[prog] = used_norm
+    return BuildPlan(compiles=compiles, links=links, program_objs=program_objs)
+
+
+WORKER_SYMLINKS = ("assets", "levels", "tests", "src", "vendor")
+
+
+def discover_build_plan(source: str, programs: list[str], args) -> BuildPlan:
+    targets = [f"{args.outdir}/{p}" for p in programs]
+    cmd = ["make", "-j1", "-n", "-W", source, *targets, f"OUTDIR={args.outdir}",
+           "RAYLIB_PLATFORM=memory", f"CC={args.cc}"]
+    serial_env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "GNUMAKEFLAGS", "MFLAGS")}
+    result = subprocess.run(cmd, cwd=ROOT, env=serial_env, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"make -n -W failed for {source}: {result.stderr[-1000:]}")
+    return parse_make_plan(result.stdout, source, programs, args.outdir)
+
+
+def _is_contained_relative_path(path_str: str) -> bool:
+    if not path_str or path_str.startswith(("/", "\\")):
+        return False
+    if len(path_str) >= 2 and path_str[1] == ":" and path_str[0].isalpha():
+        return False
+    p = Path(path_str)
+    if p.is_absolute() or p.anchor or p.drive or p.root:
+        return False
+    parts: list[str] = []
+    for part in p.parts:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            return False
+        parts.append(part)
+    return bool(parts) and parts[0] not in WORKER_SYMLINKS
+
+
+def prepare_worker_dir(worker_dir: Path, outdir: str) -> None:
+    """Create an isolated cwd sharing read-only repo dirs via symlinks."""
+    shutil.rmtree(worker_dir, ignore_errors=True)
+    worker_dir.mkdir(parents=True, exist_ok=True)
+    for name in WORKER_SYMLINKS:
+        src_path = ROOT / name
+        dst_path = worker_dir / name
+        if src_path.exists():
+            dst_path.symlink_to(src_path)
+    (worker_dir / outdir).mkdir(parents=True, exist_ok=True)
+
+
+def _rewrite_compile_cmd(tokens: list[str], source: str, orig_obj: str,
+                         mutated_c: Path, worker_obj: Path) -> list[str]:
+    norm_source = Path(source).as_posix()
+    source_inc = f"-I{ROOT / Path(source).parent}"
+    out: list[str] = []
+    injected_inc = False
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "-o" and i + 1 < len(tokens):
+            out += ["-o", str(worker_obj)]
+            i += 2
+            continue
+        if not injected_inc and tok.startswith("-I"):
+            out.append(source_inc)
+            injected_inc = True
+        if Path(tok).as_posix() == norm_source:
+            out.append(str(mutated_c))
+        else:
+            out.append(tok)
+        i += 1
+    if not injected_inc:
+        out.insert(1, source_inc)
+    _ = orig_obj
+    return out
+
+
+def _rewrite_link_cmd(tokens: list[str], obj_map: dict[str, Path], worker_bin: Path) -> list[str]:
+    out: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "-o" and i + 1 < len(tokens):
+            out += ["-o", str(worker_bin)]
+            i += 2
+            continue
+        norm = Path(tok).as_posix()
+        if norm in obj_map:
+            out.append(str(obj_map[norm]))
+        else:
+            out.append(tok)
+        i += 1
+    return out
+
+
+def evaluate_mutant_in_worker(worker_dir: Path, mutant: Mutant, original: str,
+                              programs: list[str], plan: BuildPlan, args) -> tuple[str, str]:
+    """Compile and run one mutant in an isolated worker dir without touching src/."""
+    mutated_c = worker_dir / "mutated.c"
+    mutated_text = (original[:mutant.offset] + mutant.new
+                    + original[mutant.offset + len(mutant.old):])
+    mutated_c.write_text(mutated_text, encoding="utf-8")
+
+    # Compile each distinct object for this source at most once per mutant.
+    built_objs: dict[str, Path] = {}
+    obj_index = 0
+    for program in programs:
+        needed = plan.program_objs[program]
+        for orig_obj in needed:
+            if orig_obj in built_objs:
+                continue
+            worker_obj = worker_dir / f"mut_{obj_index}.o"
+            obj_index += 1
+            compile_cmd = _rewrite_compile_cmd(
+                plan.compiles[orig_obj], mutant.path, orig_obj, mutated_c, worker_obj)
+            res = subprocess.run(compile_cmd, cwd=ROOT, capture_output=True, text=True)
+            if res.returncode != 0:
+                return "no-compile", ""
+            built_objs[orig_obj] = worker_obj
+
+        worker_bin = worker_dir / args.outdir / program
+        link_cmd = _rewrite_link_cmd(plan.links[program], built_objs, worker_bin)
+        res = subprocess.run(link_cmd, cwd=ROOT, capture_output=True, text=True)
+        if res.returncode != 0:
+            return "no-compile", ""
+
+        try:
+            run_res = subprocess.run([str(worker_bin)], cwd=worker_dir,
+                                     capture_output=True, timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            return "killed", f"{program} (timed out)"
+        if run_res.returncode != 0:
+            return "killed", program
+    return "survived", ""
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--target", action="append", help="source glob (repeatable)")
@@ -362,10 +562,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--outdir", default="out/mutate", help="build folder (default out/mutate)")
     parser.add_argument("--cc", default=os.environ.get("CC", "clang"))
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
+    parser.add_argument("--workers", type=int, default=0,
+                        help="isolated parallel mutant workers (0 = auto: up to 4 on POSIX, 1 on Windows)")
+    parser.add_argument("--in-place", action="store_true",
+                        help="force legacy sequential in-place mutation via make")
     parser.add_argument("--timeout", type=float, default=120.0, help="seconds per test program")
     parser.add_argument("--report", type=Path, help="write a Markdown report here")
     parser.add_argument("--list", action="store_true", help="only list the mutants")
     args = parser.parse_args(argv)
+    if args.workers < 0:
+        parser.error("--workers must be >= 0")
+    workers = args.workers or (1 if os.name == "nt" else min(os.cpu_count() or 2, 4))
 
     files = sorted({str(Path(f).as_posix()) for pattern in (args.target or DEFAULT_TARGETS)
                     for f in glob.glob(pattern, root_dir=ROOT)})
@@ -403,29 +610,72 @@ def main(argv: list[str] | None = None) -> int:
         print(f"mutate: {which} fails without any mutation; fix that first")
         return 2
 
+    use_workers = (not args.in_place and os.name != "nt" and _is_contained_relative_path(args.outdir))
+    plans: dict[str, BuildPlan] = {}
+    if use_workers:
+        try:
+            for f in files:
+                plans[f] = discover_build_plan(f, programs_of[f], args)
+        except (RuntimeError, ValueError) as exc:
+            print(f"mutate: falling back to in-place mode ({exc})", file=sys.stderr)
+            use_workers = False
+
     results: list[tuple[Mutant, str, str]] = []
     started = time.time()
-    try:
-        for index, mutant in enumerate(mutants, 1):
-            path = ROOT / mutant.path
-            restorer.save(path)
-            original = restorer.saved[path]
-            assert original[mutant.offset:mutant.offset + len(mutant.old)] == mutant.old
-            path.write_text(original[:mutant.offset] + mutant.new +
-                            original[mutant.offset + len(mutant.old):], encoding="utf-8")
-            forget_objects(mutant.path, args)
-            status, detail = try_mutant(programs_of[mutant.path], args, source=mutant.path)
-            path.write_text(original, encoding="utf-8")
-            forget_objects(mutant.path, args)
-            results.append((mutant, status, detail))
-            print(f"mutate: [{index}/{len(mutants)}] {status:10} {mutant.describe()}"
-                  + (f" ({detail})" if detail else ""), flush=True)
-    finally:
-        restorer.restore()
-        for f in files:
-            forget_objects(f, args)
-        # Rebuild once more so OUTDIR holds the real code again.
-        build(every_program, args)
+    if use_workers:
+        originals = {f: (ROOT / f).read_text(encoding="utf-8") for f in files}
+        worker_root = ROOT / args.outdir / "workers"
+        pool_q: queue.Queue[Path] = queue.Queue()
+        worker_dirs = [worker_root / f"w{i}" for i in range(workers)]
+        try:
+            for wd in worker_dirs:
+                prepare_worker_dir(wd, args.outdir)
+                pool_q.put(wd)
+
+            def run_indexed(item: tuple[int, Mutant]) -> tuple[int, Mutant, str, str]:
+                idx, mutant = item
+                orig = originals[mutant.path]
+                assert orig[mutant.offset:mutant.offset + len(mutant.old)] == mutant.old
+                wd = pool_q.get()
+                try:
+                    status, detail = evaluate_mutant_in_worker(
+                        wd, mutant, orig, programs_of[mutant.path], plans[mutant.path], args)
+                finally:
+                    pool_q.put(wd)
+                return idx, mutant, status, detail
+
+            indexed: list[tuple[int, Mutant, str, str]] = []
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for idx, mutant, status, detail in pool.map(run_indexed, enumerate(mutants, 1)):
+                    indexed.append((idx, mutant, status, detail))
+                    print(f"mutate: [{idx}/{len(mutants)}] {status:10} {mutant.describe()}"
+                          + (f" ({detail})" if detail else ""), flush=True)
+            indexed.sort(key=lambda row: row[0])
+            results = [(m, s, d) for _, m, s, d in indexed]
+        finally:
+            shutil.rmtree(worker_root, ignore_errors=True)
+    else:
+        try:
+            for index, mutant in enumerate(mutants, 1):
+                path = ROOT / mutant.path
+                restorer.save(path)
+                original = restorer.saved[path]
+                assert original[mutant.offset:mutant.offset + len(mutant.old)] == mutant.old
+                path.write_text(original[:mutant.offset] + mutant.new +
+                                original[mutant.offset + len(mutant.old):], encoding="utf-8")
+                forget_objects(mutant.path, args)
+                status, detail = try_mutant(programs_of[mutant.path], args, source=mutant.path)
+                path.write_text(original, encoding="utf-8")
+                forget_objects(mutant.path, args)
+                results.append((mutant, status, detail))
+                print(f"mutate: [{index}/{len(mutants)}] {status:10} {mutant.describe()}"
+                      + (f" ({detail})" if detail else ""), flush=True)
+        finally:
+            restorer.restore()
+            for f in files:
+                forget_objects(f, args)
+            # Rebuild once more so OUTDIR holds the real code again.
+            build(every_program, args)
 
     killed = sum(1 for _, s, _ in results if s == "killed")
     survived = [m for m, s, _ in results if s == "survived"]

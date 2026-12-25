@@ -3,8 +3,8 @@ name: Mutation
 # Weekly mutation testing of src/collision/ and the serializer's parsing code
 # (tools/mutate.py; `make mutate` locally). Each mutant is one small change
 # (a flipped comparison, + for -, && for ||, a constant off by one); the job
-# rebuilds the test programs that exercise that file and reruns them, and
-# the report lists the changes no test noticed. It takes most of an hour, so
+# evaluates mutants in parallel across isolated worker directories on the
+# runner and lists the changes no test noticed. It still takes minutes, so
 # it is not run on pull requests, and it is informational: it fails only
 # when the tool itself cannot run (the unmutated code does not build or its
 # tests fail), never because mutants survived. Read the survivors in the job
@@ -62,7 +62,7 @@ jobs:
           case "$MUTATE_MAX" in
             ''|*[!0-9]*) echo "::error::max must be a whole number"; exit 1 ;;
           esac
-          python3 tools/mutate.py --cc clang --outdir out/headless --max "$MUTATE_MAX" \
+          python3 tools/mutate.py --cc clang --outdir out/headless --workers 4 --max "$MUTATE_MAX" \
             --report out/mutation/report.md
 
       - name: Publish the report
