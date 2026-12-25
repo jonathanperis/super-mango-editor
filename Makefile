@@ -1298,8 +1298,11 @@ WEB_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -Wno-extra-semi -ffp-contract=off
 # renames properties, so web/closure-externs.js lists the names shared with
 # web/boot.js, which it does not compile; `make web-host-contract` checks
 # that list (tools/check_web_boot_contract.py).
+# Local edit-compile-test loops can pass WEB_CLOSURE=0 to skip Closure
+# Compiler; CI and releases keep WEB_CLOSURE=1 by default.
+WEB_CLOSURE ?= 1
 WEB_LINK_FLAGS = -s ENVIRONMENT=web -s INVOKE_RUN=0 -s EXPORTED_FUNCTIONS='["_main"]' -s EXPORTED_RUNTIME_METHODS='["callMain"]' \
-                 --closure 1 --closure-args=--externs=web/closure-externs.js
+                 $(if $(filter 1,$(WEB_CLOSURE)),--closure 1 --closure-args=--externs=web/closure-externs.js,)
 WEB_HTML = $(OUTDIR)/super-mango.html
 # The debug page runs the same program as the normal page and differs only by
 # one inline marker script (web/debug-boot.js), so it is not linked at all:

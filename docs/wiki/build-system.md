@@ -148,6 +148,7 @@ commit and retained project-patch inventory are recorded in
 | `RAYLIB_CACHE_DIR` | `.cache/raylib/builds` locally (`none` in CI) | Content-addressed cache of compiled `libraylib.a`, headers, notices and commit-keyed source archives shared across `OUTDIR`s and git worktrees; pass `none` to disable |
 | `RAYLIB_JOBS` | empty | Optional parallelism cap for `cmake --build` (`build_raylib.py --jobs`; defaults to `CMAKE_BUILD_PARALLEL_LEVEL` or `min(cpu_count, 8)`) |
 | `EXTRA_CFLAGS` / `EXTRA_LDFLAGS` / `EXTRA_WEB_CFLAGS` | empty | Appended flags; CI passes `-Werror` |
+| `WEB_CLOSURE` | `1` | Set to `0` for faster local `make web` links without Closure Compiler; CI and releases keep `1` |
 
 The Makefile declares `.DELETE_ON_ERROR`, so a recipe that fails part-way (for
 example emcc succeeding and `tools/web_csp.py` then failing) deletes its target
@@ -868,9 +869,13 @@ fuzz job, so those four share one cache entry (`linux-clang-debug`) instead of
 storing it under four names. Only runs on `main` save a cache; pull requests
 and tags restore what `main` saved, so a pull request no longer stores its own
 copy of each tree (a pull request that changes the raylib pin or the toolchain
-builds raylib from source on every push until it is merged). The WebAssembly
-leg's `out/raylib-web` is never cached: the Emscripten SDK is installed under a new temporary folder
-on every run, so a restored CMake tree would name an `emcc` that is gone.
+builds raylib from source on every push until it is merged). For the WebAssembly
+leg, `setup-emsdk` caches the Emscripten SDK in `emsdk-cache`, and the compiled
+raylib artifacts (`libraylib.a`, headers and notices) are cached separately in
+`.cache/raylib-web-builds` keyed on `emcc --version`, `make -s raylib-options`,
+the manifest, patches, gamepad database and `tools/build_raylib.py` (restored
+directly by `tools/build_raylib.py` without invoking CMake, so ephemeral SDK
+paths do not bust the cache).
 CMake records absolute paths and per-compiler settings, so the key must match
 exactly: it covers the pin, patches, `tools/build_raylib.py`, the Makefile's
 raylib option definitions (printed by `make raylib-options`), the runner's
