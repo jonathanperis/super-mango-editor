@@ -215,55 +215,58 @@ SMOKE_SEEDS   ?= 1 7 23
 # One pattern rule (after the fuzz targets) builds every one of them; adding a
 # test object is just a new variable here plus its use on the program's line in
 # the "Native test programs" section below.
+# Objects that do not use MANGO_TESTING, MANGO_MEMORY_TESTS, MANGO_TEST_OUTDIR,
+# or TEST_OBJ_FLAGS_* reuse $(OBJDIR) instead of compiling a second copy.
 TEST_OBJDIR = $(OBJDIR)/tests
-TEST_SERIALIZER_OBJS = $(patsubst %,$(TEST_OBJDIR)/$(SHARED_DIR)/%.o,serializer serializer_emit \
-                       serializer_io serializer_load serializer_load_header \
+TEST_SERIALIZER_OBJS = $(patsubst %,$(OBJDIR)/$(SHARED_DIR)/%.o,serializer serializer_emit \
+                       serializer_load serializer_load_header \
                        serializer_save serializer_schema serializer_types \
-                       serializer_validate)
-TEST_VALIDATE_OBJ   = $(TEST_OBJDIR)/$(SRCDIR)/levels/level_validate.o
+                       serializer_validate) \
+                       $(TEST_OBJDIR)/$(SHARED_DIR)/serializer_io.o
+TEST_VALIDATE_OBJ   = $(OBJDIR)/$(SRCDIR)/levels/level_validate.o
 TEST_LEVEL_LOADER_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/levels/level_loader.o
-TEST_TOMLC_OBJ      = $(TEST_OBJDIR)/$(VENDOR_DIR)/tomlc17.o
-TEST_RAIL_OBJ       = $(TEST_OBJDIR)/$(SRCDIR)/surfaces/rail.o
-TEST_ENTITY_UTILS_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/core/entity_utils.o
-TEST_SPIKE_BLOCK_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/hazards/spike_block.o
-TEST_SPIKE_PLATFORM_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/hazards/spike_platform.o
-TEST_FISH_OBJ      = $(TEST_OBJDIR)/$(SRCDIR)/entities/fish.o
-TEST_CIRCULAR_SAW_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/hazards/circular_saw.o
-TEST_COLLISION_DAMAGE_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/collision/collision_damage.o
-TEST_GAME_CAMERA_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/core/game_camera.o
-TEST_GAME_SCORE_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/core/game_score.o
-TEST_LEVEL_PHYSICS_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/levels/level_physics.o
-TEST_PLAYER_LIFECYCLE_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/player/player_lifecycle.o
-TEST_FLOAT_PLATFORM_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/surfaces/float_platform.o
-TEST_BOUNCEPAD_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/surfaces/bouncepad.o
-TEST_PHASE_OBJ      = $(TEST_OBJDIR)/$(SRCDIR)/levels/phase_transition.o
-TEST_GAME_OVERLAY_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/core/game_overlay.o
-TEST_GAME_EVENTS_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/input/game_events.o
+TEST_TOMLC_OBJ      = $(OBJDIR)/$(VENDOR_DIR)/tomlc17.o
+TEST_RAIL_OBJ       = $(OBJDIR)/$(SRCDIR)/surfaces/rail.o
+TEST_ENTITY_UTILS_OBJ = $(OBJDIR)/$(SRCDIR)/core/entity_utils.o
+TEST_SPIKE_BLOCK_OBJ = $(OBJDIR)/$(SRCDIR)/hazards/spike_block.o
+TEST_SPIKE_PLATFORM_OBJ = $(OBJDIR)/$(SRCDIR)/hazards/spike_platform.o
+TEST_FISH_OBJ      = $(OBJDIR)/$(SRCDIR)/entities/fish.o
+TEST_CIRCULAR_SAW_OBJ = $(OBJDIR)/$(SRCDIR)/hazards/circular_saw.o
+TEST_COLLISION_DAMAGE_OBJ = $(OBJDIR)/$(SRCDIR)/collision/collision_damage.o
+TEST_GAME_CAMERA_OBJ = $(OBJDIR)/$(SRCDIR)/core/game_camera.o
+TEST_GAME_SCORE_OBJ = $(OBJDIR)/$(SRCDIR)/core/game_score.o
+TEST_LEVEL_PHYSICS_OBJ = $(OBJDIR)/$(SRCDIR)/levels/level_physics.o
+TEST_PLAYER_LIFECYCLE_OBJ = $(OBJDIR)/$(SRCDIR)/player/player_lifecycle.o
+TEST_FLOAT_PLATFORM_OBJ = $(OBJDIR)/$(SRCDIR)/surfaces/float_platform.o
+TEST_BOUNCEPAD_OBJ = $(OBJDIR)/$(SRCDIR)/surfaces/bouncepad.o
+TEST_PHASE_OBJ      = $(OBJDIR)/$(SRCDIR)/levels/phase_transition.o
+TEST_GAME_OVERLAY_OBJ = $(OBJDIR)/$(SRCDIR)/core/game_overlay.o
+TEST_GAME_EVENTS_OBJ = $(OBJDIR)/$(SRCDIR)/input/game_events.o
 TEST_GAME_INPUT_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/input/game_input.o
-TEST_WEB_INPUT_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/input/game_web_input.o
-TEST_BINDINGS_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/input/game_bindings.o
-TEST_SETTINGS_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/screens/settings_menu.o
+TEST_WEB_INPUT_OBJ = $(OBJDIR)/$(SRCDIR)/input/game_web_input.o
+TEST_BINDINGS_OBJ = $(OBJDIR)/$(SRCDIR)/input/game_bindings.o
+TEST_SETTINGS_OBJ = $(OBJDIR)/$(SRCDIR)/screens/settings_menu.o
 # These need no test flags, so tests link the game's own objects.
 TEST_GAME_TERMINAL_OBJ = $(OBJDIR)/src/core/game_terminal.o
 TEST_GAME_RANDOM_OBJ = $(OBJDIR)/src/core/game_random.o
 TEST_GAME_GHOST_OBJ = $(OBJDIR)/src/core/game_ghost.o
-TEST_GAME_CHECKPOINT_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/core/game_checkpoint.o
-TEST_HUD_OBJ = $(TEST_OBJDIR)/$(SRCDIR)/screens/hud.o
-TEST_EDITOR_UI_OBJ = $(TEST_OBJDIR)/$(SHARED_DIR)/ui.o \
-                   $(TEST_OBJDIR)/$(SHARED_DIR)/ui_widgets.o \
-                   $(TEST_OBJDIR)/$(SHARED_DIR)/ui_scroll.o
-TEST_EDITOR_OBJS = $(patsubst %,$(TEST_OBJDIR)/$(EDITOR_DIR)/%.o,editor_validation editor_files \
-                   editor_recovery editor_session editor_undo_apply snapshot_equal entity_meta editor_campaign) \
+TEST_GAME_CHECKPOINT_OBJ = $(OBJDIR)/$(SRCDIR)/core/game_checkpoint.o
+TEST_HUD_OBJ = $(OBJDIR)/$(SRCDIR)/screens/hud.o
+TEST_EDITOR_UI_OBJ = $(OBJDIR)/$(SHARED_DIR)/ui.o \
+                   $(OBJDIR)/$(SHARED_DIR)/ui_widgets.o \
+                   $(OBJDIR)/$(SHARED_DIR)/ui_scroll.o
+TEST_EDITOR_OBJS = $(patsubst %,$(TEST_OBJDIR)/$(EDITOR_DIR)/%.o,editor_events editor_files \
+                   editor_recovery editor_session editor_campaign \
+                   editor_playtest file_dialog dialog_choice undo editor_handles) \
+                   $(patsubst %,$(OBJDIR)/$(EDITOR_DIR)/%.o,editor_validation editor_undo_apply \
+                   snapshot_equal entity_meta) \
                    $(TEST_EDITOR_UI_OBJ) \
-                   $(patsubst %,$(TEST_OBJDIR)/$(EDITOR_DIR)/%.o,tools hit_test editor_clipboard \
-                   editor_events canvas editor_panels editor_layout palette properties asset_choices \
-                   editor_textures \
-                   editor_playtest editor_shortcuts file_dialog dialog_choice undo \
-                   properties_entities properties_config \
-                   tools_bounds tools_place tools_drag tools_nudge \
-                   editor_handles editor_entity_list)
+                   $(patsubst %,$(OBJDIR)/$(EDITOR_DIR)/%.o,tools hit_test editor_clipboard \
+                   canvas editor_panels editor_layout palette properties asset_choices \
+                   editor_textures editor_shortcuts properties_entities properties_config \
+                   tools_bounds tools_place tools_drag tools_nudge editor_entity_list)
 # The editor's own window, chrome and frame, for editor-ui-test.
-TEST_EDITOR_FRAME_OBJS = $(patsubst %,$(TEST_OBJDIR)/$(EDITOR_DIR)/%.o,editor editor_chrome \
+TEST_EDITOR_FRAME_OBJS = $(patsubst %,$(OBJDIR)/$(EDITOR_DIR)/%.o,editor editor_chrome \
                    editor_frame editor_minimap)
 TEST_AUDIO_OBJ     = $(TEST_OBJDIR)/$(SHARED_DIR)/audio.o
 TEST_TEXTURE_OBJ   = $(TEST_OBJDIR)/$(SHARED_DIR)/texture.o
@@ -438,7 +441,10 @@ define newline
 
 
 endef
-run_native_test = $(strip $(TEST_ENV_$(notdir $(basename $(1)))) $(RUN_PREFIX) "$(abspath $(1))")
+# Detach stdin on POSIX so concurrent Memory-backend binaries never race on
+# termios/O_NONBLOCK inside raylib's rcore_memory.c:kbhit() on a shared PTY.
+STDIN_NULL = $(if $(filter Windows_NT,$(OS)),,< /dev/null)
+run_native_test = $(strip $(TEST_ENV_$(notdir $(basename $(1)))) $(RUN_PREFIX) "$(abspath $(1))" $(STDIN_NULL))
 # Python tests of the build and docs tools. They need no compiler, window or
 # network. tools/check_docs_drift.py compares this list (and NODE_TESTS
 # below) with the files in tests/ and with the counts the docs quote.
@@ -720,12 +726,31 @@ bench: ## Test: Time update and drawing per campaign level, headless (BENCH_CHEC
 	python3 tools/bench.py --binary "$(BENCH_OUTDIR)/super-mango$(EXEEXT)" --frames $(BENCH_FRAMES) \
 		--repeat $(BENCH_REPEAT) $(if $(BENCH_CHECK),--check,)
 
-smoke: all editor ## Test: Boot every level and the editor for SMOKE_FRAMES frames
+ifeq ($(RAYLIB_PLATFORM),memory)
+SMOKE_LEVEL_TARGETS = $(foreach lvl,$(SMOKE_LEVELS),smoke-level-$(subst /,_,$(basename $(lvl))))
+define smoke_level_rule
+.PHONY: smoke-level-$(subst /,_,$(basename $(1)))
+smoke-level-$(subst /,_,$(basename $(1))): all
+	@echo "smoke: $(1)"
+	$$(RUN_PREFIX) "$$(abspath $$(TARGET))" --level "$(1)" --smoke-test-frames $$(SMOKE_FRAMES) --seed $$(SMOKE_SEED) $$(STDIN_NULL)
+endef
+$(foreach lvl,$(SMOKE_LEVELS),$(eval $(call smoke_level_rule,$(lvl))))
+.PHONY: smoke-editor
+smoke-editor: editor
+	$(RUN_PREFIX) "$(abspath $(EDITOR_TARGET))" --smoke-test $(STDIN_NULL)
+SMOKE_RUN_TARGETS = $(SMOKE_LEVEL_TARGETS) smoke-editor
+else
+.PHONY: smoke-serial
+smoke-serial: all editor
 	@for level in $(SMOKE_LEVELS); do \
 		echo "smoke: $$level"; \
-		$(RUN_PREFIX) "$(abspath $(TARGET))" --level "$$level" --smoke-test-frames $(SMOKE_FRAMES) --seed $(SMOKE_SEED) || exit 1; \
+		$(RUN_PREFIX) "$(abspath $(TARGET))" --level "$$level" --smoke-test-frames $(SMOKE_FRAMES) --seed $(SMOKE_SEED) $(STDIN_NULL) || exit 1; \
 	done
-	$(RUN_PREFIX) "$(abspath $(EDITOR_TARGET))" --smoke-test
+	$(RUN_PREFIX) "$(abspath $(EDITOR_TARGET))" --smoke-test $(STDIN_NULL)
+SMOKE_RUN_TARGETS = smoke-serial
+endif
+
+smoke: $(SMOKE_RUN_TARGETS) ## Test: Boot every level and the editor for SMOKE_FRAMES frames
 
 scripted-smoke: all editor ## Test: Replay scripted input scenarios for each of SMOKE_SEEDS
 	python3 tools/run_scripted_smoke.py --binary $(TARGET) --editor $(EDITOR_TARGET) --frames $(SMOKE_FRAMES) --seeds $(SMOKE_SEEDS) --replay-dir $(OUTDIR)/replays-smoke
@@ -735,8 +760,7 @@ SANITIZE_MAKE_FLAGS = EXTRA_CFLAGS="$(EXTRA_CFLAGS) $(SANITIZE_CFLAGS)" \
 SANITIZE_TEST_TARGET ?= test
 
 sanitize: ## Test: test and fuzz-corpus under ASan/UBSan in OUTDIR-sanitize
-	$(SANITIZE_ENV) $(MAKE) all editor $(SANITIZE_TEST_TARGET) OUTDIR="$(OUTDIR)-sanitize" $(SANITIZE_MAKE_FLAGS)
-	$(SANITIZE_ENV) $(MAKE) fuzz-corpus OUTDIR="$(OUTDIR)-sanitize" $(SANITIZE_MAKE_FLAGS)
+	$(SANITIZE_ENV) $(MAKE) all editor $(SANITIZE_TEST_TARGET) fuzz-corpus OUTDIR="$(OUTDIR)-sanitize" $(SANITIZE_MAKE_FLAGS)
 
 sanitize-smoke: ## Test: smoke under ASan/UBSan in OUTDIR-sanitize
 	$(SANITIZE_ENV) $(MAKE) smoke OUTDIR="$(OUTDIR)-sanitize" $(SANITIZE_MAKE_FLAGS)
