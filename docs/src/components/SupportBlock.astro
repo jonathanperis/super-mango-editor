@@ -1,0 +1,322 @@
+---
+interface Props {
+  variant?: 'band' | 'compact';
+  idPrefix?: string;
+}
+
+const { variant = 'band', idPrefix = 'support' } = Astro.props;
+const BMC_URL = 'https://buymeacoffee.com/jonathanperis';
+const PIX_KEY = '19362f78-50ac-49fc-ad02-a67527d15e5a';
+const pixLabelId = `${idPrefix}-pix-label`;
+---
+
+<div class:list={['support-wrap', `support-${variant}`]}>
+  {variant === 'compact' ? (
+    <div class="support-compact-head">
+      <span class="support-kicker">Support Super Mango</span>
+      <p>Free, open-source, and ad-free. Leave a coffee or Pix tip if the game or manual helped you.</p>
+    </div>
+  ) : (
+    <p class="support-intro">
+      Super Mango is free, open-source, and ad-free. If the game, level editor, or Sandbox School helped you build or learn, you can support ongoing development with a coffee or Pix tip.
+    </p>
+  )}
+
+  <div class="support-grid">
+    <a
+      id={variant === 'band' ? 'support-bmc' : undefined}
+      class="pixel-button pixel-button-gold support-bmc"
+      href={BMC_URL}
+      target="_blank"
+      rel="noreferrer noopener"
+    >
+      <svg class="support-ico" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M5 8h12v5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5V8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+        <path d="M17 9.5h1.5a2.5 2.5 0 0 1 0 5H17" fill="none" stroke="currentColor" stroke-width="2" />
+        <path d="M8.5 3.5c0 1.2 1 1.3 1 2.5M12 3.5c0 1.2 1 1.3 1 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        <path d="M4 21h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      </svg>
+      <span>Buy Me a Coffee</span>
+      <span class="support-ext" aria-hidden="true">↗</span>
+    </a>
+
+    <div class="support-pix" role="group" aria-labelledby={pixLabelId}>
+      <span class="pix-label" id={pixLabelId}>Pix · random key (Brazil)</span>
+      <div class="pix-row">
+        <code
+          id={variant === 'band' ? 'pix-key' : undefined}
+          class="pix-key"
+          data-pix-key
+          translate="no"
+        >{PIX_KEY}</code>
+        <button
+          id={variant === 'band' ? 'pix-copy' : undefined}
+          class="pix-copy-btn"
+          type="button"
+          data-pix-copy
+        >
+          <svg class="support-ico" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
+            <path d="M15 9V6.5A2.5 2.5 0 0 0 12.5 4h-6A2.5 2.5 0 0 0 4 6.5v6A2.5 2.5 0 0 0 6.5 15H9" fill="none" stroke="currentColor" stroke-width="2" />
+          </svg>
+          <span>Copy Pix key</span>
+        </button>
+      </div>
+      <span class="pix-status" data-pix-status aria-live="polite"></span>
+    </div>
+  </div>
+
+  {variant === 'band' && (
+    <p class="support-thanks">Starring the repo or sharing a level you built helps just as much.</p>
+  )}
+</div>
+
+<script>
+  const copyText = async (value: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch {
+      // fall through to execCommand fallback
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.setAttribute('aria-hidden', 'true');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, value.length);
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const selectKey = (el: HTMLElement | null) => {
+    const sel = window.getSelection?.();
+    if (!el || !sel) return;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  };
+
+  document.querySelectorAll<HTMLButtonElement>('[data-pix-copy]').forEach((btn) => {
+    if (btn.dataset.pixBound === '1') return;
+    btn.dataset.pixBound = '1';
+    const label = btn.querySelector('span');
+    const group = btn.closest('.support-pix');
+    const keyEl = group?.querySelector<HTMLElement>('[data-pix-key]') ?? null;
+    const statusEl = group?.querySelector<HTMLElement>('[data-pix-status]') ?? null;
+    let timer = 0;
+
+    btn.addEventListener('click', async () => {
+      const value = (keyEl?.textContent ?? '').trim();
+      if (!value) return;
+      const ok = await copyText(value);
+      selectKey(keyEl);
+      if (ok) {
+        btn.classList.add('is-done');
+        if (label) label.textContent = 'Copied';
+        if (statusEl) statusEl.textContent = 'Pix key copied';
+      } else if (statusEl) {
+        statusEl.textContent = 'Key selected — press Ctrl/Cmd + C';
+      }
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        btn.classList.remove('is-done');
+        if (label) label.textContent = 'Copy Pix key';
+        if (statusEl) statusEl.textContent = '';
+      }, 2000);
+    });
+  });
+</script>
+
+<style>
+  .support-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .support-intro {
+    margin: 0;
+    max-width: 64ch;
+    color: var(--ink-soft);
+    line-height: 1.6;
+  }
+
+  .support-grid {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 1rem 1.25rem;
+    align-items: stretch;
+  }
+
+  .support-bmc {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.55rem;
+    min-height: 48px;
+    padding: 0.75rem 1.35rem;
+    border: 2px solid #000;
+    box-shadow: var(--shadow-hard);
+    background: var(--gold);
+    color: #1a1200;
+    font-family: var(--font-display);
+    font-size: 1.05rem;
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .support-bmc:hover {
+    background: var(--focus);
+    color: #1a1200;
+  }
+
+  .support-bmc:active {
+    transform: translate(2px, 2px);
+    box-shadow: 2px 2px 0 #000;
+  }
+
+  .support-ext {
+    font-family: var(--font-code);
+    font-size: 0.9rem;
+  }
+
+  .support-ico {
+    width: 18px;
+    height: 18px;
+    flex: none;
+  }
+
+  .support-pix {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.85rem 1.1rem;
+    border: 2px solid var(--night-line);
+    box-shadow: var(--shadow-hard);
+    background: var(--night-panel);
+  }
+
+  .pix-label {
+    color: var(--ink-faint);
+    font-family: var(--font-code);
+    font-size: 0.78rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .pix-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 1rem;
+    min-width: 0;
+  }
+
+  .pix-key {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-code);
+    font-size: 0.88rem;
+    overflow-wrap: anywhere;
+    user-select: all;
+    -webkit-user-select: all;
+    cursor: text;
+  }
+
+  .pix-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 38px;
+    padding: 0.4rem 0.85rem;
+    border: 2px solid var(--night-line);
+    background: var(--night-raised);
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: 0.95rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .pix-copy-btn:hover {
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+
+  .pix-copy-btn.is-done {
+    border-color: var(--leaf);
+    background: var(--leaf);
+    color: #0b1020;
+  }
+
+  .pix-status {
+    color: var(--leaf);
+    font-family: var(--font-code);
+    font-size: 0.82rem;
+  }
+
+  .pix-status:empty {
+    display: none;
+  }
+
+  .support-thanks {
+    margin: 0;
+    color: var(--ink-faint);
+    font-size: 0.92rem;
+  }
+
+  .support-compact {
+    margin-top: 2.25rem;
+    padding-top: 1.5rem;
+    border-top: 2px solid var(--night-line);
+    gap: 0.85rem;
+  }
+
+  .support-compact-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.9rem;
+  }
+
+  .support-kicker {
+    color: var(--gold);
+    font-family: var(--font-display);
+    font-size: 1.15rem;
+    font-weight: 700;
+  }
+
+  .support-compact-head p {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: 0.92rem;
+  }
+
+  @media (max-width: 720px) {
+    .support-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .support-bmc {
+      width: 100%;
+    }
+  }
+</style>
