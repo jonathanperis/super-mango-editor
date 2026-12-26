@@ -108,8 +108,8 @@ DM Mono for code. The manual shares the same tokens.
 For the sandbox-school goal, what matters is a successful first build, a first
 edit and playtest, finding the source of a behaviour, finishing the entity
 lab, and a reproducible experiment with an explanation. Optional analytics
-loads on the home page and manual (`/docs/`) pages when `PUBLIC_GA_ID` is
-configured.
+uses Consent Mode v2 (`jonathanperis.analytics-consent`) on the home page and
+manual (`/docs/`) pages when `PUBLIC_GA_ID` is configured.
 
 ## Non-Goals
 

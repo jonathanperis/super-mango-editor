@@ -33,6 +33,7 @@ GA_CONNECT_HOSTS = {
 GA_IMG_HOSTS = {"https://www.googletagmanager.com", "https://www.google-analytics.com", "https://*.google-analytics.com"}
 GA_FORBIDDEN_DOMAINS = ("googletagmanager.com", "google-analytics.com", "analytics.google.com")
 GA_SCRIPT_SRC_RE = re.compile(r"^https://www\.googletagmanager\.com/gtag/js\?id=G-[A-Z0-9]+$", re.I)
+GA_DATA_ID_RE = re.compile(r"^G-[A-Z0-9]+$", re.I)
 
 
 def _token_has_ga_host(token: str) -> bool:
@@ -88,7 +89,10 @@ def check_page_csp(
 ) -> list[str]:
     """Validate strict parsed CSP directives and GA gating for one HTML page."""
     failures: list[str] = []
-    has_ga_script = any(GA_SCRIPT_SRC_RE.match(s.get("src", "")) for s in page.scripts)
+    has_ga_script = any(
+        GA_SCRIPT_SRC_RE.match(s.get("src", "")) or GA_DATA_ID_RE.match(s.get("data-ga-id", ""))
+        for s in page.scripts
+    )
     if has_ga_script and not allow_ga:
         failures.append(f"{relative}: must not load Google Analytics script")
 
