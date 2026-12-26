@@ -109,8 +109,9 @@ only), and `super-mango.html` allows no remote scripts:
   `object-src`, `base-uri` and `form-action` are `'none'`. When `PUBLIC_GA_ID`
   is configured, `home-csp.mjs` also adds the Google Analytics hosts to
   `script-src`, `img-src`, and `connect-src` on `index.html` and manual pages
-  (never on `404.html`). Without it, `tools/check_docs_site.py` fails the docs
-  build if a hash is missing, if `script-src` gains `'unsafe-inline'` or a
+  (never on `404.html`); GA4 uses Consent Mode v2 and requests `gtag.js` only
+  after visitor acceptance (`jonathanperis.analytics-consent`). Without it,
+  `tools/check_docs_site.py` fails the docs build if a hash is missing, if `script-src` gains `'unsafe-inline'` or a
   remote host, or if the tag no longer precedes the scripts. Astro's built-in
   `security.csp` is not used because it applies to every page and pins
   `style-src` to hashes, which would block the game's injected styles.

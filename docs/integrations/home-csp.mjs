@@ -55,11 +55,13 @@ export function inlineScriptHashes(html) {
     return hashes;
 }
 
-/** True when the document embeds a Google Analytics script tag. */
+/** True when the document embeds a Google Analytics script tag or Consent Mode bootstrap. */
 function hasAnalyticsScript(html) {
     for (const [, attrs] of html.matchAll(SCRIPT)) {
         const src = SRC.exec(attrs)?.[1] ?? "";
         if (src.startsWith(`${GA_TAG_HOST}/`)) return true;
+        const gaId = /(?:^|\s)data-ga-id\s*=\s*["']?([^"'\s>]+)/i.exec(attrs)?.[1] ?? "";
+        if (/^G-[A-Z0-9]+$/i.test(gaId)) return true;
     }
     return false;
 }

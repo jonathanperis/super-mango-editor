@@ -132,10 +132,11 @@ from the same revision when verifying a migration.
 Analytics is optional; see `.env.example`. With no `PUBLIC_GA_ID`, analytics
 scripts are omitted. Production builds inject the `PUBLIC_GA_ID` repository
 secret in the `pages-build` job of `build.yml`. Local environment files stay
-untracked. When `PUBLIC_GA_ID` is set, analytics loads on the home page and
-manual pages (omitted on `404.html`), and `home-csp.mjs` adds the Google
-Analytics hosts only when the GA script is present. See the repository
-`SECURITY.md`.
+untracked. When `PUBLIC_GA_ID` is set, analytics uses Google Consent Mode v2
+(shared `jonathanperis.analytics-consent` key; `gtag.js` loads only after the
+visitor accepts) on the home page and manual pages (omitted on `404.html`), and
+`home-csp.mjs` adds the Google Analytics hosts only when the GA bootstrap is
+present. See the repository `SECURITY.md`.
 
 `web/boot.js` is the one boot sequence for the browser game. The home page
 (`src/components/home/Dashboard.astro`) pastes it into an inline script through a

@@ -551,6 +551,21 @@ class DocsDriftUnitTest(unittest.TestCase):
         )
         err_404 = site.check_page_csp("404.html", doc_with_ga, site.Page(doc_with_ga), allow_wasm=False, allow_ga=False)
         self.assertTrue(any("must not load Google Analytics" in e for e in err_404), err_404)
+        # Consent Mode v2 bootstrap (<script data-ga-id="G-...">) is treated identically.
+        consent_script = '<script data-ga-id="G-TEST">window.dataLayer=[];</script>'
+        consent_hash = web_csp.inline_script_hashes(consent_script)[0]
+        home_consent_csp = home_ga_csp.replace("script-src 'self'", f"script-src 'self' {consent_hash}")
+        home_with_consent = (
+            f"<html><head>{base.format(csp=home_consent_csp)}</head><body><h1>Home</h1>{consent_script}</body></html>"
+        )
+        self.assertEqual(
+            site.check_page_csp("index.html", home_with_consent, site.Page(home_with_consent), allow_wasm=True, allow_ga=True),
+            [],
+        )
+        consent_404_errs = site.check_page_csp(
+            "404.html", home_with_consent, site.Page(home_with_consent), allow_wasm=False, allow_ga=False
+        )
+        self.assertTrue(any("must not load Google Analytics" in e for e in consent_404_errs), consent_404_errs)
 
         # Synthetic site check covers 404.html checks (noindex, broken link, sitemap exclusion).
         with tempfile.TemporaryDirectory() as scratch:

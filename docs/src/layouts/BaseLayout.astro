@@ -105,12 +105,12 @@ const jsonLd = pageType === 'docs' ? {
         <link rel="apple-touch-icon" href={appleTouchIconHref} />
 
         <title>{title}</title>
-        {/* Third-party analytics runs on indexable pages (home and manual) when PUBLIC_GA_ID is set, never on noindex/404 pages. */}
-        {!noindex && <Analytics />}
 
         {!noindex && <script is:inline type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
     </head>
     <body>
         <slot />
+        {/* Third-party analytics runs behind Consent Mode v2 on indexable pages (home and manual) when PUBLIC_GA_ID is set, never on noindex/404 pages. */}
+        {!noindex && <Analytics />}
     </body>
 </html>
