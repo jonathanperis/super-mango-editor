@@ -181,11 +181,12 @@ def check_site(out: Path) -> list[str]:
         return target / "index.html" if target.is_dir() else target
 
     # The home page hosts the game; docs/integrations/home-csp.mjs pins its
-    # inline scripts. They must be hash-listed (never 'unsafe-inline'), every
-    # script must come from this origin, and the policy must precede them.
+    # inline scripts (never 'unsafe-inline'), allows Google Analytics hosts only
+    # when the GA script is present (same strict rule as /docs/), and places the
+    # policy before every script.
     home_path = out / "index.html"
     home = page_texts[home_path]
-    failures.extend(check_page_csp("index.html", home, pages[home_path], allow_wasm=True, allow_ga=False))
+    failures.extend(check_page_csp("index.html", home, pages[home_path], allow_wasm=True, allow_ga=True))
 
     # No page or stylesheet may ask a font CDN for anything: every visitor's
     # browser would otherwise contact Google on each page view.

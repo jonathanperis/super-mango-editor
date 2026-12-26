@@ -634,8 +634,8 @@ any source under `docs/` or `tools/` contains a Google Fonts URL. The link
 preview template `tools/og-image.html` loads Pixelify Sans from
 `docs/node_modules` too, so run `bun install` in `docs/` before
 `python3 tools/render_og_image.py`. The
-SIL Open Font License texts are published from `docs/public/licenses/fonts/`. Optional analytics loads only
-on manual pages, never on that home page.
+SIL Open Font License texts are published from `docs/public/licenses/fonts/`. Optional analytics loads on
+the home page and manual pages when `PUBLIC_GA_ID` is configured.
 
 ```sh
 cd docs

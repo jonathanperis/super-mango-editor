@@ -70,10 +70,21 @@ function buildPagePolicy(relativePath, hashes, hasGa) {
         if (!hashes.length) {
             throw new Error("home-csp: expected inline scripts in index.html");
         }
-        if (hasGa) {
-            throw new Error("home-csp: index.html must never include Google Analytics");
+        if (!hasGa) {
+            return HOME_CSP.replace(INLINE_PLACEHOLDER, hashes.join(" "));
         }
-        return HOME_CSP.replace(INLINE_PLACEHOLDER, hashes.join(" "));
+        return [
+            "default-src 'self'",
+            `script-src 'self' 'wasm-unsafe-eval' ${GA_TAG_HOST} ${hashes.join(" ")}`,
+            "style-src 'self' 'unsafe-inline'",
+            "font-src 'self'",
+            `img-src 'self' data: blob: ${GA_COLLECT_HOST} https://*.google-analytics.com ${GA_TAG_HOST}`,
+            "media-src 'self' blob:",
+            `connect-src 'self' ${GA_COLLECT_HOST} https://*.google-analytics.com https://*.analytics.google.com ${GA_TAG_HOST}`,
+            "object-src 'none'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ].join("; ");
     }
 
     const isDocsPage = relativePath.startsWith("docs/");
@@ -154,7 +165,7 @@ export function homeCsp() {
                 }
 
                 logger.info(
-                    `CSP applied to ${htmlFiles.length} HTML page(s) (index.html pins ${homeHashes} inline script hash(es), ${gaPages} docs page(s) with GA)`,
+                    `CSP applied to ${htmlFiles.length} HTML page(s) (index.html pins ${homeHashes} inline script hash(es), ${gaPages} page(s) with GA)`,
                 );
             },
         },

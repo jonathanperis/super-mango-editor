@@ -533,9 +533,24 @@ class DocsDriftUnitTest(unittest.TestCase):
             site.check_page_csp("docs/index.html", doc_with_ga, site.Page(doc_with_ga), allow_wasm=False, allow_ga=True),
             [],
         )
-        # Disallowed on index.html even if a GA tag is injected.
-        idx_errs = site.check_page_csp("index.html", doc_with_ga, site.Page(doc_with_ga), allow_wasm=True, allow_ga=False)
-        self.assertTrue(any("must not load Google Analytics" in e for e in idx_errs), idx_errs)
+        # Allowed on index.html only when the GA script is present; still disallowed on 404.html.
+        home_ga_csp = ga_csp.replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'")
+        home_no_ga = f"<html><head>{base.format(csp=home_ga_csp)}</head><body><h1>Home</h1></body></html>"
+        home_no_ga_errs = site.check_page_csp(
+            "index.html", home_no_ga, site.Page(home_no_ga), allow_wasm=True, allow_ga=True
+        )
+        self.assertTrue(any("without a GA script" in e for e in home_no_ga_errs), home_no_ga_errs)
+        home_with_ga = (
+            f"<html><head>{base.format(csp=home_ga_csp)}"
+            f'<script async src="{ga_host}/gtag/js?id=G-TEST"></script>'
+            "</head><body><h1>Home</h1></body></html>"
+        )
+        self.assertEqual(
+            site.check_page_csp("index.html", home_with_ga, site.Page(home_with_ga), allow_wasm=True, allow_ga=True),
+            [],
+        )
+        err_404 = site.check_page_csp("404.html", doc_with_ga, site.Page(doc_with_ga), allow_wasm=False, allow_ga=False)
+        self.assertTrue(any("must not load Google Analytics" in e for e in err_404), err_404)
 
         # Synthetic site check covers 404.html checks (noindex, broken link, sitemap exclusion).
         with tempfile.TemporaryDirectory() as scratch:
