@@ -99,6 +99,9 @@
 }
 .sidebar-footer a { color: var(--ink-soft); text-decoration: none; }
 .sidebar-footer a:hover { color: var(--gold); }
+.sidebar-footer .analytics-settings-btn { color: var(--ink-soft); text-decoration: none; }
+.sidebar-footer .analytics-settings-btn:hover { color: var(--gold); }
+.sidebar-footer .analytics-settings-btn[hidden] { display: none; }
 
 /* Mobile top bar and drawer (hidden on wide screens). */
 .mobile-header, .overlay { display: none; }
