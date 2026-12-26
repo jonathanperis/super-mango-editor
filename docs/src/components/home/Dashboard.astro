@@ -14,6 +14,7 @@
  */
 import Sprite from '@/components/Sprite.astro';
 import CategoryMark from '@/components/CategoryMark.astro';
+import SupportBlock from '@/components/SupportBlock.astro';
 import { art } from '@/lib/art';
 import { DOCS_META, SECTION_CATEGORIES } from '@/lib/docsSidebar';
 import facts from '../../generated/project.json';
@@ -213,6 +214,16 @@ const manualColumns = SECTION_CATEGORIES.map(category => ({
         <a class="pixel-button pixel-button-ghost" href="https://github.com/jonathanperis/super-mango-editor/releases/latest" target="_blank" rel="noreferrer noopener" aria-label="Download Super Mango for macOS Apple Silicon">macOS <small>Apple Silicon</small></a>
         <a class="pixel-button pixel-button-ghost" href="https://github.com/jonathanperis/super-mango-editor/releases/latest" target="_blank" rel="noreferrer noopener" aria-label="Download Super Mango for Windows x86_64">Windows <small>x86_64</small></a>
     </div>
+</section>
+
+<section id="support" class="section support-section" aria-labelledby="support-title">
+    <div class="section-head">
+        <Sprite sheet={art.coin} scale={3} />
+        <div>
+            <h2 id="support-title">Support Super Mango</h2>
+        </div>
+    </div>
+    <SupportBlock variant="band" idPrefix="home-support" />
 </section>
 
 <script is:inline set:html={bootSource}></script>

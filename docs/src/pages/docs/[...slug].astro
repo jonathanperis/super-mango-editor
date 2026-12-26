@@ -5,6 +5,7 @@ import { DOCS_META, SECTION_CATEGORIES, SECTION_ORDER } from '@/lib/docsSidebar'
 import { getCollection, render } from 'astro:content';
 import Sprite from '@/components/Sprite.astro';
 import CategoryMark from '@/components/CategoryMark.astro';
+import SupportBlock from '@/components/SupportBlock.astro';
 import { art } from '@/lib/art';
 
 // docs-drift sentinel: level-catalog
@@ -130,6 +131,7 @@ const coverStyle = [
         </nav>
         <div class="sidebar-footer">
             <a href={playUrl}>Play the game</a>
+            <a href={`${baseClean}/#support`}>Support</a>
             <a href={repoUrl} target="_blank" rel="noopener noreferrer">Source on GitHub</a>
             <button type="button" class="analytics-settings-btn" data-analytics-settings hidden>Analytics settings</button>
         </div>
@@ -179,6 +181,7 @@ const coverStyle = [
                     <section id="overview" class="doc-page" aria-label="Project overview and quick start">
                         <CurrentContent />
                     </section>
+                    <SupportBlock variant="compact" idPrefix="docs-support" />
                 </>
             ) : (
                 <>
@@ -207,6 +210,7 @@ const coverStyle = [
                     <p class="doc-feedback">
                         Spotted something wrong or out of date? <a href={editorUrl} target="_blank" rel="noopener noreferrer">Suggest an edit on GitHub</a>.
                     </p>
+                    <SupportBlock variant="compact" idPrefix="docs-support" />
                 </>
             )}
         </main>
