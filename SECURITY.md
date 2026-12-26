@@ -95,8 +95,8 @@ these keys, so the game treats stored values as untrusted input:
   than silently overwritten.
 
 Both pages that run the game ship a Content-Security-Policy `<meta>` tag
-with no remote scripts and no JavaScript `eval` (`'wasm-unsafe-eval'` allows
-WebAssembly compilation only):
+with no JavaScript `eval` (`'wasm-unsafe-eval'` allows WebAssembly compilation
+only), and `super-mango.html` allows no remote scripts:
 
 - The docs-site home page (`index.html`), which players normally use.
   `docs/integrations/home-csp.mjs` adds the policy after `astro build`, with
@@ -106,20 +106,22 @@ WebAssembly compilation only):
   touch-control CSS); fonts come only from `'self'`. The site's fonts are
   self-hosted, so no page contacts a font CDN, and `tools/check_docs_site.py`
   fails the build if a page or stylesheet references Google Fonts.
-  `object-src`, `base-uri` and `form-action` are `'none'`.
-  `tools/check_docs_site.py` fails the docs build if a hash is missing, if
-  `script-src` gains `'unsafe-inline'` or a remote host, or if the tag no longer
-  precedes the scripts. Astro's built-in `security.csp` is not used because it
-  applies to every page and pins `style-src` to hashes, which would block the
-  game's injected styles.
+  `object-src`, `base-uri` and `form-action` are `'none'`. When `PUBLIC_GA_ID`
+  is configured, `home-csp.mjs` also adds the Google Analytics hosts to
+  `script-src`, `img-src`, and `connect-src` on `index.html` and manual pages
+  (never on `404.html`). Without it, `tools/check_docs_site.py` fails the docs
+  build if a hash is missing, if `script-src` gains `'unsafe-inline'` or a
+  remote host, or if the tag no longer precedes the scripts. Astro's built-in
+  `security.csp` is not used because it applies to every page and pins
+  `style-src` to hashes, which would block the game's injected styles.
 - The standalone `super-mango.html` shell, which `tools/web_csp.py` pins after
-  linking.
+  linking (strictly same-origin, with no Google Analytics).
 
 A `<meta>` policy cannot set `frame-ancestors`, and GitHub Pages cannot send
-CSP headers. Google Analytics, when configured, loads on manual pages but not
-on the home page that hosts the game. `'self'` is this host only. A script
-that runs on this origin can still read the stored profile and ghosts, which
-is why the validation above is the security boundary.
+CSP headers. Google Analytics, when configured, loads on the home page and
+manual pages (not on `404.html` or standalone `super-mango.html`). `'self'` is
+this host only. A script that runs on this origin can still read the stored
+profile and ghosts, which is why the validation above is the security boundary.
 
 ## Verifying releases
 

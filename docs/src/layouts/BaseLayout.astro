@@ -105,9 +105,8 @@ const jsonLd = pageType === 'docs' ? {
         <link rel="apple-touch-icon" href={appleTouchIconHref} />
 
         <title>{title}</title>
-        {/* Third-party analytics never runs in the document hosting the game,
-            whose profile lives in this origin's localStorage, or on noindex/404 pages. */}
-        {pageType !== 'game' && !noindex && <Analytics />}
+        {/* Third-party analytics runs on indexable pages (home and manual) when PUBLIC_GA_ID is set, never on noindex/404 pages. */}
+        {!noindex && <Analytics />}
 
         {!noindex && <script is:inline type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
     </head>
