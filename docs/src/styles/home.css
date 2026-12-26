@@ -449,7 +449,7 @@
 }
 .footer-credits p + p { margin-top: 8px; }
 .footer-credits a { color: var(--gold); font-weight: 700; }
-.footer-links { display: flex; justify-content: center; gap: 24px; margin-top: 16px !important; font-family: var(--font-display); }
+.footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 24px; margin-top: 16px !important; font-family: var(--font-display); }
 
 /* ── Narrow screens ────────────────────────────────────────────────── */
 @media (max-width: 900px) {
